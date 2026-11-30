@@ -221,7 +221,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
         field.min = opts.positive ? '0' : String(-LIMITS.coordinate);
         field.max = String(LIMITS.coordinate);
         if (opts.angle) { field.removeAttribute('min'); field.removeAttribute('max'); }
-      } else { field.type = 'text'; field.maxLength = LIMITS.text; field.required = true; }
+      } else { field.type = 'text'; field.maxLength = LIMITS.text; field.required = !opts.optional; }
       if (opts.readOnly) field.readOnly = true;
       field.setAttribute('aria-label', opts.fullLabel || label);
       const sync = item => { const value = String(read(item)); if (field.value !== value) field.value = value; };
@@ -230,7 +230,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
         const [, current] = locate();
         if (!current || field.readOnly) return;
         const v = opts.number ? field.valueAsNumber : field.value.trim();
-        const invalid = opts.number ? !Number.isFinite(v) || (opts.positive && v <= 0) : !v;
+        const invalid = opts.number ? !Number.isFinite(v) || (opts.positive && v <= 0) : !opts.optional && !v;
         field.setCustomValidity(invalid ? (opts.positive ? 'Enter a dimension greater than zero.' : 'Enter a value.') : '');
         if (!field.reportValidity()) { sync(current); field.setCustomValidity(''); return; }
         if (read(current) !== v) patchSelected(write(v, current));
@@ -248,7 +248,10 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
       form.append(group);
     };
     form.append(prop('name', 'Name'));
-    if (group === 'panels') form.append(prop('role', 'Pairing bank', { options: [['upper', 'Upper'], ['lower', 'Lower']] }));
+    if (group === 'panels') {
+      form.append(prop('role', 'Pairing bank', { options: [['upper', 'Upper'], ['lower', 'Lower']] }),
+        input('Control unit ID (optional)', item => item.controlUnitId ?? '', value => ({ controlUnitId: value }), { optional: true }));
+    }
     if (group === 'zones') form.append(prop('kind', 'Volume purpose', { options: [['roi', 'Region of interest'], ['exclusion', 'Exclusion zone']] }));
     if (group === 'parts') form.append(prop('material', 'Material label'));
     if (group === 'measurements') {
@@ -278,6 +281,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
     const [group, obj] = locate();
     if (!obj) return;
     const copy = { ...obj, id: makeId(group), name: distinctName(plan[group], `${obj.name.slice(0, 87)} copy`) };
+    if (group === 'panels') delete copy.controlUnitId;
     if (group === 'measurements') {
       copy.a = obj.a.map((v, i) => i === 0 ? v + 20 : v);
       copy.b = obj.b.map((v, i) => i === 0 ? v + 20 : v);

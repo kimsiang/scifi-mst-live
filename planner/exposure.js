@@ -131,7 +131,8 @@ export function createExposure(host, { onSettings }) {
     const seconds = days * DAY_IN_SECONDS;
     const duration = days === 1 ? '1 day' : format(days) + ' days';
     const rois = plan.zones.filter(zone => zone.kind === 'roi');
-    const panelNames = new Map(plan.panels.map(panel => [panel.id, panel.name]));
+    const panelNames = new Map(plan.panels.map(panel => [panel.id,
+      panel.controlUnitId ? `${panel.name} · Control unit ${panel.controlUnitId}` : panel.name]));
     const count = result.summedHz * seconds;
     expected.value.textContent = formatCount(count);
     expected.unit.textContent = 'over ' + duration;

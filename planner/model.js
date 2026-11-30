@@ -101,9 +101,11 @@ export function validatePlan(raw) {
     return out;
   }
   let nTriangles = 0;
-  const panels = list(raw.panels, LIMITS.panels, 'Detectors').map(p => ({
-    ...box(p, 't'), role: oneOf(p.role, ['upper', 'lower'], 'Detector arm'), yaw: angle(p.yaw, 'Detector yaw')
-  }));
+  const panels = list(raw.panels, LIMITS.panels, 'Detectors').map(p => {
+    const panel = { ...box(p, 't'), role: oneOf(p.role, ['upper', 'lower'], 'Detector arm'), yaw: angle(p.yaw, 'Detector yaw') };
+    if ('controlUnitId' in p && p.controlUnitId !== '') panel.controlUnitId = text(p.controlUnitId, 'Control unit ID');
+    return panel;
+  });
   const parts = list(raw.parts, LIMITS.parts, 'Structural parts').map(p => {
     record(p, 'Structural part');
     const mesh = 'vertices' in p || 'faces' in p;

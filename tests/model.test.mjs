@@ -22,6 +22,20 @@ test('baseline geometry matches the live arm midpoint convention and round-trips
   assert.deepEqual(validatePlan(JSON.parse(JSON.stringify(plan))),plan);
 });
 
+test('optional hardware labels round-trip and can be cleared on older field plans', () => {
+  const plan = defaultPlan();
+  assert.equal('controlUnitId' in validatePlan(plan).panels[0], false);
+  plan.panels[0].controlUnitId = '  A5202-07 / X  ';
+  const reopened = validatePlan(JSON.parse(JSON.stringify(plan)));
+  assert.equal(reopened.panels[0].controlUnitId, 'A5202-07 / X');
+  reopened.panels[0].controlUnitId = '';
+  assert.equal('controlUnitId' in validatePlan(reopened).panels[0], false);
+  for (const invalid of [42, 'a'.repeat(101), 'line\nbreak']) {
+    plan.panels[0].controlUnitId = invalid;
+    assert.throws(() => validatePlan(plan), /Control unit ID/);
+  }
+});
+
 test('a live geometry handoff changes dimensions and does not invent reinforcement', () => {
   const g={detX:300,detY:420,objX:777,objY:601,objZ:155,upperZ:212,lowerZ:-251,panelThickness:2};
   const plan=fromLiveGeometry(g);
