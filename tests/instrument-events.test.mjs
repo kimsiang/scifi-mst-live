@@ -1,0 +1,100 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { SIM } from '../planner/instrument-core.js';
+import { defaultPlan } from '../planner/model.js';
+import { inspectInstrument, nextInstrumentEvent } from '../planner/instrument-events.js';
+
+const inspect = plan => inspectInstrument(plan, 'upper-arm', 'lower-arm');
+const shift = (p, origin) => p.map((v,i) => v + origin[i]);
+
+test('planner and original instrument return identical generated tracks, fits, cluster positions and PoCA', () => {
+  const plan = defaultPlan();
+  const inspection = inspect(plan);
+  assert.equal(inspection.supported, true, inspection.reason);
+  const seed = 20261001;
+  const event = nextInstrumentEvent(inspection,seed);
+  assert.equal(event.reconstructed,true);
+  assert.equal(event.seed,seed);
+  const G = SIM.build(inspection.parameters);
+  SIM.seed(seed);
+  let raw, tries = 0;
+  do { raw = SIM.simulate(G,true); tries++; } while (!raw.ok && tries < 400);
+  assert.equal(event.tries,tries);
+  assert.deepEqual(event.truth,raw.path);
+  assert.deepEqual(event.poca,[raw.poca.x,raw.poca.y,raw.poca.z]);
+  assert.equal(event.thetaMrad,raw.th);
+  assert.equal(event.momentumGeV,raw.pObj/1000);
+  const join = Math.max(G.zBot,Math.min(G.zGen,raw.poca.z));
+  const fit = (arm,z) => [...raw.fit[arm].map(f=>f.a+f.b*z),z];
+  assert.deepEqual(event.fits,[[fit(0,G.zGen),fit(0,join)],[fit(1,join),fit(1,G.zBot)]]);
+  const hits = G.layers.flatMap(layer => raw.clu[layer.id].map(c => {
+    const v = raw.cross[layer.id].v;
+    return layer.proj===0 ? [c.u,v,layer.z] : [v,c.u,layer.z];
+  }));
+  assert.ok(hits.length > 0);
+  assert.deepEqual(event.hits,hits);
+  assert.match(event.hitDescription,/simulated position along the fibre/);
+  nextInstrumentEvent(inspection,seed+1);
+  assert.deepEqual(nextInstrumentEvent(inspection,seed),event);
+});
+
+test('world translation preserves physics and moves truth, fits, hits and PoCA consistently', () => {
+  const base = defaultPlan(), moved = structuredClone(base), offset = [375,-90,45];
+  for (const item of [...moved.parts,...moved.panels]) {
+    item.x += offset[0]; item.y += offset[1]; item.z += offset[2];
+  }
+  const seed = 352;
+  const a = nextInstrumentEvent(inspect(base),seed);
+  const meta = inspect(moved);
+  assert.deepEqual(meta.origin,offset);
+  const b = nextInstrumentEvent(meta,seed);
+  assert.deepEqual(b.truth,a.truth.map(p=>shift(p,offset)));
+  assert.deepEqual(b.hits,a.hits.map(p=>shift(p,offset)));
+  assert.deepEqual(b.fits,a.fits.map(seg=>seg.map(p=>shift(p,offset))));
+  assert.deepEqual(b.poca,shift(a.poca,offset));
+  assert.equal(a.thetaMrad,b.thetaMrad);
+});
+
+test('equal apertures and symmetric arm spacing map onto the real instrument parameters', () => {
+  const p = defaultPlan();
+  p.panels.forEach(panel => { panel.w=400; panel.d=600; panel.z += panel.role==='upper' ? 12 : -12; });
+  const info = inspect(p);
+  assert.equal(info.supported,true,info.reason);
+  assert.equal(info.parameters.detX,400);
+  assert.equal(info.parameters.detY,600);
+  assert.equal(info.parameters.gap,p.instrument.parameters.gap+12);
+  assert.equal(info.geometry.det.HX,200);
+  assert.equal(info.geometry.det.HY,300);
+});
+
+test('unsupported panel and material edits cannot silently use the instrument', () => {
+  for (const edit of [
+    p=>{p.panels[0].x+=2;},p=>{p.panels[0].yaw=45;},p=>{p.panels[0].w-=1;},
+    p=>{p.panels[1].t+=1;},p=>{p.panels[0].z+=1;},p=>{p.parts[0].material='Lead';},
+    p=>{p.panels.forEach(panel=>{panel.w=2400;});},p=>{p.panels=[];},
+  ]) {
+    const p=defaultPlan();edit(p);
+    const info=inspect(p);
+    assert.equal(info.supported,false);
+    assert.ok(info.reason);
+    const ev = nextInstrumentEvent(info,17);
+    assert.equal(ev.status,info.reason);
+    assert.equal(ev.tries,0);
+    assert.equal(ev.reconstructed,false);
+    assert.deepEqual(ev.truth,[]);
+  }
+});
+
+test('a low-light high-threshold setup reports unreconstructed trials without invented fits', () => {
+  const p = defaultPlan();
+  Object.assign(p.instrument.parameters,{ly:2,thr:8,noise:0});
+  const inspection = inspect(p);
+  const e = nextInstrumentEvent(inspection,7);
+  assert.match(e.status,/No reconstruction in 400 trials/);
+  assert.equal(e.tries,400);
+  assert.equal(e.reconstructed,false);
+  assert.equal(e.thetaMrad,null);
+  assert.equal(e.poca,null);
+  assert.deepEqual(e.fits,[]);
+  assert.ok(e.truth.length>1);
+});
