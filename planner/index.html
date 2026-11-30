@@ -3,12 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#112038">
+<meta name="theme-color" content="#051c2c">
 <title>SciFi-MST Live · Muon tomography workspace</title>
 <link rel="stylesheet" href="planner.css">
 <link rel="stylesheet" href="editor.css">
 <link rel="stylesheet" href="exposure.css">
 <link rel="stylesheet" href="events.css">
+<link rel="stylesheet" href="console.css">
 </head>
 <body>
 <header class="mast">
@@ -39,7 +40,18 @@
     <button id="events-tab" data-page="events"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 5h14M3 15h14M6 2l4 6-1 4 5 6"/><circle cx="10" cy="8" r="1.4"/></svg>Events</button>
     <button id="exposure-tab" data-page="exposure"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 3v14h14M6 13l4-6 3 3 4-6"/></svg>Exposure</button>
     <button id="drawing-tab" data-page="drawing"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 4h14v12H3zM6 12l4-6 4 6z"/></svg>Field drawing</button>
+    <div id="display-switch" role="group" aria-label="Event display" hidden>
+      <button type="button" id="instrument-mode" aria-pressed="false" aria-controls="live-display">Instrument</button>
+      <button type="button" id="survey-mode" aria-pressed="false" aria-controls="scene-page">Survey overlay</button>
+    </div>
   </nav>
+  <section id="live-display" aria-label="SciFi-MST Live instrument" hidden>
+    <div id="live-panel-actions">
+      <label id="live-pair-label" hidden>Detector pair <select id="live-pair"></select></label>
+      <span id="live-status" role="status"></span>
+      <button id="apply-live-setup" type="button" hidden>Apply setup to survey</button>
+    </div>
+  </section>
   <section id="scene-page" aria-labelledby="layout-tab">
     <div class="layout-grid">
       <div class="scene-col">
@@ -71,13 +83,6 @@
   <section id="drawing-page" aria-labelledby="drawing-tab" hidden><div id="drawing"></div></section>
   <noscript>Enable JavaScript to edit a survey or inspect simulated events.</noscript>
 </main>
-<dialog id="detail-dialog" aria-labelledby="detail-title">
-  <div class="detail-top">
-    <div><h2 id="detail-title">Instrument detail</h2><p id="detail-context"></p></div>
-    <div class="detail-actions"><button type="button" id="apply-detail" disabled>Apply setup to survey</button><button type="button" id="close-detail">Return to workspace</button></div>
-  </div>
-  <div id="detail-screen"></div>
-</dialog>
 <footer><span>SciFi-MST Live</span><span>Muon scattering tomography</span></footer>
 <script type="module" src="app.js"></script>
 </body>

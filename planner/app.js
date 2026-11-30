@@ -5,7 +5,7 @@ import { createEditor } from './editor.js';
 import { createDrawing } from './drawing.js';
 import { createExposure } from './exposure.js';
 import { createEvents } from './events.js';
-import { inspectInstrument } from './instrument-events.js';
+import { createLiveDisplay } from './live-display.js';
 
 const get = id => document.getElementById(id);
 const draftKey = 'scifi.planner.draft.v1';
@@ -62,7 +62,9 @@ let worker;
 let editorPlan = null;
 let lastSaved = '';
 let eventFrame = {event:null,layers:{},pair:null};
-let detail = null;
+let preferredDisplay = 'instrument';
+let nativeVisible = false;
+let renderedPairOptions = '';
 const viewNames = ['layout','events','exposure','drawing'];
 const formatRate = new Intl.NumberFormat('en', {maximumSignificantDigits:3});
 const pendingText = document.createElement('p');
@@ -171,8 +173,12 @@ const exposure = createExposure(get('exposure'),{
 const events = createEvents(get('events'),{
   transportHost:get('event-transport'),
   onFrame(event,layers,pair) {
+    const old = eventFrame.pair;
     eventFrame = {event,layers,pair};
     renderScene();
+    if (page === 'events' && pair && (pair.upperId !== old?.upperId || pair.lowerId !== old?.lowerId)) {
+      queueMicrotask(syncDisplay);
+    }
   },
   onEdit(pair) {
     showPage('layout');
@@ -180,7 +186,7 @@ const events = createEvents(get('events'),{
   },
   onExposure:()=>showPage('exposure'),
   onDrawing:()=>showPage('drawing'),
-  onDetail:openInstrument,
+  onDetail:() => chooseDisplay('instrument'),
   onMarkROI(event) {
     if (!event?.reconstructed || !event.poca?.every(Number.isFinite)) return;
     const [x,y,z] = event.poca.map(roundMm);
@@ -198,51 +204,66 @@ function openEvents(pair) {
   showPage('events');
   get('events-tab').focus();
 }
-function openInstrument(pair,event,seed) {
-  if (!pair) return;
-  const inspection = inspectInstrument(plan,pair.upperId,pair.lowerId);
-  if (!inspection.supported) {message(inspection.reason,true);return;}
-  const replay = event?.reconstructed && Number.isInteger(seed);
-  const url = new URL('../instrument.html',location.href);
-  url.searchParams.set('embedded','1');
-  url.searchParams.set('parameters',JSON.stringify(inspection.parameters ?? inspection.geometry.P));
-  if (replay) url.searchParams.set('seed',String(seed));
-  const frame = document.createElement('iframe');
-  frame.title = 'Detailed SciFi fibre simulation and imaging controls';
-  detail = {frame,pair,origin:inspection.origin,sourcePlan:plan};
-  get('detail-context').textContent = plan.name+' · '+(replay ? 'Replaying the selected simulated event' : 'Selected detector pair');
-  get('apply-detail').disabled = true;
-  get('detail-screen').replaceChildren(frame);
-  events.setActive(false);
-  frame.src = url.href;
-  get('detail-dialog').showModal();
-}
-get('close-detail').onclick = () => get('detail-dialog').close();
-get('detail-dialog').addEventListener('close', () => {
-  detail = null;
-  get('detail-screen').replaceChildren();
-  events.setActive(page === 'events');
-});
-get('apply-detail').onclick = () => {
-  detail?.frame.contentWindow.postMessage({type:'scifi:request-setup'},location.origin);
-};
-window.addEventListener('message',e=>{
-  if (!detail || e.origin !== location.origin || e.source !== detail.frame.contentWindow) return;
-  if (e.data?.type === 'scifi:instrument-ready') {
-    get('apply-detail').disabled = false;
-  } else if (e.data?.type === 'scifi:apply-setup') {
-    try {
-      if (plan !== detail.sourcePlan) throw Error('The survey changed while the instrument was open.');
-      const {upperId,lowerId} = detail.pair;
-      const updated = overlayInstrumentSetup(plan,upperId,lowerId,e.data.setup,detail.origin);
-      if (!apply(updated,upperId)) throw Error('The returned geometry could not be applied.');
-      get('detail-dialog').close();
-      message('Applied the instrument setup to this survey. Undo edit restores the previous setup.');
-    } catch (error) {get('detail-context').textContent = error.message;}
+const live = createLiveDisplay({
+  host:get('live-display'), status:get('live-status'), applyButton:get('apply-live-setup'),
+  describe:() => events.describeInstrument(),
+  onEvent:(event,pair) => events.adoptInstrumentEvent(event,pair),
+  onApply(pair,origin,setup) {
+    const updated = overlayInstrumentSetup(plan,pair.upperId,pair.lowerId,setup,origin);
+    if (!apply(updated,pair.upperId)) throw Error('Could not apply the instrument geometry.');
+    message('Applied the instrument settings to the survey. Undo edit is available in Layout.');
   }
 });
+function chooseDisplay(mode) {
+  preferredDisplay = mode;
+  syncDisplay();
+}
+get('instrument-mode').onclick = () => chooseDisplay('instrument');
+get('survey-mode').onclick = () => chooseDisplay('survey');
+get('live-pair').onchange = e => {
+  events.preparePair(...JSON.parse(e.target.value));
+  syncDisplay();
+};
+function showPairSelector(pair) {
+  const pairs = candidatePairs();
+  get('live-pair-label').hidden = pairs.length < 2;
+  if (pairs.length < 2) return;
+  const names = new Map(plan.panels.map(p => [p.id,p.name]));
+  const options = pairs.map(({upperId,lowerId}) => [JSON.stringify([upperId,lowerId]),names.get(upperId)+' / '+names.get(lowerId)]);
+  const key = JSON.stringify(options);
+  const select = get('live-pair');
+  if (key !== renderedPairOptions) {
+    select.replaceChildren(...options.map(([value,label]) => new Option(label,value)));
+    renderedPairOptions = key;
+  }
+  select.value = JSON.stringify([pair.upperId,pair.lowerId]);
+}
+function syncDisplay() {
+  const viewingEvents = page === 'events';
+  const context = viewingEvents ? events.describeInstrument() : null;
+  const available = Boolean(context?.inspection.supported && !context.blocked);
+  nativeVisible = viewingEvents && preferredDisplay === 'instrument' && available;
+  document.body.classList.toggle('instrument-primary',nativeVisible);
+  get('display-switch').hidden = !viewingEvents;
+  get('instrument-mode').disabled = !available;
+  get('instrument-mode').title = available ? 'Open the fibre-level detector'
+    : context?.blocked || context?.inspection.reason || 'Select an upper and lower detector in Layout.';
+  get('instrument-mode').setAttribute('aria-pressed',String(nativeVisible));
+  get('survey-mode').setAttribute('aria-pressed',String(viewingEvents && !nativeVisible));
+  get('live-display').hidden = !nativeVisible;
+  get('scene-page').hidden = page !== 'layout' && !(viewingEvents && !nativeVisible);
+  if (nativeVisible) {
+    events.setActive(false);
+    showPairSelector(context.pair);
+    live.show(context);
+  } else {
+    if (viewingEvents && !available) live.discard(); else live.hide();
+    events.setActive(viewingEvents);
+  }
+}
 
 function renderScene() {
+  if (nativeVisible) return;
   const inspecting = page === 'events';
   if (!inspecting && page !== 'layout') return;
   const {event,layers,pair} = eventFrame;
@@ -292,6 +313,7 @@ function candidatePairs() {
 }
 function rateUI() {
   events.update(plan,candidatePairs());
+  syncDisplay();
   get('panel-count').textContent = String(plan.panels.length);
   get('pair-count').textContent = pairResult ? String(pairResult.pairs.length) : '…';
   get('rate-value').textContent = pairResult ? formatRate.format(pairResult.summedHz)+' Hz' : '…';
@@ -354,14 +376,12 @@ function render() {
 }
 function showPage(next, recordNavigation = true) {
   if (!viewNames.includes(next)) next = 'layout';
-  const sharedScene = next === 'layout' || next === 'events';
   page = next; pickMode = null; firstPoint = null;
   if (recordNavigation && location.hash !== '#'+next) window.history.pushState(null,'','#'+next);
   for (const button of document.querySelectorAll('[data-page]')) {
     if (button.dataset.page === next) button.setAttribute('aria-current','page');
     else button.removeAttribute('aria-current');
   }
-  get('scene-page').hidden = !sharedScene;
   get('exposure-page').hidden = next !== 'exposure';
   get('drawing-page').hidden = next !== 'drawing';
   get('scene-page').setAttribute('aria-labelledby',next+'-tab');
@@ -376,7 +396,6 @@ function showPage(next, recordNavigation = true) {
   if (next !== 'layout') get('conflicts').hidden = true;
   if (next !== 'events') events.setActive(false);
   render();
-  if (next === 'events' && !detail) events.setActive(true);
 }
 window.addEventListener('hashchange',()=>showPage(location.hash.slice(1),false));
 function setCamera(mode) {
