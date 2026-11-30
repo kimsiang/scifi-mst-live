@@ -58,7 +58,7 @@ function setValue(input, value) {
   input.setCustomValidity('');
 }
 
-export function createExposure(host, { onSettings }) {
+export function createExposure(host, { onSettings, onInspectPair }) {
   const section = element('section', 'exp-workspace');
   const header = element('header', 'exp-header');
   const heading = element('h2', '', 'Exposure forecast');
@@ -163,6 +163,13 @@ export function createExposure(host, { onSettings }) {
           element('span', '', panelNames.get(pair.upperId) || pair.upperId),
           element('span', 'exp-pair-lower', panelNames.get(pair.lowerId) || pair.lowerId)
         );
+        if (onInspectPair) {
+          const inspect = element('button', 'exp-inspect', 'Inspect events');
+          inspect.type = 'button';
+          inspect.setAttribute('aria-label', 'Inspect events for '+panelNames.get(pair.upperId)+' and '+panelNames.get(pair.lowerId));
+          inspect.onclick = () => onInspectPair(pair.upperId,pair.lowerId);
+          pairName.append(inspect);
+        }
         row.append(pairName);
         for (const text of [format(pair.hz), formatCount(pair.hz * seconds), rois.length ? formatCount(pair.roiHz * seconds) : '—']) {
           row.append(element('td', '', text));
