@@ -1,0 +1,307 @@
+import { importMeshes, makeId, LIMITS } from './model.js';
+
+const GROUPS = [
+  ['panels', 'Detectors'], ['zones', 'Scan volumes'],
+  ['parts', 'Structure'], ['measurements', 'Dimensions'],
+];
+const AXES = ['x', 'y', 'z'];
+const ICONS = {
+  upper: 'M3 9 12 4l9 5-9 5z M3 13l9 5 9-5',
+  lower: 'M3 11 12 6l9 5-9 5z M3 15l9 5 9-5',
+  roi: 'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5 M9 12h6m-3-3v6',
+  exclusion: 'M4 5h16v14H4z M5 16l7-10m0 12 7-11',
+  parts: 'M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 5 9-5 M12 12v9',
+  measurements: 'M3 16 16 3l5 5L8 21z M8 12l3 3m1-7 3 3',
+  add: 'M12 5v14 M5 12h14', import: 'M12 15V3m-4 4 4-4 4 4 M4 14v6h16v-6',
+  place: 'M12 3v4m0 10v4M3 12h4m10 0h4 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0z',
+  copy: 'M8 8h12v13H8z M4 16H3V3h12v1', remove: 'M4 6h16 M9 6V3h6v3 M7 7l1 14h8l1-14',
+};
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function icon(key) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', ICONS[key]);
+  svg.append(path);
+  return svg;
+}
+function button(label, handler, glyph, className = '') {
+  const node = el('button', `edi-btn ${className}`);
+  node.type = 'button';
+  if (glyph) node.append(icon(glyph));
+  node.append(document.createTextNode(label));
+  node.addEventListener('click', handler);
+  return node;
+}
+function typeOf(group, obj) {
+  if (group === 'panels') return [obj.role, obj.role === 'upper' ? 'Upper detector' : 'Lower detector'];
+  if (group === 'zones') return [obj.kind, obj.kind === 'roi' ? 'Region of interest' : 'Exclusion zone'];
+  if (group === 'parts') return ['parts', obj.vertices ? 'Imported mesh' : 'Structure block'];
+  return ['measurements', 'Dimension'];
+}
+function lengthOf(m) {
+  const delta = m.b.map((b, i) => b - m.a[i]);
+  return m.axis === 'free' ? Math.hypot(...delta) : Math.abs(delta[AXES.indexOf(m.axis)]);
+}
+function option(value, title) {
+  const node = el('option', '', title);
+  node.value = value;
+  return node;
+}
+function labelledField(title, control) {
+  const label = el('label', 'edi-field');
+  label.append(el('span', '', title), control);
+  return label;
+}
+function distinctName(objects, base) {
+  const existing = new Set(objects.map(obj => obj.name));
+  let n = 1;
+  while (existing.has(`${base} ${n}`)) n++;
+  return `${base} ${n}`;
+}
+
+export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
+  let plan, selection, formKey, listKey, bindings = [], importPending = false;
+  const objectButtons = new Map();
+  const root = el('section', 'edi-root');
+  const top = el('div', 'edi-head');
+  const title = el('h2', '', 'Scene objects');
+  const total = el('span', 'edi-count');
+  top.append(title, total);
+  const library = el('div', 'edi-list');
+  library.setAttribute('role', 'group');
+  library.setAttribute('aria-label', 'Scene objects');
+  const commands = el('div', 'edi-toolbar');
+  const addMenu = el('div', 'edi-menu');
+  const importer = el('div', 'edi-import');
+  const form = el('div', 'edi-properties');
+  root.append(top, library, commands, addMenu, importer, form);
+  host.replaceChildren(root);
+
+  const addButton = button('Add object', () => setPanel(addMenu.hidden ? 'add' : null), 'add');
+  const importButton = button('Import CAD', () => setPanel(importer.hidden ? 'import' : null), 'import');
+  commands.append(addButton, importButton);
+  function setPanel(mode) {
+    addMenu.hidden = mode !== 'add';
+    importer.hidden = mode !== 'import';
+    addButton.setAttribute('aria-expanded', String(!addMenu.hidden));
+    importButton.setAttribute('aria-expanded', String(!importer.hidden));
+  }
+  setPanel(null);
+  root.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    const trigger = !addMenu.hidden ? addButton : !importer.hidden ? importButton : null;
+    if (trigger) { setPanel(null); trigger.focus(); }
+  });
+
+  function locate(id = selection) {
+    for (const [group] of GROUPS) {
+      const object = plan[group].find(item => item.id === id);
+      if (object) return [group, object];
+    }
+    return [];
+  }
+  function change(group, values, id) {
+    try {
+      if (values.length > LIMITS[group]) throw new Error(`A plan can contain up to ${LIMITS[group]} ${GROUPS.find(([key]) => key === group)[1].toLowerCase()} objects.`);
+      return onChange({ ...plan, [group]: values }, id) !== false;
+    } catch (err) { onMessage(err.message); return false; }
+  }
+  function patchSelected(update) {
+    const [group, selected] = locate();
+    if (selected) change(group, plan[group].map(obj => obj.id === selected.id ? { ...obj, ...update } : obj), selected.id);
+  }
+  function addObject(type) {
+    const part = plan.parts[0];
+    const center = { x: part?.x ?? 0, y: part?.y ?? 0, z: part?.z ?? 0 };
+    let group, obj;
+    if (['upper', 'lower'].includes(type)) {
+      group = 'panels';
+      const prior = plan.panels.find(p => p.role === type);
+      const size = prior || plan.panels[0];
+      const z = center.z + (type === 'upper' ? 1 : -1) * ((part?.h ?? 250) / 2 + 100);
+      obj = { x: prior ? prior.x + prior.w + 20 : center.x, y: prior?.y ?? center.y, z: prior?.z ?? z,
+        w: size?.w ?? 500, d: size?.d ?? 500, t: size?.t ?? 4, yaw: prior?.yaw ?? 0, role: type,
+        name: distinctName(plan.panels, type === 'upper' ? 'Upper detector' : 'Lower detector') };
+    } else if (['roi', 'exclusion'].includes(type)) {
+      group = 'zones';
+      obj = { ...center, w: 200, d: 200, h: 100, kind: type,
+        name: distinctName(plan.zones, type === 'roi' ? 'Scan volume' : 'Exclusion zone') };
+    } else if (type === 'parts') {
+      group = 'parts';
+      obj = { ...center, w: 400, d: 400, h: 200, material: 'Concrete', name: distinctName(plan.parts, 'Structure block') };
+    } else {
+      group = 'measurements';
+      const a = [center.x, center.y, center.z];
+      obj = { a, b: [a[0] + 100, a[1], a[2]], axis: 'free', name: distinctName(plan.measurements, 'Dimension') };
+    }
+    obj.id = makeId(group);
+    if (change(group, [...plan[group], obj], obj.id)) {
+      setPanel(null);
+      form.querySelector('input')?.focus({ preventScroll: true });
+    }
+  }
+  for (const [type, label] of [['upper', 'Upper detector'], ['lower', 'Lower detector'], ['roi', 'Region of interest'],
+    ['exclusion', 'Exclusion zone'], ['parts', 'Structure block'], ['measurements', 'Manual dimension']]) {
+    addMenu.append(button(label, () => addObject(type), type, `edi-choice edi-${type}`));
+  }
+
+  addMenu.append(button('Pick dimension', () => { setPanel(null); onPick('measure'); }, 'measurements', 'edi-choice edi-measurements'));
+
+  const units = el('select');
+  for (const [value, label] of [['mm', 'Millimetres (mm)'], ['cm', 'Centimetres (cm)'], ['m', 'Metres (m)']]) units.append(option(value, label));
+  const pickFiles = el('input');
+  pickFiles.type = 'file'; pickFiles.multiple = true; pickFiles.accept = '.obj,.stl'; pickFiles.hidden = true;
+  const choose = button('Choose mesh files', () => pickFiles.click(), 'import', 'edi-solid');
+  importer.append(el('p', 'edi-hint', 'Select STL or OBJ files that share a coordinate origin. Choose the units used in the source model.'),
+    labelledField('Source units', units), choose, pickFiles);
+  pickFiles.addEventListener('change', async () => {
+    if (importPending || !pickFiles.files.length) return;
+    const files = Array.from(pickFiles.files);
+    const target = plan;
+    pickFiles.value = ''; importPending = true; choose.disabled = true;
+    try {
+      const parts = await importMeshes(files, units.value);
+      if (target !== plan) throw new Error('The layout changed during import. Choose the files again to add them to the current layout.');
+      if (change('parts', [...plan.parts, ...parts], parts[0].id)) {
+        setPanel(null);
+        onMessage(`Imported ${parts.length} structure ${parts.length === 1 ? 'part' : 'parts'}.`);
+      }
+    } catch (err) { onMessage(err.message); }
+    finally { importPending = false; choose.disabled = false; }
+  });
+
+  function listObjects() {
+    // Keep the same buttons during editing and scene-camera updates so keyboard focus remains stable.
+    const signature = JSON.stringify(GROUPS.map(([group]) => plan[group].map(o => [o.id, o.name, typeOf(group, o)[0]])));
+    if (signature !== listKey) {
+      listKey = signature;
+      const scroll = library.scrollTop;
+      const fragment = document.createDocumentFragment();
+      objectButtons.clear();
+      for (const [group, groupName] of GROUPS) {
+        if (!plan[group].length) continue;
+        const section = el('div', 'edi-group');
+        section.append(el('div', 'edi-kind', groupName));
+        for (const obj of plan[group]) {
+          const [key, label] = typeOf(group, obj);
+          const row = el('button', `edi-object edi-${key}`);
+          row.type = 'button'; row.setAttribute('aria-label', `${obj.name}, ${label}`);
+          row.append(icon(key), el('span', '', obj.name));
+          row.addEventListener('click', () => { setPanel(null); onSelect(obj.id); });
+          objectButtons.set(obj.id, row);
+          section.append(row);
+        }
+        fragment.append(section);
+      }
+      total.textContent = String(objectButtons.size);
+      if (!objectButtons.size) fragment.append(el('p', 'edi-hint', 'Add a detector or import a structure to start your layout.'));
+      library.replaceChildren(fragment);
+      library.scrollTop = scroll;
+    }
+    for (const [id, row] of objectButtons) row.setAttribute('aria-pressed', String(id === selection));
+  }
+
+  function inspector(group, obj) {
+    const [glyph, label] = typeOf(group, obj);
+    const heading = el('div', `edi-selection edi-${glyph}`);
+    heading.append(icon(glyph), el('h3', '', label));
+    form.append(heading);
+    function input(label, read, write, opts = {}) {
+      const field = el(opts.options ? 'select' : 'input');
+      if (opts.options) for (const [k, v] of opts.options) field.append(option(k, v));
+      else if (opts.number) {
+        field.type = 'number'; field.step = 'any'; field.required = true;
+        field.min = opts.positive ? '0' : String(-LIMITS.coordinate);
+        field.max = String(LIMITS.coordinate);
+        if (opts.angle) { field.removeAttribute('min'); field.removeAttribute('max'); }
+      } else { field.type = 'text'; field.maxLength = LIMITS.text; field.required = true; }
+      if (opts.readOnly) field.readOnly = true;
+      field.setAttribute('aria-label', opts.fullLabel || label);
+      const sync = item => { const value = String(read(item)); if (field.value !== value) field.value = value; };
+      bindings.push(sync);
+      function commit() {
+        const [, current] = locate();
+        if (!current || field.readOnly) return;
+        const v = opts.number ? field.valueAsNumber : field.value.trim();
+        const invalid = opts.number ? !Number.isFinite(v) || (opts.positive && v <= 0) : !v;
+        field.setCustomValidity(invalid ? (opts.positive ? 'Enter a dimension greater than zero.' : 'Enter a value.') : '');
+        if (!field.reportValidity()) { sync(current); field.setCustomValidity(''); return; }
+        if (read(current) !== v) patchSelected(write(v, current));
+        const [, latest] = locate();
+        if (latest) sync(latest);
+      }
+      field.addEventListener('change', commit);
+      field.addEventListener('keydown', e => { if (e.key === 'Enter' && field.tagName === 'INPUT') { e.preventDefault(); commit(); } });
+      return labelledField(label, field);
+    }
+    const prop = (key, title, opts) => input(title, item => item[key], value => ({ [key]: value }), opts);
+    const line = (title, nodes) => {
+      const group = el('fieldset', 'edi-coords');
+      group.append(el('legend', '', title), ...nodes);
+      form.append(group);
+    };
+    form.append(prop('name', 'Name'));
+    if (group === 'panels') form.append(prop('role', 'Pairing bank', { options: [['upper', 'Upper'], ['lower', 'Lower']] }));
+    if (group === 'zones') form.append(prop('kind', 'Volume purpose', { options: [['roi', 'Region of interest'], ['exclusion', 'Exclusion zone']] }));
+    if (group === 'parts') form.append(prop('material', 'Material label'));
+    if (group === 'measurements') {
+      form.append(prop('axis', 'Measure along', { options: [['free', '3D distance'], ['x', 'X axis'], ['y', 'Y axis'], ['z', 'Z axis']] }));
+      for (const key of ['a', 'b']) {
+        const point = key.toUpperCase();
+        line(`Point ${point} (mm)`, AXES.map((axis, i) => input(axis.toUpperCase(), item => item[key][i],
+          (value, cur) => ({ [key]: cur[key].map((old, n) => n === i ? value : old) }), { number: true, fullLabel: `Point ${point}, ${axis.toUpperCase()} (mm)` })));
+      }
+      const value = el('output', 'edi-distance');
+      bindings.push(item => { value.textContent = `Distance  ${lengthOf(item).toLocaleString(undefined, { maximumFractionDigits: 2 })} mm`; });
+      form.append(value, button('Pick a new dimension', () => onPick('measure'), 'measurements'));
+    } else {
+      line('Centre position (mm)', AXES.map(axis => prop(axis, axis.toUpperCase(), { number: true, fullLabel: `Centre ${axis.toUpperCase()} (mm)` })));
+      const thickness = group === 'panels' ? 't' : 'h';
+      line(obj.vertices ? 'Mesh bounds (mm)' : group === 'panels' ? 'Panel dimensions (mm)' : 'Dimensions (mm)',
+        [['w', 'Width'], ['d', 'Depth'], [thickness, group === 'panels' ? 'Thickness' : 'Height']].map(([key, label]) =>
+          prop(key, label, { number: true, positive: true, readOnly: !!obj.vertices, fullLabel: `${label} (mm)` })));
+      if (group === 'panels') form.append(prop('yaw', 'Rotation about Z (°)', { number: true, angle: true }));
+      form.append(button('Place in scene', () => onPick('place'), 'place'));
+    }
+    const actions = el('div', 'edi-actions');
+    actions.append(button('Duplicate', duplicate, 'copy'), button('Remove', remove, 'remove', 'edi-delete'));
+    form.append(actions);
+  }
+  function duplicate() {
+    const [group, obj] = locate();
+    if (!obj) return;
+    const copy = { ...obj, id: makeId(group), name: distinctName(plan[group], `${obj.name.slice(0, 87)} copy`) };
+    if (group === 'measurements') {
+      copy.a = obj.a.map((v, i) => i === 0 ? v + 20 : v);
+      copy.b = obj.b.map((v, i) => i === 0 ? v + 20 : v);
+    } else copy.x += Math.max(10, Math.round(obj.w * .15));
+    change(group, [...plan[group], copy], copy.id);
+  }
+  function remove() {
+    const [group, obj] = locate();
+    if (!obj) return;
+    const remaining = plan[group].filter(item => item.id !== obj.id);
+    const next = remaining[0] || GROUPS.flatMap(([key]) => key === group ? [] : plan[key])[0];
+    change(group, remaining, next?.id ?? null);
+  }
+  function render(nextPlan, id) {
+    plan = nextPlan; selection = id;
+    listObjects();
+    const [group, selected] = locate();
+    const key = selected ? `${group}:${selected.id}:${typeOf(group, selected)[0]}` : '';
+    if (key !== formKey) {
+      formKey = key; bindings = []; form.replaceChildren();
+      if (selected) inspector(group, selected);
+      else if (objectButtons.size) form.append(el('p', 'edi-hint', 'Select an object in the scene or list to edit its geometry.'));
+    }
+    if (selected) bindings.forEach(sync => sync(selected));
+  }
+  return { render };
+}
