@@ -434,8 +434,22 @@ const nf = (v, d = 0) => (v == null || !isFinite(v)) ? '–' : v.toLocaleString(
 const P = {...DEF};
 const options = new URLSearchParams(location.search);
 const embedded = document.documentElement.hasAttribute('data-embedded');
+const primary = embedded && options.get('primary') === '1';
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 if (embedded && options.has('parameters')) {
   Object.assign(P,physicalParameters(JSON.parse(options.get('parameters')),{live:true}));
+}
+
+const physicalSnapshot = () => JSON.stringify(physicalParameters(P, {live:true}));
+let appliedPhysical = primary ? physicalSnapshot() : null;
+let requestedPhysical = null, changedSetup = false;
+function reportSetupChange() {
+  if (!primary) return;
+  const changed = physicalSnapshot() !== appliedPhysical;
+  if (changed !== changedSetup) {
+    changedSetup = changed;
+    parent.postMessage({type:'scifi:live-dirty', dirty:changed}, location.origin);
+  }
 }
 
 const SCHEMA = {
@@ -737,12 +751,20 @@ function renderBudget() {
     rows.map(r => `<div class="k">${r[0]}</div><div class="r">${r[1]}</div>`).join('') +
     `</div><div class="note">${nf(I.nf)} fibres in ${G.layers.length} layers, +10 cm routing tail each. SCD multiplexing sets channels = SiPM ÷ factor; 64 channels per board.</div>`;
 }
-let geoTimer = 0;
+let geoTimer = 0, geometryPending = false;
 function setParam(k, v, live) {
   if (k === 'pitch' || k === 'fibD') { if (k === 'fibD' && P.pitch < v) { P.pitch = v; const r = $('p_pitch'); if (r) { r.value = v; r.previousSibling.innerHTML = `${nf(v, 2)}<small>mm</small>`; } }
     if (k === 'pitch') v = Math.max(v, P.fibD); }
   if (P[k] === v) return; P[k] = v; const kind = KIND[k];
-  if (kind === 'geo') { clearTimeout(geoTimer); geoTimer = setTimeout(rebuildAll, live ? 350 : 60); }
+  if (kind === 'geo') {
+    reportSetupChange();
+    geometryPending = true;
+    clearTimeout(geoTimer);
+    geoTimer = setTimeout(() => {
+      geoTimer = 0;
+      if (canRun()) rebuildAll();
+    }, live ? 350 : 60);
+  }
   else if (kind === 'img') { if (!live || ST.n < 200000) { imgReset(); ptsRebuild(); vox3dDirty = true; } }
   else if (kind === 'pts') { ptsRebuild(); }
   else if (kind === 'vox') { vox3dDirty = true; }
@@ -752,6 +774,7 @@ function setParam(k, v, live) {
 function applyPreset(t, over) {
   const keys = SCHEMA[t].filter(c => c.k).map(c => c.k);
   for (const k of keys) P[k] = k in over ? over[k] : DEF[k];
+  reportSetupChange();
   renderTab(); if (t === 'img') { imgReset(); ptsRebuild(); vox3dDirty = true; } else rebuildAll();
 }
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200); }
@@ -769,8 +792,25 @@ function currentSetup(geometry = SIM.build(P)) {
 }
 if (embedded) {
   window.addEventListener('message', event => {
-    if (event.origin === location.origin && event.source === parent && event.data?.type === 'scifi:request-setup') {
-      parent.postMessage({type:'scifi:apply-setup',setup:currentSetup()},location.origin);
+    if (event.origin !== location.origin || event.source !== parent) return;
+    const message = event.data;
+    if (message?.type === 'scifi:request-setup') {
+      if (primary) requestedPhysical = physicalSnapshot();
+      parent.postMessage({type:'scifi:apply-setup', setup:currentSetup()}, location.origin);
+    } else if (primary && message?.type === 'scifi:live-applied' && requestedPhysical !== null) {
+      appliedPhysical = requestedPhysical;
+      requestedPhysical = null;
+      reportSetupChange();
+      if (!changedSetup && lastProjection?.physical === appliedPhysical) publishEvent();
+      // If a slider is still rebuilding, its first event will publish the new geometry.
+    } else if (primary && message?.type === 'scifi:live-active' && typeof message.active === 'boolean') {
+      workspaceActive = message.active;
+      syncActivity();
+    } else if (primary && message?.type === 'scifi:live-seek' && isUint32(message.seed)) {
+      // A recorded single trial can be a miss even if the current filter skips misses.
+      const tries = isTrialCount(message.tries) ? message.tries : 400;
+      pendingSeek = {seed:message.seed, tries};
+      if (canRun() && !geometryPending) nextEvent(false);
     }
   });
 }
@@ -879,12 +919,12 @@ function drawFallback(raw) {
       return {...arm, id:'station-' + sl.id,
         name:(sl.trk === 0 ? 'Upper ' : 'Lower ') + (sl.s + 1), z:sl.mid, t:sl.top-sl.bot};
     });
-    fallbackPlan = {...deployment, panels, zones:[], measurements:[]};
+    fallbackPlan = {...deployment, panels, readoutBoardCount:G.inv.boards, zones:[], measurements:[]};
     fallbackGeometry = G;
     fallbackEvent = null;
   }
   if (raw) fallbackEvent = projectEvent(raw, G, [0,0,0], null, null);
-  fallbackScene.render(fallbackPlan, {readOnly:true, event:fallbackEvent,
+  fallbackScene.render(fallbackPlan, {readOnly:true, hardware:true, event:fallbackEvent,
     layers:{hits:$('sh_fib').checked, poca:$('sh_poca').checked}});
 }
 
@@ -952,11 +992,14 @@ function init3d() {
     if (THREE.GammaCorrectionShader) composer.addPass(new THREE.ShaderPass(THREE.GammaCorrectionShader));
   } catch (e) { composer = null; }
   ready3d = true;
-  resize(); window.addEventListener('resize', () => { resize(); fitCamera(curCam, false); });
+  resize(); window.addEventListener('resize', () => { if (resize()) fitCamera(curCam, false); });
   cv.addEventListener('pointerdown', () => { camFocus = null; });
 }
 function resize() {
-  if (!ready3d) return; const cv = $('stage'), w = cv.clientWidth, h = cv.clientHeight;
+  if (!ready3d || !canRun()) return false;
+  const cv = $('stage'), w = cv.clientWidth, h = cv.clientHeight;
+  if (!w || !h) return false;
+  const sizeChanged = w !== FR?.w || h !== FR?.h;
   renderer.setSize(w, h, false); camera.aspect = w / h;
   // centre the scene in the free region between the HUD columns and above the image panel
   camera.clearViewOffset(); FR = { x0: 0, x1: w, y0: 34, y1: h, w, h };
@@ -969,6 +1012,7 @@ function resize() {
   if (composer) { composer.setSize(w, h); }
   lineMats.forEach(m => m.resolution.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio()));
   IMG.dirty = true;
+  return sizeChanged;
 }
 function clearGroup(g) { for (let i = g.children.length - 1; i >= 0; i--) { const o = g.children[i]; g.remove(o); o.traverse(n => { if (n.geometry) n.geometry.dispose(); if (n.material) (Array.isArray(n.material) ? n.material : [n.material]).forEach(m => { if (m.userData.keep) return; m.dispose(); lineMats = lineMats.filter(x => x !== m); }); }); } }
 function fatLines(segs, color, width, opacity = 1) {
@@ -1392,7 +1436,7 @@ function stepAnim(now) {
     if (anim.hits) anim.hits.geometry.setDrawRange(0, upto(anim.hits.userData.z));
     if (f >= 1) finishAnim();
   }
-  if (anim.reco && anim.reco.userData.ring) { const r = anim.reco.userData.ring, t = ((now - anim.t0) % 1400) / 1400; r.scale.setScalar(1 + 1.6 * t); r.material.opacity = 0.7 * (1 - t); }
+  if (anim.reco && anim.reco.userData.ring) { const r = anim.reco.userData.ring, t = primary && reducedMotion.matches ? 0 : ((now - anim.t0) % 1400) / 1400; r.scale.setScalar(1 + 1.6 * t); r.material.opacity = 0.7 * (1 - t); }
 }
 
 /* ---------- components: numbered callouts + guide ---------- */
@@ -1621,38 +1665,124 @@ const SFX = (() => {
 /* =====================================================================================================
    RUN CONTROL
    ===================================================================================================== */
-let playing = true, rateMs = 500, lastEv = 0, bursting = false, lastShown = null;
-function nextEvent(animate = true) {
-  let ev, tries = 0;
-  do { ev = SIM.simulate(G, true); account(ev); tries++; } while (!ev.ok && !$('sh_miss').checked && tries < 400);
-  lastShown = ev; showEvent(ev, S.gen); drawEvent(ev, animate); setPocaLabel(ev);
+let playing = true, rateMs = 500, lastEv = 0, lastShown = null;
+let workspaceActive = true, frame = 0, suspendedAt = null, burst = null;
+let pendingSeek = null, nextSeed = 20261001, warmupTrials = 0, lastProjection = null;
+const isUint32 = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+const isTrialCount = value => Number.isInteger(value) && value >= 1 && value <= 400;
+const canRun = () => !primary || (workspaceActive && !document.hidden);
+
+function scheduleFrame() {
+  if (!frame && canRun()) frame = requestAnimationFrame(loop);
 }
-function runBurst(N) {
-  if (bursting) return; bursting = true; $('burst').disabled = true;
-  const target = S.acc + N, t0 = performance.now();
-  const badge = $('badge'); badge.classList.remove('miss');
-  const chunk = () => {
-    const tEnd = performance.now() + 28;
-    while (S.acc < target && performance.now() < tEnd) { for (let k = 0; k < 50 && S.acc < target; k++) account(SIM.simulate(G, false)); }
-    $('badgeTxt').textContent = `burst ${nf(N - (target - S.acc))} / ${nf(N)}`; if (Math.random() < 0.35) SFX.tick(Math.random() * 1.6 - 0.8);
-    $('evn').textContent = String(S.gen).padStart(6, '0');
-    if (S.acc < target && ST.n < CAP) requestAnimationFrame(chunk);
-    else { bursting = false; $('burst').disabled = false; vox3dDirty = true; IMG.dirty = true;
-      if (ST.n >= CAP) toast('Store full at 500 000 tracks · reset to continue');
-      else { toast(`+${nf(N)} tracks in ${nf((performance.now() - t0) / 1000, 1)} s`); SFX.done(); }
-      nextEvent(false); }
-  };
-  requestAnimationFrame(chunk);
+function syncActivity() {
+  if (!primary) return;
+  const now = performance.now();
+  if (!canRun()) {
+    if (suspendedAt !== null) return;
+    suspendedAt = now;
+    cancelAnimationFrame(frame);
+    frame = 0;
+    SFX.suspend(true);
+    return;
+  }
+  if (suspendedAt !== null) {
+    // Keep the camera, playback cadence and in-flight animations at their last visible position.
+    const elapsed = now - suspendedAt;
+    if (anim) anim.t0 += elapsed;
+    if (camAnim) camAnim.t0 += elapsed;
+    if (burst) burst.started += elapsed;
+    ledFlash += elapsed;
+    hlT0 += elapsed;
+    lastEv += elapsed;
+    suspendedAt = null;
+    SFX.suspend(false);
+    if (resize()) fitCamera(curCam, false);
+  }
+  if (geometryPending && !geoTimer) rebuildAll();
+  scheduleFrame();
+}
+function setPlaying(value) {
+  playing = value;
+  $('play').classList.toggle('on', playing);
+  $('play').firstChild.textContent = playing ? 'Pause' : 'Play';
+  $('play').setAttribute('aria-pressed', String(playing));
+  $('badge').classList.toggle('live', playing);
+}
+function publishEvent() {
+  const {event} = lastProjection;
+  parent.postMessage({type:'scifi:live-event', event, seed:event.seed, changed:changedSetup}, location.origin);
+}
+function nextEvent(animate = true) {
+  if (primary && (!canRun() || geometryPending)) return;
+  const seed = pendingSeek?.seed ?? nextSeed;
+  const limit = pendingSeek?.tries ?? ($('sh_miss').checked ? 1 : 400);
+  pendingSeek = null;
+  if (primary) {
+    SIM.seed(seed);
+    nextSeed = (seed + 0x9e3779b1) >>> 0;
+    lastEv = performance.now();
+  }
+  let ev, tries = 0;
+  do { ev = SIM.simulate(G, true); account(ev); tries++; } while (!ev.ok && tries < limit);
+  lastShown = ev;
+  showEvent(ev, S.gen); drawEvent(ev, animate && !(primary && reducedMotion.matches)); setPocaLabel(ev);
+  if (primary) {
+    const event = projectEvent(ev, G, [0,0,0], seed, tries);
+    lastProjection = {event, physical:physicalSnapshot()};
+    publishEvent();
+  }
+}
+function runBurst(size) {
+  if (burst) return;
+  warmupTrials = 0;
+  burst = {size, target:S.acc + size, started:performance.now()};
+  $('burst').disabled = true;
+  $('badge').classList.remove('miss');
+}
+function advanceSimulation() {
+  if (primary && geometryPending) return;
+  if (!burst) {
+    // Seed a modest image incrementally. The full exposure burst remains user-controlled.
+    if (!playing || warmupTrials === 0) return;
+    const end = performance.now() + 4;
+    do {
+      account(SIM.simulate(G, false));
+      warmupTrials--;
+    } while (warmupTrials > 0 && S.acc < 1200 && performance.now() < end);
+    if (S.acc >= 1200) warmupTrials = 0;
+    return;
+  }
+  const {size, target, started} = burst;
+  const end = performance.now() + (primary ? 7 : 28);
+  while (S.acc < target && ST.n < CAP && performance.now() < end) account(SIM.simulate(G, false));
+  $('badgeTxt').textContent = `burst ${nf(size - (target - S.acc))} / ${nf(size)}`;
+  if (Math.random() < 0.35) SFX.tick(Math.random() * 1.6 - 0.8);
+  $('evn').textContent = String(S.gen).padStart(6, '0');
+  if (S.acc < target && ST.n < CAP) return;
+  burst = null;
+  $('burst').disabled = false;
+  vox3dDirty = IMG.dirty = true;
+  if (ST.n >= CAP) toast('Store full at 500 000 tracks · reset to continue');
+  else { toast(`+${nf(size)} tracks in ${nf((performance.now() - started) / 1000, 1)} s`); SFX.done(); }
+  nextEvent(false);
 }
 function rebuildAll() {
+  clearTimeout(geoTimer);
+  geoTimer = 0;
+  geometryPending = false;
+  if (primary) { burst = null; $('burst').disabled = false; }
   G = SIM.build(P); resetStats(); imgReset(); ptsRebuild(); buildScene(); renderBudget(); subline();
   vox3dDirty = true; toast('Geometry updated · image reset');
   if (embedded) nextEvent(false); else runBurst(20000);
 }
-$('play').onclick = () => { playing = !playing; $('play').classList.toggle('on', playing); $('play').firstChild.textContent = playing ? 'Pause' : 'Play'; $('badge').classList.toggle('live', playing); };
+$('play').onclick = () => setPlaying(!playing);
 $('step').onclick = () => nextEvent(true);
 $('burst').onclick = () => runBurst(P.burst);
-$('reset').onclick = () => { resetStats(); imgReset(); ptsRebuild(); vox3dDirty = true; toast('Accumulated data cleared'); };
+$('reset').onclick = () => {
+  if (primary) { warmupTrials = 0; burst = null; $('burst').disabled = false; }
+  resetStats(); imgReset(); ptsRebuild(); vox3dDirty = true; toast('Accumulated data cleared');
+};
 $('imgHide').onclick = () => { const c = $('imgp').classList.toggle('collapsed'); $('imgHide').textContent = c ? 'Show' : 'Hide'; resize(); fitCamera(curCam); };
 document.querySelectorAll('[data-ms]').forEach(b => b.onclick = () => { rateMs = +b.dataset.ms; document.querySelectorAll('[data-ms]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); });
 document.querySelectorAll('[data-cam]').forEach(b => b.onclick = () => fitCamera(b.dataset.cam));
@@ -1674,12 +1804,16 @@ window.addEventListener('keydown', (e) => {
 });
 
 function loop(now) {
-  requestAnimationFrame(loop);
-  if (playing && now - lastEv > Math.max(rateMs, bursting ? 700 : 0)) { lastEv = now; nextEvent(true); }
+  frame = 0;
+  if (!canRun()) return;
+  scheduleFrame();
+  if (primary && (!lastShown || pendingSeek)) nextEvent(false);
+  else if (playing && now - lastEv > Math.max(rateMs, burst ? 700 : 0)) { lastEv = now; nextEvent(true); }
+  advanceSimulation();
   if (ready3d) {
     stepAnim(now); stepCam(now); controls.update();
-    if (TX) { const k = Math.exp(-(now - ledFlash) / 140); TX.M.ledG.emissiveIntensity = 0.35 + 4 * k; TX.M.ledB.emissiveIntensity = 0.6 + 2.5 * k; }
-    if (hlBox) hlBox.material.opacity = 0.45 + 0.55 * Math.abs(Math.sin((now - hlT0) / 380));
+    if (TX) { const k = primary && reducedMotion.matches ? 0 : Math.exp(-(now - ledFlash) / 140); TX.M.ledG.emissiveIntensity = 0.35 + 4 * k; TX.M.ledB.emissiveIntensity = 0.6 + 2.5 * k; }
+    if (hlBox) hlBox.material.opacity = primary && reducedMotion.matches ? 1 : 0.45 + 0.55 * Math.abs(Math.sin((now - hlT0) / 380));
     if (vox3dDirty && now - (loop.lv || 0) > 600) { loop.lv = now; vox3d(); }
     if (composer && $('sh_glow').checked) composer.render(); else renderer.render(scene, camera);
     updateLabels();
@@ -1703,7 +1837,10 @@ function loop(now) {
   btn.onclick = () => { on = !on; unlocked = true; SFX.set(on); paint(); save(); };
   vr.oninput = () => { SFX.setVol(vr.value / 100); save(); };
   ab.onchange = () => { SFX.setAmb(ab.checked); save(); };
-  document.addEventListener('visibilitychange', () => SFX.suspend(document.hidden));
+  document.addEventListener('visibilitychange', () => primary ? syncActivity() : SFX.suspend(document.hidden));
+  if (primary) reducedMotion.addEventListener('change', () => {
+    if (reducedMotion.matches) { setPlaying(false); finishAnim(); }
+  });
   paint();
 })();
 /* boot */
@@ -1720,17 +1857,19 @@ function loop(now) {
   if (embedded) {
     // A matching seed replays the event from the survey workspace before the user starts a new run.
     const seed = Number(options.get('seed'));
-    SIM.seed(options.has('seed') && Number.isInteger(seed) ? seed : 20261001);
-    playing = false;
-    $('play').firstChild.textContent = 'Play';
-    $('badge').classList.remove('live');
-    $('play').classList.remove('on');
+    nextSeed = options.has('seed') && Number.isInteger(seed) ? seed >>> 0 : 20261001;
+    const tries = Number(options.get('tries'));
+    if (primary && isTrialCount(tries)) pendingSeek = {seed:nextSeed, tries};
+    SIM.seed(nextSeed);
+    setPlaying(primary && !reducedMotion.matches);
     nextEvent(false);
+    // Cap both CPU time per frame and total trials, including near-zero-acceptance setups.
+    if (primary) warmupTrials = 12000;
     parent.postMessage({type:'scifi:instrument-ready'},location.origin);
   } else {
     runBurst(60000);
   }
-  requestAnimationFrame(loop);
+  if (primary) syncActivity(); else scheduleFrame();
 })();
 </script>
 
