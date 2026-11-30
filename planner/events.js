@@ -47,7 +47,32 @@ function midplane(path, panel) {
   return null;
 }
 
-export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onDetail, onMarkROI }) {
+// Classification boxes, labels and exposure duration do not change the sampled ray.
+// Compare transport geometry once per immutable plan edit, including local mesh topology.
+const panelFields = ['id', 'role', 'x', 'y', 'z', 'w', 'd', 't', 'yaw'];
+const partFields = ['x', 'y', 'z', 'w', 'd', 'h'];
+function sameRows(a, b) {
+  return a === b || Boolean(a && b && a.length === b.length && a.every((row, i) =>
+    row.length === b[i].length && row.every((value, k) => value === b[i][k])));
+}
+function sameSimulationGeometry(a, b) {
+  if (!a || a.panels.length !== b.panels.length || a.parts.length !== b.parts.length) return false;
+  if (!a.panels.every((p,i) => panelFields.every(k => p[k] === b.panels[i][k]))) return false;
+  const ap = a.instrument?.parameters, bp = b.instrument?.parameters;
+  if (ap !== bp && (!ap || !bp || Object.keys(ap).length !== Object.keys(bp).length ||
+      !Object.keys(ap).every(k => ap[k] === bp[k]))) return false;
+  return a.parts.every((p,i) => {
+    const q = b.parts[i];
+    return p === q || (p.material.trim().toLowerCase() === q.material.trim().toLowerCase() &&
+      partFields.every(k => p[k] === q[k]) && sameRows(p.vertices,q.vertices) && sameRows(p.faces,q.faces));
+  });
+}
+function hasFlux(plan) {
+  return Boolean(plan && plan.settings.intensity > 0 && plan.settings.efficiency > 0 &&
+    (plan.settings.transmission ?? 1) > 0);
+}
+
+export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onDetail, onMarkROI, transportHost }) {
   let plan = null, pairs = [], selected = null, pendingPair = null, inspection = null, needsInspection = true;
   let history = [], cursor = -1, sequence = 0, timer = null, active = false;
   const layers = { truth: true, fits: true, hits: true, poca: true };
@@ -104,7 +129,21 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   });
   actions.append(button('Edit layout', () => onEdit?.(selection())), button('Exposure', () => onExposure?.(selection())),
     button('Field drawing', () => onDrawing?.(selection())), detail);
-  box.append(heading, status, values, mark, transport, cadence);
+  const player = element('div', 'evt-player');
+  const mobileNumber = element('span', 'evt-mobile-number');
+  player.append(mobileNumber, transport, cadence);
+  box.append(heading, status, values, mark, player);
+  const narrow = transportHost && window.matchMedia?.('(max-width: 800px)');
+  function placeTransport() {
+    const mobile = Boolean(narrow?.matches);
+    player.className = mobile ? 'evt-player evt-mobile-player' : 'evt-player';
+    const parent = mobile ? transportHost : box;
+    if (player.parentNode !== parent) parent.append(player);
+  }
+  if (narrow) {
+    narrow.addEventListener('change', placeTransport);
+    placeTransport();
+  }
   root.append(controls, box, overlay, locations, actions);
   host.replaceChildren(root);
 
@@ -168,6 +207,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     previous.disabled = cursor <= 0 || Boolean(blocked);
     next.disabled = play.disabled = Boolean(blocked);
     eventNumber.textContent = entry ? '#' + String(entry.no).padStart(4, '0') : '—';
+    mobileNumber.textContent = entry ? 'Event ' + eventNumber.textContent : 'Event playback';
     status.textContent = blocked || entry?.message || event?.status || 'Ready to sample';
     status.dataset.kind = blocked || entry?.message ? 'empty' : 'event';
     values.replaceChildren(); points.replaceChildren();
@@ -253,15 +293,21 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     const requested = keyOf(pendingPair);
     const candidate = pairs.find(p => keyOf(p) === requested) || pairs.find(p => keyOf(p) === oldKey) || pairs[0];
     if (requested && keyOf(candidate) === requested) pendingPair = null;
-    const changed = oldPlan !== plan || oldKey !== keyOf(candidate) || (oldRate === 0) !== (candidate?.hz === 0);
-    if (oldPlan !== plan || oldPairs.length !== pairs.length || !oldPairs.every((p,i) => keyOf(p) === keyOf(pairs[i]))) {
+    const planChanged = oldPlan !== plan;
+    const changed = oldKey !== keyOf(candidate) || (oldRate === 0) !== (candidate?.hz === 0) ||
+      (planChanged && (hasFlux(oldPlan) !== hasFlux(plan) || !sameSimulationGeometry(oldPlan,plan)));
+    if (planChanged || oldPairs.length !== pairs.length || !oldPairs.every((p,i) => keyOf(p) === keyOf(pairs[i]))) {
       const panels = new Map(plan.panels.map(p => [p.id, p.name]));
       const options = pairs.map(p => option(keyOf(p), `${panels.get(p.upperId)} / ${panels.get(p.lowerId)}`));
       pairSelect.replaceChildren(...(options.length ? options : [option('', 'No valid pair')]));
       pairSelect.disabled = pairs.length < 2;
+      pairSelect.value = keyOf(candidate);
     }
     if (changed) selectPair(candidate);
-    else selected = candidate ?? null;
+    else {
+      selected = candidate ?? null;
+      if (active && planChanged) paint();
+    }
   }
   function setActive(flag) {
     if (active === flag) return;
@@ -277,5 +323,9 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
       if (keyOf(pair) !== keyOf(selected)) selectPair(pair);
     }
   }
-  return { update, setActive, preparePair, get currentPair() { return selection(); } };
+  function reset() {
+    pendingPair = null; sources.value = 'auto';
+    selectPair(pairs[0]);
+  }
+  return { update, setActive, preparePair, reset, get currentPair() { return selection(); } };
 }
