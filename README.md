@@ -59,7 +59,7 @@ The forecast integrates a configurable vertical intensity with an approximate co
 
 ## Run locally and verify
 
-Serve the repository root with any static HTTP server. The shared scene, event sources and planning tools use native browser modules. The detailed instrument view uses its existing Three.js CDN assets for its WebGL rendering.
+Serve the repository root with any static HTTP server. The shared scene, event sources and planning tools use native browser modules. The detailed instrument uses Three.js for WebGL rendering. When WebGL is unavailable, the shared canvas renderer shows the same seeded trajectory, cluster markers, fitted segments and PoCA.
 
 ```sh
 python -m http.server 8000
