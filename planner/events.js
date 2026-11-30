@@ -5,6 +5,8 @@ import { LIMITS } from './model.js';
 
 const MEMORY = 64;
 const INTERVAL_MS = 1200;
+const FIRST_SEED = 20261001;
+const SEED_STEP = 0x9e3779b1;
 const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const momentum = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const coords = value => value.map(v => number.format(v)).join(', ');
@@ -123,7 +125,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     const event = history[cursor]?.event;
     if (canMark(event)) onMarkROI(event, selection());
   }, 'evt-mark');
-  const detail = button('Instrument detail', () => {
+  const detail = button('Instrument view', () => {
     const entry = eventSource() === 'instrument' ? history[cursor] : null;
     onDetail?.(selection(), entry?.event ?? null, entry?.seed ?? null);
   });
@@ -168,6 +170,11 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   });
   window.addEventListener('pagehide', pause);
   function resetHistory() { pause(); history = []; cursor = -1; sequence = 0; }
+  function appendEntry(event, seed, message = '') {
+    history.push({ no: ++sequence, event, seed, message });
+    if (history.length > MEMORY) history.shift();
+    cursor = history.length - 1;
+  }
   function unavailable() {
     if (!plan || !selected) return 'Add an upper detector above a lower detector to view events.';
     const { intensity, efficiency, transmission } = plan.settings;
@@ -199,10 +206,11 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     instrument.disabled = !hasFibre;
     automatic.textContent = hasFibre ? 'Automatic · SciFi fibres' : 'Automatic · geometric';
     detail.hidden = !hasFibre;
+    detail.disabled = Boolean(blocked);
     mark.hidden = !canMark(event);
     sourceInfo.textContent = !selected ? '' : simple
       ? `Straight rays sampled through both active panels. ${hasFibre ? 'Choose SciFi fibre simulation for readout and scattering.' : (inspection?.reason || 'This layout uses geometric coincidences.')}`
-      : 'Sample reconstructed cosmic muons with fibre readout and two track fits. If 400 trials yield no fit, the final trial is shown.';
+      : 'Next samples up to 400 muons for a track fit. The instrument view can also send individual trials, including misses.';
     if (!simple && !plan.instrument && inspection?.reason) sourceInfo.textContent += ' ' + inspection.reason;
     previous.disabled = cursor <= 0 || Boolean(blocked);
     next.disabled = play.disabled = Boolean(blocked);
@@ -252,8 +260,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   function advance() {
     if (!active || unavailable()) { paint(); return false; }
     if (cursor < history.length - 1) { cursor++; paint(); return true; }
-    const no = ++sequence;
-    const seed = (20261001 + Math.imul(no - 1, 0x9e3779b1)) >>> 0;
+    const seed = history.length ? (history.at(-1).seed + SEED_STEP) >>> 0 : FIRST_SEED;
     let event = null, message = '';
     try {
       const source = eventSource();
@@ -262,9 +269,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
       if (frame) event = { ...frame, source };
       if (!event) message = 'No event in this sampling window. Select Next to try another sample.';
     } catch (error) { message = `Sampling failed. ${error.message}`; }
-    history.push({ no, event, seed, message });
-    if (history.length > MEMORY) history.shift();
-    cursor = history.length - 1;
+    appendEntry(event, seed, message);
     paint();
     return Boolean(event && (event.source === 'geometry' || event.reconstructed));
   }
@@ -272,6 +277,31 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     needsInspection = false;
     inspection = selected ? inspectInstrument(plan, selected.upperId, selected.lowerId) : null;
     if (sources.value === 'instrument' && !inspection?.supported) sources.value = 'auto';
+  }
+  function describeInstrument() {
+    if (!selected) return null;
+    if (needsInspection) inspect();
+    const entry = history[cursor];
+    const event = entry?.event?.source === 'instrument' ? entry.event : null;
+    return { pair: selection(), inspection, blocked: unavailable(), seed: event?.seed ?? FIRST_SEED, event };
+  }
+  function adoptInstrumentEvent(event, pair) {
+    if (keyOf(pair) !== keyOf(selected) || unavailable() || !describeInstrument()?.inspection.supported) return false;
+    if (!Number.isInteger(event?.seed) || event.seed < 0 || event.seed > 0xffffffff ||
+        !Number.isInteger(event.tries) || event.tries < 1 ||
+        !Array.isArray(event.truth) || !Array.isArray(event.fits) || !Array.isArray(event.hits)) return false;
+    if (eventSource() === 'geometry') {
+      resetHistory();
+      sources.value = 'instrument';
+    }
+    // A reconstructed-only replay and a first-trial miss can share a seed.
+    // For fixed deployment physics the seed and trial index identify the actual muon.
+    const index = history.findIndex(entry => entry.seed === event.seed && entry.event?.tries === event.tries);
+    if (index < 0) appendEntry({ ...event, source: 'instrument' }, event.seed);
+    else if (index !== cursor) cursor = index;
+    else return true;
+    if (active) paint();
+    return true;
   }
   function displayFirst() {
     if (active && needsInspection) inspect();
@@ -327,5 +357,6 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     pendingPair = null; sources.value = 'auto';
     selectPair(pairs[0]);
   }
-  return { update, setActive, preparePair, reset, get currentPair() { return selection(); } };
+  return { update, setActive, preparePair, reset, describeInstrument, adoptInstrumentEvent,
+    get currentPair() { return selection(); } };
 }
