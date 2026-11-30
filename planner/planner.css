@@ -10,3 +10,9 @@ footer{display:flex;justify-content:space-between;width:min(1512px,92vw);border-
 @media (max-width:800px){.layout-grid{grid-template-columns:1fr}.viewport-tools{top:10px}#scene{height:420px}.intro{align-items:flex-start;flex-wrap:wrap;gap:14px;padding:22px 0 16px}.intro h1{font-size:36px}.mast{min-height:55px}.project-status{gap:7px}.inspector{width:100%}}
 @media (max-width:540px){main,footer{width:calc(100% - 24px)}.mast{padding:0 12px;gap:8px}.brand{font-size:17px;gap:6px}.brand svg{width:26px}.brand-suffix{display:none}.mast nav{gap:12px}.mast nav a{font-size:13px}.intro h1{font-size:32px}.intro p{font-size:15px}.project-actions button{min-height:40px}.project-strip{padding:7px 8px;flex-wrap:wrap}.project-name{width:100%;flex:auto}.project-status{width:100%;justify-content:space-between;padding-left:2px}.modes{justify-content:space-between;gap:5px;margin:7px 0 12px}.modes button{font-size:14px;gap:5px}.modes svg{width:16px}.viewport-top{left:11px;top:10px}.viewport-top h2{font-size:16px}.viewport-tools{top:41px;right:8px}.viewport-tools button{min-height:30px}#scene{height:365px}.scene-key{padding:8px;gap:7px 12px}.scene-controls{align-items:flex-start}.scene-controls span{max-width:125px;text-align:right}.scene-summary{display:grid;grid-template-columns:1fr 1fr;padding:12px 14px}.scene-summary button{margin:0;text-align:left}.scene-summary b{font-size:20px}}
 @media print{.mast,.intro,.modes,.project-strip,footer{display:none!important}}
+@media (max-width:540px){
+  .project-actions{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .project-actions button{min-width:0;padding:8px 4px;gap:5px;font-size:13px}
+  .project-actions svg{width:16px;height:16px}
+}
+@media (max-width:350px){.project-actions svg{display:none}}
