@@ -79,9 +79,10 @@
             <div class="pace"><label class="sr" for="playback-rate">Playback rate</label><select id="playback-rate" title="Playback rate, in events per second"><option value="2000">0.5 event/s</option><option value="1000">1 event/s</option><option value="500" selected>2 events/s</option><option value="150">6.7 events/s</option></select></div>
           </div>
           <table class="event-table">
-            <thead><tr><th scope="col">Quantity</th><th scope="col">Value</th><th scope="col">MC reference</th></tr></thead>
+            <thead><tr><th scope="col">Quantity</th><th scope="col">Readout</th><th scope="col"><abbr title="Monte Carlo simulation">MC</abbr> reference</th></tr></thead>
             <tbody id="kv"></tbody>
           </table>
+          <p class="table-note">MC position is the simulated scattering centroid, weighted by squared angular kicks.</p>
           <details class="log-section"><summary>Recent events</summary><div class="log" id="log" aria-live="off"></div></details>
         </div>
       </section>
@@ -94,7 +95,7 @@
               <button type="button" data-slab="ghost" aria-pressed="false">Transparent</button><button type="button" data-slab="off" aria-pressed="false">Hidden</button>
             </div>
           </div>
-          <div class="row run-actions"><button class="btn" id="burst" type="button" title="Accumulate accepted tracks (B)">Accumulate 5k</button>
+          <div class="row run-actions"><button class="btn" id="burst" type="button" title="Accumulate accepted tracks (B)">Accumulate 5,000 tracks</button>
             <button class="plain-button" id="reset" type="button" title="Clear simulation statistics (R)">Reset statistics</button></div>
           <p id="burst-progress" class="meta"></p>
           <details class="control-detail"><summary>Display and audio</summary>
@@ -268,7 +269,7 @@ const SCHEMA = {
     { k: 'showMax', l: 'PoCA points drawn', min: 1000, max: 150000, step: 1000, u: '' },
     { k: 'voxThr', l: '3D voxels above percentile', min: 50, max: 99.5, step: 0.5, u: '%', d: 1 },
     { g: 'Simulation' },
-    { k: 'burst', l: 'Burst size', opts: [[1000, '1 000'], [5000, '5 000'], [20000, '20 000'], [100000, '100 000']] },
+    { k: 'burst', l: 'Tracks per batch', opts: [[1000, '1 000'], [5000, '5 000'], [20000, '20 000'], [100000, '100 000']] },
     { k: 'step', l: 'MC step in slab', min: 0.5, max: 5, step: 0.5, u: 'mm', d: 1, kind: 'geo' },
     { note: 'Cuts, voxel size and estimator re-bin the stored PoCA list instantly; nothing is re-simulated.' },
   ],
@@ -520,7 +521,7 @@ function setParam(k, v, live) {
   else if (kind === 'pts') { ptsRebuild(); }
   else if (kind === 'vox') { vox3dDirty = true; }
   else if (kind === 'slab') { IMG.dirty = true; }
-  if (k === 'burst') $('burst').textContent = 'Accumulate ' + (v >= 1000 ? v / 1000 + 'k' : v);
+  if (k === 'burst') $('burst').textContent = 'Accumulate ' + nf(v) + ' tracks';
 }
 function applyPreset(t, over) {
   const keys = SCHEMA[t].filter(c => c.k).map(c => c.k);
@@ -606,21 +607,22 @@ function showEvent(ev, n, replaySeed = null) {
   const nfib = ev.fired.reduce((a, [, f]) => a + f.size, 0), ncl = ev.clu.reduce((a, c) => a + (c ? c.length : 0), 0);
   const nTop = G.layers.filter(L => L.trk === 0 && ev.clu[L.id] && ev.clu[L.id].length).length, nBot = G.layers.filter(L => L.trk === 1 && ev.clu[L.id] && ev.clu[L.id].length).length;
   const rows = [
-    ['Muon momentum', 'GeV/c', nf(ev.pObj / 1000, 2), ''],
-    ['Zenith / azimuth', 'deg', `${nf(Math.acos(ev.cosT) * 57.2958, 1)} · ${nf(ev.phi * 57.2958 % 360, 0)}`, ''],
+    ['Momentum at target', 'GeV/c', '', nf(ev.pObj / 1000, 2)],
+    ['Zenith / azimuth', '°', '', `${nf(Math.acos(ev.cosT) * 57.2958, 1)} · ${nf(ev.phi * 57.2958 % 360, 0)}`],
     ['Scattering angle', 'mrad', ev.ok ? nf(ev.th, 2) : '–', ev.trig ? nf(ev.thT, 2) : '–'],
     ['θx / θy', 'mrad', ev.ok ? `${nf(ev.thx, 1)} · ${nf(ev.thy, 1)}` : '–', ev.trig ? `${nf(ev.thxT, 1)} · ${nf(ev.thyT, 1)}` : '–'],
     ['PoCA x / y', 'mm', ev.ok ? `${nf(ev.poca.x)} · ${nf(ev.poca.y)}` : '–', ev.trueC ? `${nf(ev.trueC[0])} · ${nf(ev.trueC[1])}` : '–'],
-    ['PoCA z / DCA', 'mm', ev.ok ? `${nf(ev.poca.z)} · ${nf(ev.poca.dca, 1)}` : '–', ev.trueC ? nf(ev.trueC[2]) : '–'],
-    ['Concrete / steel / void', 'mm', `${nf(ev.len[0])} · ${nf(ev.len[1])} · ${nf(ev.len[2])}`, ''],
-    ['Energy loss', 'MeV', nf(ev.dE, 0), ''],
+    ['PoCA z', 'mm', ev.ok ? nf(ev.poca.z) : '–', ev.trueC ? nf(ev.trueC[2]) : '–'],
+    ['Closest approach', 'mm', ev.ok ? nf(ev.poca.dca,1) : '–', ''],
+    ['Path in concrete / steel / void', 'mm', '', `${nf(ev.len[0])} · ${nf(ev.len[1])} · ${nf(ev.len[2])}`],
+    ['Energy loss', 'MeV', '', nf(ev.dE, 0)],
     ['Fibres / clusters', '', `${nfib} · ${ncl}`, ''],
     ['Layers, upper / lower', '', `${nTop}/${G.layers.length / 2} · ${nBot}/${G.layers.length / 2}`, ''],
   ];
-  $('kv').innerHTML = rows.map(r => `<tr><th scope="row" class="k">${r[0]}<small>${r[1]}</small></th><td class="v">${r[2]}</td><td class="t">${r[3] || '—'}</td></tr>`).join('');
+  $('kv').innerHTML = rows.map(r => `<tr><th scope="row" class="k">${r[0]}<small>${r[1]}</small></th><td class="v">${r[2] || '—'}</td><td class="t">${r[3] || '—'}</td></tr>`).join('');
   const log = $('log'); const line = document.createElement('div');
   const label = replaySeed === null ? '#' + String(n).padStart(6, '0') : 'Replay ' + replaySeed;
-  line.innerHTML = `${label} p ${nf(ev.pObj / 1000, 2)} GeV · <span class="${ev.ok ? 'ok' : 'no'}">${ev.ok ? 'θ ' + nf(ev.th, 1) + ' mrad' : ev.why}</span>`;
+  line.innerHTML = `${label} p ${nf(ev.pObj / 1000, 2)} GeV/c · <span class="${ev.ok ? 'ok' : 'no'}">${ev.ok ? 'θ ' + nf(ev.th, 1) + ' mrad' : ev.why}</span>`;
   log.prepend(line); while (log.children.length > 3) log.lastChild.remove();
 }
 function robustSigma(arr, n) {
@@ -757,7 +759,7 @@ function init3d() {
   ready3d = true;
   resize();
   new ResizeObserver(() => { if (resize()) fitCamera(curCam, false); }).observe(cv.parentElement);
-  cv.addEventListener('pointerdown', () => { camFocus = null; });
+  cv.addEventListener('pointerdown', () => { camAnim = null; });
 }
 function resize() {
   if (!ready3d || !canRun()) return false;
@@ -881,7 +883,7 @@ function box(sx, sy, sz, cx, cy, cz, mat, parent, shadow = true) {   // physics 
   if (shadow) { m.castShadow = true; m.receiveShadow = true; } parent.add(m); return m; }
 
 /* ---------- scene build ---------- */
-let MOD = [], PARTS = [], explodeV = 0, slabMode = 'cut', slabPieces = [], ledFlash = -1e9, selPart = 0, camFocus = null, STAND = {};
+let MOD = [], PARTS = [], explodeV = 0, slabMode = 'cut', slabPieces = [], ledFlash = -1e9, selPart = 0, STAND = {};
 function buildScene() {
   if (fallbackScene) { drawFallback(); return; }
   if (!ready3d) return;
@@ -1284,7 +1286,7 @@ function selectPart(n, fly = true) {
   if (!fly) return;
   const c = bx.getCenter(new THREE.Vector3()), sz = bx.getSize(new THREE.Vector3()).length();
   const dir = camera.position.clone().sub(controls.target).normalize();
-  camAnim = { t0: performance.now(), p0: camera.position.clone(), q0: controls.target.clone(), T: { pos: c.clone().add(dir.multiplyScalar(Math.max(260, sz * 1.9))), tgt: c } };
+  moveCamera({pos:c.clone().addScaledVector(dir,Math.max(260,sz*1.9)),tgt:c});
   document.querySelectorAll('[data-cam]').forEach(b => b.setAttribute('aria-pressed', 'false'));
 }
 function renderParts(host) {
@@ -1303,7 +1305,7 @@ function renderParts(host) {
 
 /* camera */
 let curCam = 'iso', camAnim = null;
-function camTarget(name) {
+function cameraEnvelope() {
   const floor = STAND.zFloor, top = G.zGen + 80, crate = STAND.crate;
   const corners = [];
   function includeBox(x0,x1,y0,y1,z0,z1) {
@@ -1313,19 +1315,46 @@ function camTarget(name) {
   includeBox(-G.obj.HX,G.obj.HX,-G.obj.HY,G.obj.HY,floor,G.obj.HZ);
   includeBox(crate.cx-crate.D/2-90,crate.cx+crate.D/2+12,crate.cy-crate.W/2,crate.cy+crate.W/2,
     crate.z0,crate.z0+crate.H+70);
-  const bounds = new THREE.Box3().setFromPoints(corners);
-  const t = bounds.getCenter(new THREE.Vector3()), d = bounds.getSize(new THREE.Vector3()).length() * 1.5;
-  const dir = { iso: V3(1, -1.25, 0.62), side: V3(0, -1, 0.04), end: V3(1, 0, 0.04), top: V3(0.001, -0.001, 1) }[name].normalize();
-  // Fit the full equipment envelope, including the offset electronics rack and the feet.
-  const cam = camera.clone(); let dist = d;
-  for (let it = 0; it < 4 && FR; it++) {
-    cam.position.copy(t).add(dir.clone().multiplyScalar(dist)); cam.lookAt(t); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
-    let need = 0;
-    for (const c of corners) { const v = c.clone().project(cam), px = (v.x + 1) / 2 * FR.w, py = (1 - v.y) / 2 * FR.h;
-      const cx = (FR.x0 + FR.x1) / 2, cy = (FR.y0 + FR.y1) / 2;
-      need = Math.max(need, Math.abs(px - cx) / ((FR.x1 - FR.x0) / 2), Math.abs(py - cy) / ((FR.y1 - FR.y0) / 2)); }
-    if (!(need > 0)) break; dist *= clamp(need / 0.92, 0.5, 3); }
-  return { pos: t.clone().add(dir.multiplyScalar(dist)), tgt: t };
+  return corners;
+}
+
+function fittedRadius(corners, target, eye) {
+  // The horizontal and vertical FOV each impose a minimum camera distance
+  // on every corner. Include the corner's own depth under perspective.
+  const right = new THREE.Vector3().crossVectors(camera.up,eye);
+  if (right.lengthSq() < 1e-12) right.set(1,0,0);
+  right.normalize();
+  const up = new THREE.Vector3().crossVectors(eye,right);
+  const tanY = .92 * Math.tan(THREE.MathUtils.degToRad(camera.fov/2)) / camera.zoom;
+  const tanX = camera.aspect * tanY;
+  const offset = new THREE.Vector3();
+  let radius = camera.near;
+  for (const corner of corners) {
+    offset.subVectors(corner,target);
+    const aperture = Math.max(Math.abs(offset.dot(right))/tanX,Math.abs(offset.dot(up))/tanY);
+    radius = Math.max(radius,offset.dot(eye)+Math.max(camera.near,aperture));
+  }
+  return radius;
+}
+
+function camTarget(name) {
+  const corners = cameraEnvelope();
+  const tgt = new THREE.Box3().setFromPoints(corners).getCenter(new THREE.Vector3());
+  const dir = { iso: V3(1,-1.25,.62), side: V3(0,-1,.04), end: V3(1,0,.04), top: V3(.001,-.001,1) }[name].normalize();
+  return {pos:tgt.clone().addScaledVector(dir,fittedRadius(corners,tgt,dir)),tgt,corners};
+}
+
+function moveCamera(T) {
+  const startTarget = controls.target.clone();
+  const eye = camera.position.clone().sub(startTarget);
+  const end = T.pos.clone().sub(T.tgt);
+  const r0 = eye.length(), r1 = end.length();
+  eye.normalize(); end.normalize();
+  const rotation = new THREE.Quaternion().setFromUnitVectors(eye,end);
+  // A user can start inside the full equipment envelope after manually zooming.
+  // Ease out of that initial framing while keeping a fitted-to-fitted orbit in view.
+  const initialDeficit = T.corners ? Math.max(0,fittedRadius(T.corners,startTarget,eye)-r0) : 0;
+  camAnim = {t0:performance.now(),startTarget,eye,r0,r1,rotation,initialDeficit,T};
 }
 function fitCamera(name, smooth = true) {
   if (!ready3d && !fallbackScene) return;
@@ -1336,12 +1365,25 @@ function fitCamera(name, smooth = true) {
     return;
   }
   const T = camTarget(name);
-  if (!smooth || matchMedia('(prefers-reduced-motion: reduce)').matches) { camera.position.copy(T.pos); controls.target.copy(T.tgt); controls.update(); return; }
-  camAnim = { t0: performance.now(), p0: camera.position.clone(), q0: controls.target.clone(), T };
+  if (!smooth || reducedMotion.matches) {
+    camAnim = null;
+    camera.position.copy(T.pos); controls.target.copy(T.tgt); controls.update();
+    return;
+  }
+  moveCamera(T);
 }
-function stepCam(now) { if (!camAnim) return; const f = clamp((now - camAnim.t0) / 650, 0, 1), e = f < 0.5 ? 2 * f * f : 1 - (-2 * f + 2) ** 2 / 2;
-  camera.position.lerpVectors(camAnim.p0, camAnim.T.pos, e); controls.target.lerpVectors(camAnim.q0, camAnim.T.tgt, e); if (f >= 1) camAnim = null; }
-
+function stepCam(now) {
+  if (!camAnim) return;
+  const {t0,startTarget,eye,r0,r1,rotation,initialDeficit,T} = camAnim;
+  const f = clamp((now-t0)/650,0,1);
+  const e = f < .5 ? 2*f*f : 1 - (-2*f+2)**2/2;
+  const direction = eye.clone().applyQuaternion(new THREE.Quaternion().slerp(rotation,e));
+  controls.target.lerpVectors(startTarget,T.tgt,e);
+  let radius = r0 + e*(r1-r0);
+  if (T.corners) radius = Math.max(radius, fittedRadius(T.corners,controls.target,direction) - (1-e)*initialDeficit);
+  camera.position.copy(controls.target).addScaledVector(direction,radius);
+  if (f >= 1) camAnim = null;
+}
 
 /* =====================================================================================================
    SOUND — synthesized with Web Audio; nothing is downloaded.
@@ -1537,7 +1579,7 @@ function advanceSimulation() {
   const {size, target, started} = burst;
   const end = performance.now() + (primary ? 7 : 28);
   while (S.acc < target && ST.n < CAP && performance.now() < end) account(SIM.simulate(G, false));
-  $('burst-progress').textContent = `Accepted tracks: ${nf(size - (target - S.acc))} / ${nf(size)}`;
+  $('burst-progress').textContent = `Accepted tracks · ${nf(size - (target - S.acc))} / ${nf(size)}`;
   if (Math.random() < 0.35) SFX.tick(Math.random() * 1.6 - 0.8);
   if (S.acc < target && ST.n < CAP) return;
   burst = null;
