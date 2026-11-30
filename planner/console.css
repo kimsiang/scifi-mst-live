@@ -109,8 +109,13 @@ body { background: var(--paper); }
   flex: none; display: flex; align-items: center; flex-wrap: wrap;
   gap: 6px 12px; padding: 5px 14px; background: var(--surface); border-bottom: 1px solid var(--line);
 }
-#live-panel-actions:empty, #live-panel-actions:not(:has(button:not([hidden]), #live-status:not(:empty):not([hidden]))) { display: none; }
+#live-panel-actions:empty, #live-panel-actions:not(:has(#live-pair-label:not([hidden]), button:not([hidden]), #live-status:not(:empty):not([hidden]))) { display: none; }
 #apply-live-setup { min-height: 32px; padding: 4px 10px; border-width: 1px; border-style: solid; border-radius: 4px; font-weight: 650; }
+#live-pair-label { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; color: var(--slate); font-size: .84rem; }
+#live-pair {
+  min-width: 0; max-width: min(50vw, 30rem); min-height: 31px; padding: 3px 6px; border: 1px solid var(--control-edge);
+  border-radius: 4px; background: var(--raised); color: var(--ink); font: inherit;
+}
 #live-status { color: var(--slate); font-size: .84rem; }
 
 .viewport-card, .inspector, .scene-summary {
