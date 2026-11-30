@@ -1,0 +1,239 @@
+/* The survey works in the same dark environment as the instrument. The printed
+   field sheet and the scientific colours inside both scenes have their own palettes. */
+:root {
+  color-scheme: dark;
+  --paper: #030e17;
+  --navy: #051c2c;
+  --ink: #e6f0fa;
+  --slate: #a6bccd;
+  --line: #28475f;
+  --blue: #85d8ff;
+  --teal: #81e1cf;
+  --surface: #081d2d;
+  --raised: #102a3e;
+  --selected: #16364c;
+  --control-edge: #587a91;
+  --amber: #ffcb75;
+  --hud: "Chakra Petch", "Bahnschrift", "DIN Alternate", "Arial Narrow", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  --sans: Inter, "Helvetica Neue", Arial, system-ui, sans-serif;
+  font-family: var(--sans);
+  background: var(--paper);
+  color: var(--ink);
+}
+body { background: var(--paper); }
+.mast {
+  min-height: 48px;
+  background: var(--navy);
+  border-bottom: 1px solid var(--line);
+}
+.brand { font: 700 19px/1.2 var(--hud); letter-spacing: .025em; }
+.brand-suffix, .mast nav a { color: var(--slate); }
+.mast nav a:hover { color: var(--blue); }
+.intro { padding-block: 20px 16px; }
+.intro h1 { color: var(--ink); font: 650 clamp(23px, 2.25vw, 33px)/1.13 var(--hud); }
+.intro p { margin-top: 5px; color: var(--slate); font-size: .9rem; }
+.project-actions button, .offer button, #pick-instruction button {
+  color: var(--ink); border-color: var(--control-edge); background: var(--raised); border-radius: 4px;
+}
+.project-actions button.primary, #apply-live-setup {
+  border-color: var(--blue); background: #b2e8ff; color: #052034;
+}
+.project-actions button:hover, .offer button:hover, #pick-instruction button:hover {
+  background: var(--selected); border-color: var(--blue); color: var(--ink);
+}
+.project-actions button.primary:hover, #apply-live-setup:hover { background: #d2f2ff; color: #052034; }
+.project-strip { background: var(--surface); border-color: var(--line); border-left-color: var(--teal); border-radius: 4px; }
+.project-name { color: var(--teal); }
+.project-name input { color: var(--ink); }
+.project-name input:hover { border-bottom-color: var(--blue); }
+.project-status button, .scene-summary button, .exp-inspect { color: var(--blue); }
+.offer, .notice { background: #0d2b30; color: #c6f7e9; border-color: #457c79; }
+#conflicts, .notice[data-error=true] { background: #31251a; color: var(--amber); border-color: #956f38; }
+
+.modes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0 12px;
+  margin: 9px 0 14px;
+  border-bottom: 1px solid var(--line);
+}
+.modes > button {
+  min-height: 43px; padding: 8px 8px 6px; color: var(--slate);
+  font: 600 .91rem/1.2 var(--hud); border-bottom-width: 2px;
+}
+.modes > button:hover { color: var(--ink); background: var(--raised); }
+.modes > button[aria-current] { color: var(--blue); border-bottom-color: var(--blue); }
+#display-switch {
+  display: inline-flex; align-items: stretch; flex: none; gap: 2px;
+  margin: 4px 0 4px auto; padding: 2px; background: var(--paper);
+  border: 1px solid var(--control-edge); border-radius: 5px;
+}
+#display-switch button {
+  min-height: 31px; border: 1px solid transparent; border-radius: 3px;
+  padding: 4px 10px; color: var(--slate); font: 600 .82rem/1.25 var(--sans);
+}
+#display-switch button:hover { color: var(--ink); background: var(--raised); }
+#display-switch button:is([aria-pressed=true], [aria-current]) {
+  color: #d6f4ff; background: var(--selected); border-color: var(--control-edge);
+}
+
+/* The original event HUD owns the viewport and, on smaller devices, the scroll. */
+.instrument-primary {
+  box-sizing: border-box; display: flex; flex-direction: column;
+  height: 100vh; height: 100dvh; overflow: hidden;
+}
+.instrument-primary > .mast, .instrument-primary .intro,
+.instrument-primary .project-strip, .instrument-primary > footer,
+.instrument-primary #scene-page, .instrument-primary #drawing-page,
+.instrument-primary #exposure-page { display: none; }
+.instrument-primary > main {
+  flex: 1; display: flex; flex-direction: column;
+  width: 100%; min-width: 0; min-height: 0; margin: 0; overflow: hidden;
+}
+.instrument-primary .modes {
+  order: -1; flex: none; margin: 0; padding: 0 max(12px, env(safe-area-inset-right))
+    0 max(12px, env(safe-area-inset-left)); background: var(--navy);
+}
+.instrument-primary :is(.notice, .offer) {
+  flex: none; margin: 0; padding-block: 5px; border-width: 0 0 1px; border-radius: 0;
+}
+#live-display:not([hidden]) {
+  display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0;
+  background: var(--paper);
+}
+#live-frame { display: block; flex: 1; min-height: 0; width: 100%; height: 100%; border: 0; }
+#live-panel-actions {
+  flex: none; display: flex; align-items: center; flex-wrap: wrap;
+  gap: 6px 12px; padding: 5px 14px; background: var(--surface); border-bottom: 1px solid var(--line);
+}
+#live-panel-actions:empty, #live-panel-actions:not(:has(button:not([hidden]), #live-status:not(:empty):not([hidden]))) { display: none; }
+#apply-live-setup { min-height: 32px; padding: 4px 10px; border-width: 1px; border-style: solid; border-radius: 4px; font-weight: 650; }
+#live-status { color: var(--slate); font-size: .84rem; }
+
+.viewport-card, .inspector, .scene-summary {
+  border: 1px solid var(--line); border-radius: 4px; background: var(--surface);
+}
+.viewport-top h2 { font-family: var(--hud); letter-spacing: .015em; }
+.camera-group, .zoom-group { background: var(--surface); border-color: var(--control-edge); }
+.viewport-tools button { color: var(--slate); }
+.viewport-tools button:hover, .viewport-tools button[aria-pressed=true] { background: var(--selected); color: var(--ink); }
+.scene-key, .event-key { background: var(--navy); border-color: var(--line); }
+.scene-controls, .scene-controls label { color: var(--slate); }
+.scene-controls label { color: var(--ink); }
+.scene-controls input, .evt-layer input, #drawing .fd-layer-list input { accent-color: var(--teal); }
+.scene-summary b { color: var(--ink); font-family: var(--mono); font-weight: 600; }
+#pick-instruction { background: var(--raised); border-color: var(--control-edge); }
+footer { color: var(--slate); }
+#detail-dialog { background: var(--navy); border-color: var(--control-edge); }
+.detail-actions button { color: var(--ink); background: var(--raised); border-color: var(--control-edge); }
+
+/* Object editor and survey event inspector. */
+.edi-root { --edi-muted: var(--slate); --edi-text: var(--ink); --edi-stroke: var(--line); }
+.edi-root, .evt-inspector { color: var(--ink); background: var(--surface); }
+.edi-head h2, .edi-selection h3, .evt-inspector h2, .evt-inspector h3,
+.exp-header h2, .exp-block h3 { font-family: var(--hud); letter-spacing: .015em; }
+.edi-count { color: var(--blue); background: var(--raised); font-family: var(--mono); }
+.edi-list { scrollbar-color: var(--control-edge) var(--surface); }
+.edi-object:hover { background: var(--raised); }
+.edi-object[aria-pressed=true] { background: var(--selected); border-color: var(--control-edge); }
+.edi-upper svg { color: #83b2ff; }
+.edi-lower svg { color: #65dbca; }
+.edi-roi svg { color: var(--amber); }
+.edi-exclusion svg, .edi-delete { color: #ff9da8; }
+.edi-parts svg { color: var(--slate); }
+.edi-measurements svg, .edi-distance { color: #c8baff; }
+.edi-btn, .evt-inspector button, .evt-player button {
+  color: var(--ink); background: var(--raised); border-color: var(--control-edge); border-radius: 4px;
+}
+.edi-btn:hover, .edi-btn[aria-expanded=true], .evt-inspector button:hover:not(:disabled),
+.evt-player button:hover:not(:disabled) { color: var(--ink); background: var(--selected); border-color: var(--blue); }
+.edi-menu, .edi-import, .evt-display { background: var(--navy); border-color: var(--line); }
+.edi-menu .edi-choice { background: transparent; }
+.edi-menu .edi-choice:hover { background: var(--selected); }
+.edi-import .edi-solid, .evt-transport button.evt-play {
+  background: #b2e8ff; color: #052034; border-color: var(--blue);
+}
+.edi-import .edi-solid:hover, .evt-transport button.evt-play:hover:not(:disabled) { color: #052034; background: #d2f2ff; }
+.edi-field :is(select, input), .evt-field select {
+  color: var(--ink); background-color: var(--paper); border-color: var(--control-edge);
+}
+.edi-field select, .evt-field select {
+  appearance: auto; padding-right: 4px; background-image: none;
+}
+.edi-field input[readonly], .evt-field select:disabled { color: var(--slate); background-color: var(--raised); }
+.edi-actions, .evt-actions, .evt-locations, .evt-row { border-color: var(--line); }
+.edi-actions .edi-delete { color: #ff9da8; }
+.evt-field, .evt-note, .evt-row dt, .evt-layer:has(input:disabled) { color: var(--slate); }
+.evt-number, .evt-mobile-player .evt-mobile-number { color: var(--blue); }
+.evt-status, .evt-inspector .evt-mark { color: var(--teal); }
+.evt-status[data-kind=empty] { color: var(--amber); }
+.evt-row dd, .evt-overlays legend { color: var(--ink); }
+.evt-row dd { font-family: var(--mono); }
+.evt-locations summary, .evt-actions button { color: var(--blue); }
+.evt-mobile-player, .mobile-event-transport:not(:empty) { background: var(--surface); border-color: var(--line); }
+
+/* Exposure estimates share scene colours without changing quantitative encodings. */
+.exp-workspace {
+  --exp-ink: var(--ink); --exp-muted: var(--slate); --exp-accent: var(--teal); --exp-line: var(--line);
+  font-family: var(--sans);
+}
+.exp-header h2 { font-size: clamp(1.4rem, 2.1vw, 1.9rem); }
+.exp-settings, .exp-block, .exp-method, .exp-metric,
+.exp-metric:first-child, .exp-metric:last-child { background: var(--surface); border-color: var(--line); border-radius: 4px; }
+.exp-metric:first-child { background: var(--navy); border-left: 3px solid var(--teal); }
+.exp-metric:first-child .exp-metric-unit { color: var(--slate); }
+.exp-value { color: var(--ink); font-family: var(--mono); font-weight: 600; }
+.exp-input-line { background: var(--paper); border-color: var(--control-edge); }
+.exp-presets .exp-preset { color: var(--ink); background: var(--raised); border-color: var(--control-edge); }
+.exp-presets .exp-preset[aria-pressed=true] { background: var(--teal); color: #052034; border-color: var(--teal); }
+.exp-pairs :is(th, td) { border-color: var(--line); }
+.exp-pairs thead th { color: var(--ink); background: var(--selected); }
+.exp-pairs tbody tr:nth-child(even) { background: var(--navy); }
+.exp-roi-count { color: var(--teal); }
+.exp-track { background: var(--selected); }
+.exp-method summary { color: var(--blue); }
+
+/* Scope overrides to field controls so the editable SVG and exports keep the white paper. */
+#drawing .field-drawing, #drawing .fd-details, #drawing legend { color: var(--ink); }
+#drawing .fd-details { border-color: var(--line); }
+#drawing fieldset { background: var(--surface); border-color: var(--line); }
+#drawing .field-drawing :is(button, select, input:not([type=checkbox])) {
+  color: var(--ink); background-color: var(--raised); border-color: var(--control-edge);
+}
+#drawing .field-drawing :is(button, select):hover { color: var(--ink); background: var(--selected); border-color: var(--blue); }
+#drawing .field-drawing [data-act=print] { color: #052034; background: #b2e8ff; border-color: var(--blue); }
+#drawing .fd-status { color: var(--slate); }
+#drawing .fd-warn { background: #31251a; color: var(--amber); border-color: var(--amber); }
+
+body :is(a, button, input, select, summary, textarea, [tabindex]):focus-visible,
+.edi-root :is(button, input, select):focus-visible,
+.evt-inspector :is(button, select, input, summary):focus-visible,
+#drawing .field-drawing :focus-visible, .exp-input-line:focus-within {
+  outline: 2px solid #9ddfff; outline-offset: 2px;
+}
+
+@media (max-width: 720px) {
+  .modes { gap: 0 4px; }
+  .modes > button { padding-inline: 6px; }
+  #display-switch { margin-right: 0; }
+}
+@media (max-width: 570px) {
+  .modes { justify-content: space-between; gap: 0; }
+  .modes > button { min-height: 40px; padding-inline: 5px; font-size: .85rem; }
+  #display-switch:not([hidden]) { margin: 2px 0 3px auto; }
+  .modes:has(#display-switch:not([hidden])) > button { flex: auto; justify-content: center; }
+  .modes:has(#display-switch:not([hidden])) { display: grid; grid-template-columns: repeat(4, auto); }
+  #display-switch { grid-column: 1/-1; }
+  .instrument-primary .modes { padding-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right)); }
+  .intro { padding-block: 16px 12px; }
+  .intro h1 { font-size: 25px; }
+}
+@media (max-width: 390px) {
+  .modes > button { padding-inline: 3px; font-size: .8rem; }
+}
+@media (pointer: coarse) {
+  .modes > button, #display-switch button { min-height: 44px; }
+}
