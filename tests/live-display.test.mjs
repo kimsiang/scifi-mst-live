@@ -49,6 +49,11 @@ test('translate native events, suspend hidden frames and seek without replacing 
   assert.deepEqual(messages.slice(-2),[{type:'scifi:live-seek',seed:54,tries:2},{type:'scifi:live-active',active:true}]);
   receive(data);
   assert.equal(received.length,1);
+  // A geometric ray can have the same numerical seed as the native event.
+  // Re-entering Instrument must still publish a fibre event to the survey.
+  live.hide();
+  live.show({...context,seed:54,event:null});
+  assert.deepEqual(messages.at(-2),{type:'scifi:live-seek',seed:54,tries:undefined});
 });
 
 test('apply native edits in place and reject stale frames after a new survey geometry', t => {

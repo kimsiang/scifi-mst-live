@@ -55,7 +55,7 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
     } else if (!active) {
       active = true;
       const tries = context.event?.tries;
-      if (!current.dirty && (context.seed !== current.seed || (tries && tries !== current.tries))) {
+      if (!current.dirty && (!context.event || context.seed !== current.seed || tries !== current.tries)) {
         current.seek = {seed:context.seed,tries};
         if (current.ready) send('scifi:live-seek',current.seek);
         current.seed = context.seed;
