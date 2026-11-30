@@ -178,9 +178,9 @@
 }
 .edi-actions .edi-btn { background-color: transparent; }
 .edi-import .edi-solid, .edi-toolbar .edi-btn:first-child, .evt-transport button.evt-play,
-#drawing .field-drawing [data-act=print] { color: white; background: var(--teal); border-color: var(--teal); }
+#drawing .fd-setup > .fd-actions [data-act=print] { color: white; background: var(--teal); border-color: var(--teal); }
 .edi-import .edi-solid:hover, .edi-toolbar .edi-btn:first-child:hover, .evt-transport button.evt-play:hover:not(:disabled),
-#drawing .field-drawing [data-act=print]:hover { color: white; background: #004f4e; border-color: #004f4e; }
+#drawing .fd-setup > .fd-actions [data-act=print]:hover { color: white; background: #004f4e; border-color: #004f4e; }
 
 /* Keep sample provenance and fit parameters together. */
 .evt-controls { padding-top: 16px; }
@@ -252,7 +252,7 @@
 /* Screen-only drafting bench. Printing uses an isolated, dimensioned SVG. */
 #drawing .field-drawing {
   display: grid;
-  grid-template-columns: minmax(235px, 290px) minmax(0,1fr);
+  grid-template-columns: minmax(0,1fr) minmax(235px,290px);
   align-items: start;
   gap: 16px;
 }
@@ -300,7 +300,6 @@
 }
 @media (max-width: 800px) {
   #drawing .field-drawing { grid-template-columns: minmax(0,1fr); }
-  #drawing .fd-worktable { grid-row: 1; }
   #drawing .fd-setup > .fd-fields { grid-template-columns: repeat(3,minmax(0,1fr)); }
   #drawing .fd-setup > .fd-fields > label:first-child { grid-column: auto; }
   #drawing .fd-sheet { max-height: 68vh; }

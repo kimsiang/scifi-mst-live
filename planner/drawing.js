@@ -380,6 +380,11 @@ export function createDrawing(host,{onChange,onPick}){
   const root=document.createElement('div');
   root.className='field-drawing';
   root.innerHTML=`
+    <section class="fd-worktable" aria-label="Field sheet">
+      <div class="fd-warn" role="status" hidden></div>
+      <div class="fd-preview-controls"><h2>Drawing preview</h2><label>Zoom<select data-zoom><option value="1">Fit width</option><option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option></select></label></div>
+      <div class="fd-sheet" tabindex="0" aria-label="Drawing preview"></div>
+    </section>
     <section class="fd-setup" aria-labelledby="fd-setup-title">
       <h2 id="fd-setup-title">Sheet settings</h2>
       <div class="fd-fields">
@@ -416,11 +421,6 @@ export function createDrawing(host,{onChange,onPick}){
         <button type="button" data-act="print">Print / PDF</button>
       </div>
       <p class="fd-status" aria-live="polite"></p>
-    </section>
-    <section class="fd-worktable" aria-label="Field sheet">
-      <div class="fd-warn" role="status" hidden></div>
-      <div class="fd-preview-controls"><h2>Drawing preview</h2><label>Zoom<select data-zoom><option value="1">Fit width</option><option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option></select></label></div>
-      <div class="fd-sheet" tabindex="0" aria-label="Drawing preview"></div>
     </section>`;
   host.appendChild(root);
   const $=q=>root.querySelector(q);
