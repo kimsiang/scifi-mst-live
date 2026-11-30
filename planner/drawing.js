@@ -1,3 +1,5 @@
+import { appendDrawingMark } from './drawing-mark.js';
+
 const namespace = 'http://www.w3.org/2000/svg';
 const colors = {
   paper: '#ffffff', ink: '#162c44', muted: '#455c72', line: '#b6c6ce', grid: '#e6edf0',
@@ -246,8 +248,10 @@ function drawSheet(plan,cfg){
   const inPlane=measurements.filter(m=>Math.abs(cut.side(m.a))<1e-4&&Math.abs(cut.side(m.b))<1e-4);
   for(const {a,b} of inPlane)secPts.push([cut.station(a),a[2]],[cut.station(b),b[2]]);
   const views=[viewTransform(bounds(topPts),boxes[0],cfg.planScale),viewTransform(bounds(secPts),boxes[1],cfg.sectionScale)];
-  label(svg,m,12,'SciFi Muography',4,{'font-weight':'700',fill:colors.upper});
-  label(svg,m,21,'Field set-out drawing',6.5,{'font-weight':'700'});
+  const brandReady=appendDrawingMark(svg,m,6.5,15);
+  label(svg,m+16,11,'Muon Technology Laboratory',3.8,{'font-weight':'700',fill:colors.upper});
+  label(svg,m+16,20.5,'Field set-out drawing',6.5,{'font-weight':'700'});
+  label(svg,W-m,11,'SciFi Muography',3.4,{'text-anchor':'end',fill:colors.muted});
   label(svg,W-m,19,shortText(plan.name,37),cfg.paper==='A4'?3.3:4.2,{'text-anchor':'end'});
   rule(svg,[m,24],[W-m,24],{stroke:colors.ink,'stroke-width':0.5});
   views.forEach((view,i)=>{
@@ -323,7 +327,7 @@ function drawSheet(plan,cfg){
   const clipped=views.map((v,i)=>v.clipped?(i?'section':'plan'):null).filter(Boolean);
   const warning=clipped.length?'Selected scale exceeds the '+clipped.join(' and ')+' frame. Choose Auto or a larger denominator.':'';
   if(warning)label(svg,m,H-5,warning,2.75,{fill:colors.cut});
-  return {svg,warning,W,H};
+  return {svg,warning,W,H,brandReady};
 }
 
 function download(blob,filename) {
@@ -448,7 +452,9 @@ export function createDrawing(host,{onChange,onPick}){
     const action=e.target.closest('[data-act]')?.dataset.act;
     if(!action || !current)return;
     const file=(current.name || 'SciFi').normalize('NFKC').replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').slice(0,80)+'-set-out';
+    const output=sheet;
     try{
+      if(['svg','png','print'].includes(action)) await output.brandReady;
       if(action==='section'){
         const inputs=Array.from(root.querySelectorAll('[data-xy]'));
         if(inputs.some(i=>!i.value.trim() || !Number.isFinite(Number(i.value)) || Math.abs(Number(i.value))>1e7)){
@@ -459,13 +465,13 @@ export function createDrawing(host,{onChange,onPick}){
         onChange({section:[[ax,ay],[bx,by]]});report('');
       }
       if(action==='pick-section'||action==='pick-north')onPick(action==='pick-section'?'section':'north');
-      if(action==='svg'){download(new Blob([serialize(sheet.svg)],{type:'image/svg+xml;charset=utf-8'}),file+'.svg');report('SVG drawing exported.');}
+      if(action==='svg'){download(new Blob([serialize(output.svg)],{type:'image/svg+xml;charset=utf-8'}),file+'.svg');report('SVG drawing exported.');}
       if(action==='png'){
         const btn=$('[data-act="png"]');btn.disabled=true;
-        try{report('Preparing PNG…');download(await pngBlob(sheet),file+'.png');report('PNG drawing exported at 300 pixels per inch of sheet size.');}
+        try{report('Preparing PNG…');download(await pngBlob(output),file+'.png');report('PNG drawing exported at 300 pixels per inch of sheet size.');}
         finally{btn.disabled=false;}
       }
-      if(action==='print'){printSheet(sheet);report('Use the selected paper size, landscape orientation, 100% scale and no browser headers or margins.');}
+      if(action==='print'){printSheet(output);report('Use the selected paper size, landscape orientation, 100% scale and no browser headers or margins.');}
     }catch(error){report(error?.message || 'The export could not be completed on this device.');}
   });
   return {render(plan){
