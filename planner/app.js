@@ -408,10 +408,10 @@ get('undo').onclick = () => {
 get('new-plan').onclick = () => {
   const empty = {version:1, name:'Untitled survey', panels:[], parts:[], zones:[], measurements:[],
     settings:{intensity:70, efficiency:1, transmission:1, days:1}, drawing:{section:[[-500,0],[500,0]],northDeg:0}};
-  events.reset();
   if (apply(empty,null)) {
     scene.reset();
     showPage('layout');
+    events.reset();
     get('plan-name').focus();
     get('plan-name').select();
     message('Started an empty plan. Add detectors or import a structure. Undo edit restores your previous layout.');
@@ -425,10 +425,10 @@ get('plan-file').onchange = async event => {
   try {
     if (file.size > 16*1024*1024) throw Error('Plan file exceeds 16 MiB.');
     const replacement = validatePlan(JSON.parse(await file.text()));
-    events.reset();
     if (apply(replacement,replacement.panels[0]?.id)) {
       scene.reset();
       showPage('layout');
+      events.reset();
       message('Opened '+file.name+'.');
     }
   } catch (error) { message('Could not open plan. '+error.message,true); }
@@ -444,9 +444,8 @@ get('save-plan').onclick = () => {
 };
 get('use-live').onclick = () => {
   if (!livePlan) return;
-  events.reset();
   if (apply(livePlan,livePlan.panels[0]?.id)) {
-    livePlan = null; get('offered-setup').hidden = true; scene.reset(); showPage('layout');
+    livePlan = null; get('offered-setup').hidden = true; scene.reset(); showPage('layout'); events.reset();
     message('Loaded the active telescope. Undo edit restores your previous layout.');
   }
 };
