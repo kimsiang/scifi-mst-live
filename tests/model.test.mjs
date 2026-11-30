@@ -29,6 +29,21 @@ test('a live geometry handoff changes dimensions and does not invent reinforceme
   assert.deepEqual(plan.parts.map(p=>[p.w,p.d,p.h]),[[777,601,155]]);
 });
 
+test('site transmission defaults to open sky for version 1 plans and persists an explicit zero', () => {
+  const plan = defaultPlan();
+  assert.equal(plan.settings.transmission, 1);
+  delete plan.settings.transmission;
+  assert.equal(validatePlan(plan).settings.transmission, 1);
+  for (const value of [0, 0.45, 1]) {
+    plan.settings.transmission = value;
+    assert.equal(validatePlan(JSON.parse(JSON.stringify(plan))).settings.transmission, value);
+  }
+  for (const value of [-0.1, 1.1, null, '0.5']) {
+    plan.settings.transmission = value;
+    assert.throws(() => validatePlan(plan), /transmission/);
+  }
+});
+
 test('malformed plans are rejected before replacing existing geometry', () => {
   for (const mutate of [
     p => { p.version=2; }, p => { p.name=' '; }, p => { p.settings.days=0; },

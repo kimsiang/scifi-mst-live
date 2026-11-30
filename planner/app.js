@@ -220,7 +220,8 @@ function pump() {
   }
 }
 function updateRates() {
-  const input = {panels:plan.panels,zones:plan.zones,settings:{intensity:plan.settings.intensity,efficiency:plan.settings.efficiency}};
+  const { intensity, efficiency, transmission } = plan.settings;
+  const input = {panels:plan.panels,zones:plan.zones,settings:{intensity,efficiency,transmission}};
   const key = JSON.stringify(input);
   if (key !== lastKey) {
     lastKey = key;
@@ -285,7 +286,7 @@ get('undo').onclick = () => {
 };
 get('new-plan').onclick = () => {
   const empty = {version:1, name:'Untitled survey', panels:[], parts:[], zones:[], measurements:[],
-    settings:{intensity:70, efficiency:1, days:1}, drawing:{section:[[-500,0],[500,0]],northDeg:0}};
+    settings:{intensity:70, efficiency:1, transmission:1, days:1}, drawing:{section:[[-500,0],[500,0]],northDeg:0}};
   if (apply(empty,null)) {
     scene.reset();
     showPage('layout');

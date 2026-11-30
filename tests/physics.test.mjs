@@ -112,3 +112,21 @@ test('exclusions account for yaw, vertical clearance, corner separation and boun
   ]);
   assert.deepEqual(collisions(p), [{ panelId: 'rotated', zoneId: 'contact' }]);
 });
+
+test('a uniform site transmission multiplies each pair and all target rates exactly once', () => {
+  const p = plan([panel('A', 'upper', 300), panel('B', 'upper', 300, { x: 100 }), panel('C', 'lower', -300)],
+    [zone('centre', 'roi', { w: 175 })]);
+  const clear = estimate(p);
+  assert.ok(clear.summedHz > clear.summedRoiHz && clear.summedRoiHz > 0);
+  for (const fraction of [0.5, 0, 1]) {
+    p.settings.transmission = fraction;
+    const result = estimate(p);
+    assert.equal(result.summedHz, clear.summedHz * fraction);
+    assert.equal(result.summedRoiHz, clear.summedRoiHz * fraction);
+    result.pairs.forEach((pair, i) => {
+      assert.equal(pair.hz, clear.pairs[i].hz * fraction);
+      assert.equal(pair.roiHz, clear.pairs[i].roiHz * fraction);
+      assert.equal(pair.roiRates.centre, clear.pairs[i].roiRates.centre * fraction);
+    });
+  }
+});

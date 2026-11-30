@@ -148,7 +148,8 @@ export function estimate(plan) {
   const panels = plan.panels.map(panelGeometry);
   const zones = plan.zones.filter(zone => zone.kind === 'roi');
   const zoneKey = zones.map(zone => [zone.x, zone.y, zone.z, zone.w, zone.d, zone.h]);
-  const factor = plan.settings.intensity * plan.settings.efficiency ** 2;
+  const { intensity, efficiency, transmission = 1 } = plan.settings;
+  const factor = intensity * transmission * efficiency ** 2;
   const nextGeometry = new Map();
   const pairs = [];
   let summedHz = 0;

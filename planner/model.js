@@ -138,7 +138,9 @@ export function validatePlan(raw) {
   return {
     version: 1, name: text(raw.name, 'Plan name'), panels, parts, zones, measurements,
     settings: { intensity: number(s.intensity, 'Vertical intensity', 0, 100000),
-      efficiency: number(s.efficiency, 'Efficiency', 0, 1), days: number(s.days, 'Exposure days', 0, 36525, true) },
+      efficiency: number(s.efficiency, 'Efficiency', 0, 1),
+      transmission: 'transmission' in s ? number(s.transmission, 'Site transmission', 0, 1) : 1,
+      days: number(s.days, 'Exposure days', 0, 36525, true) },
     drawing: drawingSettings(raw.drawing)
   };
 }
@@ -202,7 +204,7 @@ export function fromLiveGeometry(g) {
     w:Math.min(g.objX,g.detX)*0.4,d:Math.min(g.objY,g.detY)*0.4,h:g.objZ*0.5};
   const plan = {
     version:1,name:'SciFi slab survey',panels:planes,parts:[slab, ...rebarMats(g.bars ?? [],g)],zones:[roi],measurements:[],
-    settings:{intensity:70,efficiency:1,days:1},
+    settings:{intensity:70,efficiency:1,transmission:1,days:1},
     drawing:{section:[[-g.objX/2,0],[g.objX/2,0]],northDeg:0}
   };
   return validatePlan(plan);
