@@ -117,6 +117,8 @@ test('inspector return changes only physical geometry in original survey coordin
   assert.equal(updated.parts.find(o=>o.id==='older-random-id').name,'Site reinforcement');
   assert.deepEqual(updated.parts.map(o=>o.material),['Concrete','Steel']);
   assert.throws(()=>overlayInstrumentSetup(updated,'upper-arm','lower-arm',incoming,[0,0,0]),/origin/);
+  const stale = {...incoming, upperZ:incoming.upperZ+50};
+  assert.throws(()=>overlayInstrumentSetup(original,'upper-arm','lower-arm',stale,offset),/detector planes/);
   const changed=structuredClone(original); changed.parts[0].w+=1;
   assert.throws(()=>overlayInstrumentSetup(changed,'upper-arm','lower-arm',incoming,offset),/geometry/);
 });

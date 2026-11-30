@@ -368,6 +368,11 @@ export function overlayInstrumentSetup(plan, upperId, lowerId, setup, origin) {
   if (!incoming.instrument) fail('The returning instrument setup has no saved parameters.');
   const after = resolveInstrument(incoming);
   if (!after.ok) fail(after.reason);
+  const source = canonicalSetup(incoming.instrument.parameters);
+  if (incoming.panels.some(p => !near(p.w, source.detX) || !near(p.d, source.detY) ||
+      !near(p.t, source.panelThickness) || !near(p.z, p.role === 'upper' ? source.upperZ : source.lowerZ))) {
+    fail('Returning detector planes differ from the instrument readout settings.');
+  }
   const used = new Set([...old.panels,...old.zones,...old.measurements,...before.byRole.values()].map(o => o.id));
   function inWorld(p) {
     return {...p, x:p.x+base[0], y:p.y+base[1], z:p.z+base[2]};
