@@ -1,5 +1,7 @@
 // Orthographic, Z-up survey viewer. Model coordinates are in millimetres.
 // The same projection drives rendering, hit testing, placement and dragging.
+import { buildHardwareView } from './hardware-render.js';
+
 const PI = Math.PI, RAD = PI / 180;
 const ISO = { az: -57 * RAD, el: 25 * RAD };
 const CAMERAS = {
@@ -50,7 +52,7 @@ function niceStep(value) {
   return (scaled >= 5 ? 5 : scaled >= 2 ? 2 : 1) * unit;
 }
 
-function makeFrame(camera, center, corners, width, height, zoom) {
+function makeFrame(camera, center, corners, width, height, zoom, hardwareView) {
   const ca = Math.cos(camera.az), sa = Math.sin(camera.az);
   const ce = Math.cos(camera.el), se = Math.sin(camera.el);
   const right = [-sa, ca, 0], up = [-se * ca, -se * sa, ce], depth = [ce * ca, ce * sa, se];
@@ -60,7 +62,8 @@ function makeFrame(camera, center, corners, width, height, zoom) {
     rx = Math.max(rx, Math.abs(dot(delta, right)));
     ry = Math.max(ry, Math.abs(dot(delta, up)));
   }
-  const marginX = Math.min(78, width * .13), marginY = Math.min(56, height * .15);
+  const marginX = hardwareView ? Math.min(48, width * .08) : Math.min(78, width * .13);
+  const marginY = hardwareView ? Math.min(32, height * .08) : Math.min(56, height * .15);
   const scale = Math.max(.000001, Math.min((width / 2 - marginX) / rx, (height / 2 - marginY) / ry) * zoom);
   const cx = width / 2, cy = height * .49;
   function project(p) {
@@ -110,7 +113,7 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
   let objectGeometry = [], pickFaces = [], guideHits = [], extent, boundsCorners, center;
   // Reuse the CAD layer between events; its projection changes only with the
   // plan, camera, viewport or coverage guides. This matters for imported meshes.
-  let sceneCache = null, sceneKey = null, eventBounds;
+  let sceneCache = null, sceneKey = null, eventBounds, hardware;
   let drag = null, pinch = null, firstPick = null, queued = false;
   const pointers = new Map();
 
@@ -130,13 +133,15 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
     for (const measure of plan.measurements) { extend(measure.a); extend(measure.b); }
     if (!Number.isFinite(low[0])) { low.fill(-250); high.fill(250); }
     sceneKey = null;
-    center = midpoint(low, high);
-    extent = Math.max(1, ...minus(high, low));
     // The effective planner planes lie between physical tracking stations.
     // Leave space for their hits, while excluding arbitrarily distant PoCAs
     // from the view fit. This bound is independent of the current event.
-    const pad = extent * .35;
+    const pad = Math.max(1, ...minus(high, low)) * .35;
     eventBounds = [low.map(v => v - pad), high.map(v => v + pad)];
+    hardware = view.readOnly && view.hardware && plan.panels.length ? buildHardwareView(plan, view.slabMode) : null;
+    if (hardware) hardware.bounds.forEach(extend);
+    center = midpoint(low, high);
+    extent = Math.max(1, ...minus(high, low));
     boundsCorners = boxVertices({ x: center[0], y: center[1], z: center[2],
       w: Math.max(4, high[0] - low[0]), d: Math.max(4, high[1] - low[1]), h: Math.max(4, high[2] - low[2]) });
   }
@@ -152,16 +157,25 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
     if (outline) { ctx.strokeStyle = outline; ctx.lineWidth = weight; ctx.setLineDash(dash); ctx.stroke(); ctx.setLineDash([]); }
   }
   function drawGround() {
-    const gridZ = boundsCorners[0][2] - extent * .07;
+    const gridZ = hardware ? hardware.floor : boundsCorners[0][2] - extent * .07;
     const step = niceStep(extent * .21), span = 10 * step;
     const gx = Math.round(center[0] / step) * step, gy = Math.round(center[1] / step) * step;
     const p = frame.project;
     for (let i = -10; i <= 10; i++) {
       const x = gx + i * step, y = gy + i * step;
-      line(p([x, gy - span, gridZ]), p([x, gy + span, gridZ]), i % 5 ? '#1c374b' : '#29485e', .7);
-      line(p([gx - span, y, gridZ]), p([gx + span, y, gridZ]), i % 5 ? '#1c374b' : '#29485e', .7);
+      const color = hardware ? (i % 5 ? '#47678135' : '#65829b48') : (i % 5 ? '#1c374b' : '#29485e');
+      line(p([x, gy - span, gridZ]), p([x, gy + span, gridZ]), color, .7);
+      line(p([gx - span, y, gridZ]), p([gx + span, y, gridZ]), color, .7);
     }
     // Ground contacts help resolve depth without obscuring lower trackers.
+    if (hardware) {
+      const station = plan.panels[0], halfX = station.w / 2 + 82, halfY = station.d / 2 + 82;
+      const footprint = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([sx,sy]) =>
+        p([station.x + sx*halfX, station.y + sy*halfY, gridZ]));
+      ctx.save(); ctx.shadowColor = '#020911aa'; ctx.shadowBlur = 8;
+      poly(footprint, '#05121b8c'); ctx.restore();
+      return;
+    }
     for (const shape of objectGeometry) {
       if (shape.kind !== 'lower') continue;
       poly(shape.vertices.slice(0, 4).map(v => p([v[0], v[1], gridZ])), '#06131d66');
@@ -377,17 +391,22 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
     const pixelsX = Math.round(width * dpr), pixelsY = Math.round(height * dpr);
     if (canvas.width !== pixelsX || canvas.height !== pixelsY) { canvas.width = pixelsX; canvas.height = pixelsY; }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineJoin = 'round';
-    frame = makeFrame(camera, center, boundsCorners, width, height, zoomLevel);
+    frame = makeFrame(camera, center, boundsCorners, width, height, zoomLevel, hardware);
     const key = view.readOnly ? [width, height, dpr, camera.az, camera.el, zoomLevel,
       view.selectedId, view.showCoverage && (view.pairs || []).map(p => p.upperId + '/' + p.lowerId).join(',')].join('|') : null;
     if (sceneCache && key !== null && key === sceneKey) {
       ctx.drawImage(sceneCache, 0, 0, width, height);
     } else {
       const bg = ctx.createLinearGradient(0, 0, width, height);
-      bg.addColorStop(0, '#19364a'); bg.addColorStop(1, '#091b2b');
+      bg.addColorStop(0, hardware ? '#17374b' : '#19364a'); bg.addColorStop(1, hardware ? '#071725' : '#091b2b');
       ctx.fillStyle = bg; ctx.fillRect(0, 0, width, height);
       drawGround();
-      drawAnnotations(drawBodies());
+      if (hardware) {
+        hardware.draw(ctx, frame, width, height, dpr);
+        drawAnnotations(objectGeometry.filter(s => s.kind === 'upper' || s.kind === 'lower'));
+      } else {
+        drawAnnotations(drawBodies());
+      }
       if (key !== null) {
         sceneCache ??= document.createElement('canvas');
         sceneCache.width = pixelsX; sceneCache.height = pixelsY;
@@ -531,7 +550,8 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
         drag = null; pinch = null; pointers.clear();
         canvas.setAttribute('aria-label', options.readOnly ? eventHelp : surveyHelp);
       }
-      const rebuild = !options.readOnly || plan !== next || !boundsCorners;
+      const rebuild = !options.readOnly || plan !== next || !boundsCorners ||
+        options.hardware !== view.hardware || options.readOnly !== view.readOnly || options.slabMode !== view.slabMode;
       plan = next; view = options;
       if (rebuild) buildGeometry();
       requestPaint();
