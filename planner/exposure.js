@@ -1,0 +1,190 @@
+const DAY_IN_SECONDS = 86400;
+const number = new Intl.NumberFormat('en', { maximumSignificantDigits: 3 });
+const integer = new Intl.NumberFormat('en', { maximumFractionDigits: 0 });
+
+function format(value) {
+  if (!Number.isFinite(value)) return '—';
+  if (value > 0 && value < 0.001) return value.toExponential(2);
+  return number.format(value);
+}
+
+function formatCount(value) {
+  return value >= 100 ? integer.format(value) : format(value);
+}
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function metric(label) {
+  const card = element('div', 'exp-metric');
+  const value = element('strong', 'exp-value');
+  const unit = element('span', 'exp-metric-unit');
+  card.append(element('span', 'exp-metric-label', label), value, unit);
+  return { card, value, unit };
+}
+
+function field(labelText, unitText, config, update) {
+  const label = element('label', 'exp-field');
+  const title = element('span', 'exp-field-label', labelText);
+  const line = element('span', 'exp-input-line');
+  const input = element('input', 'exp-input');
+  input.type = 'number';
+  input.required = true;
+  input.min = String(config.min);
+  input.max = String(config.max);
+  input.step = 'any';
+  const check = () => {
+    input.setCustomValidity(config.positive && input.valueAsNumber <= 0 ? 'Enter a duration greater than zero.' : '');
+  };
+  input.addEventListener('input', check);
+  input.addEventListener('change', () => {
+    check();
+    if (input.reportValidity()) update(input.valueAsNumber);
+  });
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter') input.blur();
+  });
+  line.append(input, element('span', 'exp-unit', unitText));
+  label.append(title, line);
+  return { label, input };
+}
+
+function setValue(input, value) {
+  if (input.valueAsNumber !== value) input.value = String(value);
+  input.setCustomValidity('');
+}
+
+export function createExposure(host, { onSettings }) {
+  const section = element('section', 'exp-workspace');
+  const header = element('header', 'exp-header');
+  const heading = element('h2', '', 'Exposure forecast');
+  const intro = element('p', '', 'Estimate how many detector-pair coincidences your layout can collect during a deployment.');
+  header.append(heading, intro);
+
+  const inputs = element('div', 'exp-settings');
+  const durationBlock = element('div', 'exp-duration');
+  const durationField = field('Exposure time', 'days', { min: 0, max: 36525, positive: true }, days => onSettings({ days }));
+  const presets = element('div', 'exp-presets');
+  presets.setAttribute('role', 'group');
+  presets.setAttribute('aria-label', 'Exposure duration presets');
+  const presetButtons = [[1, '1 day'], [14, '2 weeks'], [30, '30 days']].map(([days, text]) => {
+    const button = element('button', 'exp-preset', text);
+    button.type = 'button';
+    button.addEventListener('click', () => onSettings({ days }));
+    presets.append(button);
+    return { button, days };
+  });
+  durationBlock.append(durationField.label, presets);
+  const intensityField = field('Vertical muon intensity', 'm⁻² s⁻¹ sr⁻¹', { min: 0, max: 100000 }, intensity => onSettings({ intensity }));
+  const efficiencyField = field('Efficiency per panel', '%', { min: 0, max: 100 }, percent => onSettings({ efficiency: percent / 100 }));
+  inputs.append(durationBlock, intensityField.label, efficiencyField.label);
+
+  const tiles = element('div', 'exp-metrics');
+  const expected = metric('Expected pair coincidences');
+  const inTarget = metric('Through any target');
+  const rate = metric('Summed pair rate');
+  tiles.append(expected.card, inTarget.card, rate.card);
+
+  const results = element('div', 'exp-results');
+  const breakdown = element('section', 'exp-block');
+  const pairHeading = element('h3', '', 'Detector pairs');
+  const pairSummary = element('p', 'exp-note');
+  const tableArea = element('div', 'exp-table-wrap');
+  breakdown.append(pairHeading, pairSummary, tableArea);
+  const through = element('section', 'exp-block');
+  const throughHeading = element('h3', '', 'Counts through each target');
+  const chartNote = element('p', 'exp-note', 'Each bar shows the fraction of all pair coincidences crossing that target. Overlapping targets can include the same coincidence.');
+  const chart = element('div', 'exp-chart');
+  through.append(throughHeading, chartNote, chart);
+  results.append(breakdown, through);
+
+  const method = element('details', 'exp-method');
+  const summary = element('summary', '', 'How the estimate is calculated');
+  const description = element('div', 'exp-method-body');
+  description.append(
+    element('p', '', 'The ground-level baseline uses a vertical intensity of 70 m⁻² s⁻¹ sr⁻¹ and a cos²θ angular distribution. You can adjust the intensity for your planning scenario.'),
+    element('p', '', 'For each pair, the geometric integral accounts for both panel areas, their projected areas along the ray, and their separation. Independent panel efficiencies multiply. Exposure in seconds times the pair rate gives its expected count.'),
+    element('p', '', 'Straight rays crossing both panels contribute to a pair. A ray contributes to the combined target count once per pair if its segment intersects any target. One muon can trigger several pairs, so summed counts describe coincidences.'),
+    element('p', '', 'The estimate omits material attenuation, multiple scattering, dead time and reconstruction cuts. Numerical sampling can miss very small targets. Fractional counts describe expectations over repeated deployments.')
+  );
+  method.append(summary, description);
+  section.append(header, inputs, tiles, results, method);
+  host.replaceChildren(section);
+
+  function render(plan, result) {
+    const { days, intensity, efficiency } = plan.settings;
+    setValue(durationField.input, days);
+    setValue(intensityField.input, intensity);
+    setValue(efficiencyField.input, Number((efficiency * 100).toPrecision(12)));
+    for (const option of presetButtons) option.button.setAttribute('aria-pressed', String(option.days === days));
+
+    const seconds = days * DAY_IN_SECONDS;
+    const duration = days === 1 ? '1 day' : format(days) + ' days';
+    const rois = plan.zones.filter(zone => zone.kind === 'roi');
+    const panelNames = new Map(plan.panels.map(panel => [panel.id, panel.name]));
+    const count = result.summedHz * seconds;
+    expected.value.textContent = formatCount(count);
+    expected.unit.textContent = 'over ' + duration;
+    inTarget.value.textContent = rois.length ? formatCount(result.summedRoiHz * seconds) : '—';
+    inTarget.unit.textContent = rois.length ? 'over ' + duration : 'Add a target volume';
+    rate.value.textContent = format(result.summedHz);
+    rate.unit.textContent = 'coincidences per second';
+
+    pairSummary.textContent = result.pairs.length
+      ? result.pairs.length + (result.pairs.length === 1 ? ' pair.' : ' pairs. One muon can trigger multiple pairs.') + ' Counts cover ' + duration + '.'
+      : 'Place a lower-arm panel below an upper-arm panel to estimate coincidences.';
+    tableArea.replaceChildren();
+    if (result.pairs.length) {
+      const table = element('table', 'exp-pairs');
+      const caption = element('caption', 'exp-sr-only', 'Coincidence estimates by detector pair');
+      const head = table.createTHead().insertRow();
+      for (const text of ['Upper / lower', 'Rate (Hz)', 'Expected', 'Through any target']) {
+        const th = element('th', '', text);
+        th.scope = 'col';
+        head.append(th);
+      }
+      const body = table.createTBody();
+      for (const pair of result.pairs) {
+        const row = body.insertRow();
+        const pairName = element('th', 'exp-pair-name');
+        pairName.scope = 'row';
+        pairName.append(
+          element('span', '', panelNames.get(pair.upperId) || pair.upperId),
+          element('span', 'exp-pair-lower', panelNames.get(pair.lowerId) || pair.lowerId)
+        );
+        row.append(pairName);
+        for (const text of [format(pair.hz), formatCount(pair.hz * seconds), rois.length ? formatCount(pair.roiHz * seconds) : '—']) {
+          row.append(element('td', '', text));
+        }
+      }
+      table.prepend(caption);
+      tableArea.append(table);
+    }
+
+    chart.replaceChildren();
+    chartNote.hidden = rois.length === 0;
+    if (!rois.length) {
+      chart.append(element('p', 'exp-empty', 'Add a target volume in the layout to forecast counts through it.'));
+    }
+    for (const roi of rois) {
+      const hz = result.pairs.reduce((sum, pair) => sum + (pair.roiRates[roi.id] || 0), 0);
+      const share = result.summedHz > 0 ? hz / result.summedHz : 0;
+      const bar = element('div', 'exp-roi');
+      const top = element('div', 'exp-roi-title');
+      top.append(element('strong', '', roi.name), element('span', 'exp-roi-count', formatCount(hz * seconds) + ' counts'));
+      const track = element('div', 'exp-track');
+      track.setAttribute('aria-hidden', 'true');
+      const fill = element('div', 'exp-fill');
+      fill.style.width = String(Math.min(100, Math.max(0, share * 100))) + '%';
+      track.append(fill);
+      const fraction = result.summedHz > 0 ? format(100 * share) + '% of pair coincidences' : 'No pair coincidences predicted';
+      bar.append(top, track, element('span', 'exp-share', fraction));
+      chart.append(bar);
+    }
+  }
+  return { render };
+}
