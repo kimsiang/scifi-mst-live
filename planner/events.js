@@ -1,0 +1,281 @@
+import { crossedRegions, sampleGeometricEvent } from './event-geometry.js';
+import { inspectInstrument, nextInstrumentEvent } from './instrument-events.js';
+import { insidePanel, panelGeometry } from './physics.js';
+import { LIMITS } from './model.js';
+
+const MEMORY = 64;
+const INTERVAL_MS = 1200;
+const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
+const momentum = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
+const coords = value => value.map(v => number.format(v)).join(', ');
+const keyOf = (pair) => pair ? JSON.stringify([pair.upperId, pair.lowerId]) : '';
+function element(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+function button(label, fn, css = '') {
+  const el = element('button', css, label);
+  el.type = 'button';
+  el.addEventListener('click', fn);
+  return el;
+}
+function option(value, title) {
+  const el = element('option', '', title);
+  el.value = value;
+  return el;
+}
+function field(label, control) {
+  const el = element('label', 'evt-field');
+  el.append(element('span', '', label), control);
+  return el;
+}
+function readout(list, title, value) {
+  const row = element('div', 'evt-row');
+  row.append(element('dt', '', title), element('dd', '', value));
+  list.append(row);
+}
+function midplane(path, panel) {
+  if (!panel) return null;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i];
+    if (!a || !b || a[2] === b[2]) continue;
+    const t = (panel.z - a[2]) / (b[2] - a[2]);
+    if (t >= 0 && t <= 1) return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), panel.z];
+  }
+  return null;
+}
+
+export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onDetail, onMarkROI }) {
+  let plan = null, pairs = [], selected = null, pendingPair = null, inspection = null, needsInspection = true;
+  let history = [], cursor = -1, sequence = 0, timer = null, active = false;
+  const layers = { truth: true, fits: true, hits: true, poca: true };
+  const root = element('section', 'evt-inspector');
+  const controls = element('div', 'evt-controls');
+  controls.append(element('h2', '', 'Event controls'));
+  const pairSelect = element('select');
+  const sources = element('select');
+  const automatic = option('auto', 'Automatic');
+  const instrument = option('instrument', 'SciFi fibre simulation');
+  const geometric = option('geometry', 'Geometric coincidence');
+  sources.append(automatic, instrument, geometric);
+  const sourceInfo = element('p', 'evt-note');
+  controls.append(field('Detector pair', pairSelect), field('Event source', sources), sourceInfo);
+
+  const box = element('div', 'evt-display');
+  const heading = element('div', 'evt-display-heading');
+  const eventNumber = element('span', 'evt-number', '—');
+  heading.append(element('h3', '', 'Event readout'), eventNumber);
+  const status = element('p', 'evt-status');
+  const values = element('dl', 'evt-values');
+  const transport = element('div', 'evt-transport');
+  const previous = button('Previous', () => { pause(); if (cursor > 0) { cursor--; paint(); } });
+  const next = button('Next', () => { pause(); advance(); });
+  const play = button('Play', () => timer !== null ? pause() : start(), 'evt-play');
+  transport.append(previous, play, next);
+  const cadence = element('p', 'evt-note evt-cadence', 'Playback advances one sample every 1.2 seconds.');
+
+  const overlay = element('fieldset', 'evt-overlays');
+  overlay.append(element('legend', '', 'Track overlays'));
+  const hitHelp = element('p', 'evt-note evt-layer-help');
+  const layerFields = {};
+  for (const [key, text] of [['truth','Simulated path'],['fits','Track fits'],['hits','Hit positions'],['poca','PoCA']]) {
+    const input = element('input'); input.type = 'checkbox'; input.checked = layers[key];
+    const label = element('label', `evt-layer evt-${key}`);
+    const name = element('span', '', text);
+    label.append(input, name);
+    overlay.append(label); layerFields[key] = { input, name };
+    input.addEventListener('change', () => { layers[key] = input.checked; emitFrame(); });
+  }
+  overlay.append(hitHelp);
+  const locations = element('details', 'evt-locations');
+  locations.append(element('summary', '', 'Panel crossing coordinates'));
+  const points = element('dl', 'evt-values');
+  locations.append(element('p', 'evt-note', 'Simulated path at each arm midplane, in world coordinates (x, y, z) in mm.'), points);
+  const actions = element('div', 'evt-actions');
+  const mark = button('Add ROI at PoCA', () => {
+    const event = history[cursor]?.event;
+    if (canMark(event)) onMarkROI(event, selection());
+  }, 'evt-mark');
+  const detail = button('Instrument detail', () => {
+    const entry = eventSource() === 'instrument' ? history[cursor] : null;
+    onDetail?.(selection(), entry?.event ?? null, entry?.seed ?? null);
+  });
+  actions.append(button('Edit layout', () => onEdit?.(selection())), button('Exposure', () => onExposure?.(selection())),
+    button('Field drawing', () => onDrawing?.(selection())), detail);
+  box.append(heading, status, values, mark, transport, cadence);
+  root.append(controls, box, overlay, locations, actions);
+  host.replaceChildren(root);
+
+  function selection() { return selected && {upperId: selected.upperId, lowerId: selected.lowerId}; }
+  function eventSource() { return sources.value === 'geometry' || !inspection?.supported ? 'geometry' : 'instrument'; }
+  function pause() {
+    clearTimeout(timer); timer = null;
+    play.textContent = 'Play'; play.setAttribute('aria-pressed', 'false');
+  }
+  function start() {
+    if (!active || unavailable() || document.hidden) return;
+    play.textContent = 'Pause'; play.setAttribute('aria-pressed', 'true');
+    const step = () => {
+      if (!active || document.hidden || !advance()) { pause(); return; }
+      timer = setTimeout(step, INTERVAL_MS);
+    };
+    timer = setTimeout(step, INTERVAL_MS);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) pause();
+    else if (active && !history.length) displayFirst();
+  });
+  window.addEventListener('pagehide', pause);
+  function resetHistory() { pause(); history = []; cursor = -1; sequence = 0; }
+  function unavailable() {
+    if (!plan || !selected) return 'Add an upper detector above a lower detector to view events.';
+    const { intensity, efficiency, transmission } = plan.settings;
+    if (intensity === 0) return 'Muon intensity is zero. Increase it in Exposure to sample events.';
+    if (efficiency === 0) return 'Panel efficiency is zero. Increase it in Exposure to sample events.';
+    if (transmission === 0) return 'Site transmission is zero. Increase it in Exposure to sample events.';
+    if (selected.hz === 0) return 'This detector pair has zero estimated rate. Adjust its geometry in Layout.';
+    return '';
+  }
+  function emitFrame() {
+    if (active) onFrame(history[cursor]?.event ?? null, {...layers}, selection());
+  }
+  function canMark(event) {
+    if (!onMarkROI || !event?.reconstructed || !Array.isArray(event.poca) || event.poca.length !== 3 || plan.zones.length >= LIMITS.zones) return false;
+    const point = event.poca;
+    if (!point.every(v => Number.isFinite(v) && Math.abs(v) <= LIMITS.coordinate)) return false;
+    const upper = plan.panels.find(p => p.id === selected.upperId);
+    const lower = plan.panels.find(p => p.id === selected.lowerId);
+    if (point[2] < lower.z || point[2] > upper.z) return false;
+    return plan.parts.some(p => Math.abs(point[0]-p.x) <= p.w/2 && Math.abs(point[1]-p.y) <= p.d/2 && Math.abs(point[2]-p.z) <= p.h/2);
+  }
+  function paint() {
+    const blocked = unavailable();
+    const simple = eventSource() === 'geometry';
+    const entry = history[cursor];
+    const event = entry?.event;
+    const hasFibre = Boolean(inspection?.supported);
+    sources.disabled = !selected;
+    instrument.disabled = !hasFibre;
+    automatic.textContent = hasFibre ? 'Automatic · SciFi fibres' : 'Automatic · geometric';
+    detail.hidden = !hasFibre;
+    mark.hidden = !canMark(event);
+    sourceInfo.textContent = !selected ? '' : simple
+      ? `Straight rays sampled through both active panels. ${hasFibre ? 'Choose SciFi fibre simulation for readout and scattering.' : (inspection?.reason || 'This layout uses geometric coincidences.')}`
+      : 'Sample reconstructed cosmic muons with fibre readout and two track fits. If 400 trials yield no fit, the final trial is shown.';
+    if (!simple && !plan.instrument && inspection?.reason) sourceInfo.textContent += ' ' + inspection.reason;
+    previous.disabled = cursor <= 0 || Boolean(blocked);
+    next.disabled = play.disabled = Boolean(blocked);
+    eventNumber.textContent = entry ? '#' + String(entry.no).padStart(4, '0') : '—';
+    status.textContent = blocked || entry?.message || event?.status || 'Ready to sample';
+    status.dataset.kind = blocked || entry?.message ? 'empty' : 'event';
+    values.replaceChildren(); points.replaceChildren();
+    locations.hidden = !event;
+    layerFields.truth.name.textContent = simple ? 'Straight ray' : 'Simulated path';
+    layerFields.hits.name.textContent = simple ? 'Panel crossings' : (event?.hitLabel || '1D fibre clusters');
+    hitHelp.textContent = event?.hitDescription ?? '';
+    hitHelp.hidden = !hitHelp.textContent;
+    for (const key of Object.keys(layerFields)) {
+      const available = Boolean(event && (key === 'poca' ? event.poca : event[key]?.length));
+      const {input} = layerFields[key]; input.disabled = !available;
+      input.checked = layers[key] && available;
+    }
+    if (event) {
+      const truth = event.truth;
+      const detectorIds = [selected.upperId, selected.lowerId];
+      for (const id of detectorIds) {
+        const panel = plan.panels.find(p => p.id === id);
+        const xyz = midplane(truth, panel);
+        const label = xyz && insidePanel(panelGeometry(panel), xyz[0], xyz[1]) ? coords(xyz)
+          : xyz ? `${coords(xyz)} (outside panel)` : 'No crossing';
+        readout(points, panel.name, label);
+      }
+      const rois = crossedRegions(plan, truth, ...detectorIds);
+      const names = plan.zones.filter(z => rois.includes(z.id)).map(z => z.name);
+      if (simple) {
+        const [a,b] = truth;
+        const zenith = Math.atan2(Math.hypot(a[0]-b[0], a[1]-b[1]), a[2]-b[2]) * 180 / Math.PI;
+        readout(values, 'Zenith angle', number.format(zenith) + '°');
+        readout(values, 'Panel separation along ray', number.format(Math.hypot(...a.map((v,i) => b[i]-v))) + ' mm');
+      } else {
+        readout(values, 'Fitted scattering angle', Number.isFinite(event.thetaMrad) ? number.format(event.thetaMrad) + ' mrad' : 'No track fit');
+        readout(values, 'Simulated momentum', Number.isFinite(event.momentumGeV) ? momentum.format(event.momentumGeV) + ' GeV/c' : 'Unavailable');
+        readout(values, 'PoCA (x, y, z)', event.poca ? coords(event.poca) + ' mm' : 'No track fit');
+        readout(values, event.hitLabel || 'Fibre hit positions', String(event.hits.length));
+        readout(values, 'Source trials', String(event.tries));
+      }
+      readout(values, 'Target volumes crossed', names.join(', ') || 'None');
+    }
+    emitFrame();
+  }
+  function advance() {
+    if (!active || unavailable()) { paint(); return false; }
+    if (cursor < history.length - 1) { cursor++; paint(); return true; }
+    const no = ++sequence;
+    const seed = (20261001 + Math.imul(no - 1, 0x9e3779b1)) >>> 0;
+    let event = null, message = '';
+    try {
+      const source = eventSource();
+      const frame = source === 'instrument' ? nextInstrumentEvent(inspection, seed)
+        : sampleGeometricEvent(plan, selected.upperId, selected.lowerId, seed);
+      if (frame) event = { ...frame, source };
+      if (!event) message = 'No event in this sampling window. Select Next to try another sample.';
+    } catch (error) { message = `Sampling failed. ${error.message}`; }
+    history.push({ no, event, seed, message });
+    if (history.length > MEMORY) history.shift();
+    cursor = history.length - 1;
+    paint();
+    return Boolean(event && (event.source === 'geometry' || event.reconstructed));
+  }
+  function inspect() {
+    needsInspection = false;
+    inspection = selected ? inspectInstrument(plan, selected.upperId, selected.lowerId) : null;
+    if (sources.value === 'instrument' && !inspection?.supported) sources.value = 'auto';
+  }
+  function displayFirst() {
+    if (active && needsInspection) inspect();
+    if (active && !document.hidden && !history.length && !unavailable()) advance();
+    else paint();
+  }
+  function selectPair(pair) {
+    selected = pair ?? null;
+    pairSelect.value = keyOf(selected);
+    resetHistory(); inspection = null; needsInspection = true;
+    if (active) displayFirst();
+  }
+  pairSelect.addEventListener('change', () => selectPair(pairs.find(p => keyOf(p) === pairSelect.value)));
+  sources.addEventListener('change', () => { resetHistory(); displayFirst(); });
+  function update(nextPlan, nextPairs = []) {
+    const oldPlan = plan, oldKey = keyOf(selected), oldRate = selected?.hz;
+    const oldPairs = pairs;
+    plan = nextPlan; pairs = nextPairs || [];
+    const requested = keyOf(pendingPair);
+    const candidate = pairs.find(p => keyOf(p) === requested) || pairs.find(p => keyOf(p) === oldKey) || pairs[0];
+    if (requested && keyOf(candidate) === requested) pendingPair = null;
+    const changed = oldPlan !== plan || oldKey !== keyOf(candidate) || (oldRate === 0) !== (candidate?.hz === 0);
+    if (oldPlan !== plan || oldPairs.length !== pairs.length || !oldPairs.every((p,i) => keyOf(p) === keyOf(pairs[i]))) {
+      const panels = new Map(plan.panels.map(p => [p.id, p.name]));
+      const options = pairs.map(p => option(keyOf(p), `${panels.get(p.upperId)} / ${panels.get(p.lowerId)}`));
+      pairSelect.replaceChildren(...(options.length ? options : [option('', 'No valid pair')]));
+      pairSelect.disabled = pairs.length < 2;
+    }
+    if (changed) selectPair(candidate);
+    else selected = candidate ?? null;
+  }
+  function setActive(flag) {
+    if (active === flag) return;
+    active = flag;
+    if (flag) displayFirst();
+    else { pause(); onFrame(null, {...layers}, null); }
+  }
+  function preparePair(upperId, lowerId) {
+    pendingPair = {upperId,lowerId};
+    const pair = pairs.find(p => keyOf(p) === keyOf(pendingPair));
+    if (pair) {
+      pendingPair = null;
+      if (keyOf(pair) !== keyOf(selected)) selectPair(pair);
+    }
+  }
+  return { update, setActive, preparePair, get currentPair() { return selection(); } };
+}
