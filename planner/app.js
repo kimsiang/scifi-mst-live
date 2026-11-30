@@ -169,6 +169,7 @@ const exposure = createExposure(get('exposure'),{
   onInspectPair:(upperId,lowerId)=>openEvents({upperId,lowerId})
 });
 const events = createEvents(get('events'),{
+  transportHost:get('event-transport'),
   onFrame(event,layers,pair) {
     eventFrame = {event,layers,pair};
     renderScene();
@@ -370,6 +371,7 @@ function showPage(next, recordNavigation = true) {
   get('scene-title').textContent = next === 'events' ? 'Event display' : 'Survey volume';
   get('layout-key').hidden = next !== 'layout';
   get('event-key').hidden = next !== 'events';
+  get('event-transport').hidden = next !== 'events';
   get('see-events').hidden = next === 'events';
   if (next !== 'layout') get('conflicts').hidden = true;
   if (next !== 'events') events.setActive(false);
@@ -406,6 +408,7 @@ get('undo').onclick = () => {
 get('new-plan').onclick = () => {
   const empty = {version:1, name:'Untitled survey', panels:[], parts:[], zones:[], measurements:[],
     settings:{intensity:70, efficiency:1, transmission:1, days:1}, drawing:{section:[[-500,0],[500,0]],northDeg:0}};
+  events.reset();
   if (apply(empty,null)) {
     scene.reset();
     showPage('layout');
@@ -422,6 +425,7 @@ get('plan-file').onchange = async event => {
   try {
     if (file.size > 16*1024*1024) throw Error('Plan file exceeds 16 MiB.');
     const replacement = validatePlan(JSON.parse(await file.text()));
+    events.reset();
     if (apply(replacement,replacement.panels[0]?.id)) {
       scene.reset();
       showPage('layout');
@@ -439,7 +443,9 @@ get('save-plan').onclick = () => {
   message('Saved a portable plan with geometry, exposure settings and drawing preferences.');
 };
 get('use-live').onclick = () => {
-  if (livePlan && apply(livePlan,livePlan.panels[0]?.id)) {
+  if (!livePlan) return;
+  events.reset();
+  if (apply(livePlan,livePlan.panels[0]?.id)) {
     livePlan = null; get('offered-setup').hidden = true; scene.reset(); showPage('layout');
     message('Loaded the active telescope. Undo edit restores your previous layout.');
   }
