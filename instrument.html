@@ -199,7 +199,14 @@ html[data-embedded] .planner-link,html[data-embedded] .mobile-workspaces {displa
 .toast { position: absolute; left: 50%; top: 62px; transform: translateX(-50%); font-family: var(--mono); font-size: 11px; color: var(--amber);
   background: rgba(3,14,23,0.8); border: 1px solid rgba(255,181,71,0.5); padding: 5px 10px; pointer-events: none; opacity: 0; transition: opacity .3s; }
 .toast.show { opacity: 1; }
-.err { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-family: var(--mono); color: var(--amber); text-align: center; max-width: 44ch; }
+#portable-stage { position:absolute; inset:50px 0 0; }
+.canvas-mode .legend { color:#d7e7f3; gap:6px 12px; width:max-content; max-width:92%; }
+.canvas-mode .legend b { color:#b8eee6; font-weight:600; }
+.canvas-mode .vignette, .canvas-mode .scan { display:none; }
+@media (min-width:1100px) {
+  #portable-stage { left:calc(max(18px, env(safe-area-inset-left, 0px)) + 310px); right:calc(max(18px, env(safe-area-inset-right, 0px)) + 346px); bottom:var(--slice-space, 300px); }
+  .canvas-mode .legend { max-width:calc(100% - 708px); }
+}
 
 
 #leaders { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
@@ -257,6 +264,7 @@ html[data-embedded] .planner-link,html[data-embedded] .mobile-workspaces {displa
 <nav class="mobile-workspaces" aria-label="Workspaces"><span>SciFi-MST Live</span><a class="planner-link" data-deployment href="planner/index.html"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m2 7 8-4 8 4-8 4zM2 11l8 4 8-4M2 15l8 4 8-4"/></svg>Use this setup in the workspace</a></nav>
 <div class="app" id="app">
   <div class="stagebox">
+    <div id="portable-stage" hidden></div>
     <canvas id="stage" aria-label="3D view of the fibre trackers, the reinforced-concrete slab and the current muon"></canvas>
     <div class="labels" id="labels"></div>
     <div class="vignette"></div><div class="scan"></div>
@@ -268,7 +276,7 @@ html[data-embedded] .planner-link,html[data-embedded] .mobile-workspaces {displa
       <span><i style="background:var(--steel)"></i>rebar</span>
     </div>
     <div class="toast" id="toast"></div>
-    <div class="err" id="err" hidden></div>
+
   </div>
 
   <div class="hud">
@@ -413,6 +421,9 @@ html[data-embedded] .planner-link,html[data-embedded] .mobile-workspaces {displa
 <script type="module">
 import { SIM, DEF } from './planner/instrument-core.js';
 import { physicalParameters } from './planner/instrument-parameters.js';
+import { fromLiveGeometry } from './planner/model.js';
+import { createScene } from './planner/scene.js';
+import { projectEvent } from './planner/instrument-events.js';
 /* =====================================================================================================
    APP — parameters, accumulators, image reconstruction, UI, and the three.js scene.
    ===================================================================================================== */
@@ -694,6 +705,7 @@ function renderTab() {
   document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
   const host = $('tbody'); host.innerHTML = '';
   for (const c of SCHEMA[tab]) {
+    if (fallbackScene && (c.g === 'Display' || ['pts','vox'].includes(KIND[c.k]))) continue;
     if (c.g) { const d = document.createElement('div'); d.className = 'grp'; d.textContent = c.g; host.appendChild(d); continue; }
     if (c.note) { const d = document.createElement('div'); d.className = 'note'; d.textContent = c.note; host.appendChild(d); continue; }
     if (c.presets) { const d = document.createElement('div'); d.className = 'presets';
@@ -745,9 +757,9 @@ function applyPreset(t, over) {
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200); }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; try { localStorage.setItem('scifi-mst-tab', tab); } catch (e) {} renderTab(); });
 
-function currentSetup() {
-  // Slider rebuilds are debounced. Snapshot dimensions, bars and void from the same parameters.
-  const geometry = SIM.build(P);
+function currentSetup(geometry = SIM.build(P)) {
+  // Slider rebuilds are debounced. Explicit exports use the latest parameters;
+  // event frames use the same completed geometry as the displayed raw event.
   const midplane = trk => {
     const planes = geometry.sls.filter(s => s.trk === trk);
     return planes.reduce((sum, s) => sum + s.mid, 0) / planes.length;
@@ -854,6 +866,54 @@ const grp = {};
 let ptsGeo, ptsObj, ptsW = 0, ptsCount = 0, voxMesh, vox3dDirty = true;
 const MAXPTS = 150000;
 let ready3d = false, FR = null;
+let fallbackScene, fallbackGeometry, fallbackPlan, fallbackEvent;
+
+function drawFallback(raw) {
+  if (!fallbackScene) return;
+  if (fallbackGeometry !== G) {
+    const deployment = fromLiveGeometry(currentSetup(G));
+    // Draw every physical superlayer at its simulated height. The planner's
+    // mean aperture per arm is appropriate only for two-plane rate forecasts.
+    const panels = G.sls.map(sl => {
+      const arm = deployment.panels[sl.trk];
+      return {...arm, id:'station-' + sl.id,
+        name:(sl.trk === 0 ? 'Upper ' : 'Lower ') + (sl.s + 1), z:sl.mid, t:sl.top-sl.bot};
+    });
+    fallbackPlan = {...deployment, panels, zones:[], measurements:[]};
+    fallbackGeometry = G;
+    fallbackEvent = null;
+  }
+  if (raw) fallbackEvent = projectEvent(raw, G, [0,0,0], null, null);
+  fallbackScene.render(fallbackPlan, {readOnly:true, event:fallbackEvent,
+    layers:{hits:$('sh_fib').checked, poca:$('sh_poca').checked}});
+}
+
+function startFallback() {
+  ready3d = false;
+  const host = $('portable-stage'), stage = $('stage');
+  stage.hidden = true; host.hidden = false;
+  $('app').classList.add('canvas-mode');
+  fallbackScene = createScene(host);
+  const legend = document.querySelector('.legend');
+  legend.removeAttribute('aria-hidden');
+  legend.innerHTML = '<b>Canvas event view</b><span><i style="background:#56e7e1"></i>truth</span><span><i style="background:#b8a7ff"></i>fit</span><span><i style="background:#fff"></i>cluster hits</span><span><i style="background:#ffd16a"></i>PoCA</span>';
+  $('sh_fib').parentNode.lastChild.textContent = ' cluster hits';
+  $('sh_poca').parentNode.title = 'Show the current event’s reconstructed PoCA';
+  $('sh_fib').parentNode.title = 'Show measured fibre clusters at their simulated along-fibre positions';
+  for (const id of ['sh_vox','sh_glow','sh_orbit','sh_call','explode']) {
+    $(id).disabled = true;
+    $(id).closest('label').hidden = true;
+  }
+  $('explode').closest('.row').hidden = true;
+  document.querySelectorAll('[data-slab]').forEach(b => { b.disabled = true; b.closest('.row').hidden = true; });
+  const partsTab = document.querySelector('[data-tab="parts"]');
+  partsTab.hidden = true; partsTab.disabled = true;
+  if (tab === 'parts') tab = 'det';
+  // Keep the projection clear of the slice panel, including when it collapses.
+  new ResizeObserver(() => host.style.setProperty('--slice-space',
+    ($('imgp').getBoundingClientRect().height + 30) + 'px')).observe($('imgp'));
+  drawFallback();
+}
 
 function init3d() {
   const cv = $('stage');
@@ -1019,6 +1079,7 @@ function box(sx, sy, sz, cx, cy, cz, mat, parent, shadow = true) {   // physics 
 /* ---------- scene build ---------- */
 let MOD = [], PARTS = [], explodeV = 0, slabMode = 'cut', slabPieces = [], ledFlash = -1e9, selPart = 0, camFocus = null, STAND = {};
 function buildScene() {
+  if (fallbackScene) { drawFallback(); return; }
   if (!ready3d) return;
   for (const k of ['det', 'fib', 'obj', 'evt', 'img', 'stand', 'ro', 'hl']) clearGroup(grp[k]);
   const T = textures(), M = T.M;
@@ -1184,6 +1245,7 @@ function buildReadout() {
 
 /* ---------- display modes ---------- */
 function applySlab() {
+  if (!ready3d) return;
   const M = textures().M;
   for (const m of slabPieces) { const cut = m.userData.isCut;
     m.visible = slabMode !== 'off';
@@ -1202,6 +1264,7 @@ function applyExplode() {
   $('expTag').textContent = e < 0.02 ? 'off' : `${Math.round(e * 100)}% · event hidden`;
 }
 function applyVis() {
+  if (fallbackScene) { drawFallback(); return; }
   if (!ready3d) return;
   grp.fib.visible = $('sh_fib').checked; ptsObj.visible = $('sh_poca').checked; voxMesh.visible = $('sh_vox').checked;
   controls.autoRotate = $('sh_orbit').checked;
@@ -1247,6 +1310,7 @@ function vox3d() {
 /* current event */
 let anim = null;
 function drawEvent(ev, animate) {
+  if (fallbackScene) { drawFallback(ev); return; }
   if (!ready3d) return;
   clearGroup(grp.evt);
   const path = ev.path, segs = [];
@@ -1453,8 +1517,14 @@ function camTarget(name) {
   return { pos: t.clone().add(dir.multiplyScalar(dist)), tgt: t };
 }
 function fitCamera(name, smooth = true) {
-  if (!ready3d) return; curCam = name; const T = camTarget(name);
+  if (!ready3d && !fallbackScene) return;
+  curCam = name;
   document.querySelectorAll('[data-cam]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cam === name)));
+  if (fallbackScene) {
+    fallbackScene.setCamera({iso:'iso',side:'front',end:'side',top:'top'}[name]);
+    return;
+  }
+  const T = camTarget(name);
   if (!smooth || matchMedia('(prefers-reduced-motion: reduce)').matches) { camera.position.copy(T.pos); controls.target.copy(T.tgt); controls.update(); return; }
   camAnim = { t0: performance.now(), p0: camera.position.clone(), q0: controls.target.clone(), T };
 }
@@ -1597,7 +1667,7 @@ window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === ' ') { e.preventDefault(); $('play').click(); }
   else if (k === 'n') nextEvent(true); else if (k === 'b') runBurst(P.burst); else if (k === 'r') $('reset').click();
-  else if (k === 'v') { $('sh_vox').checked = !$('sh_vox').checked; $('sh_vox').onchange(); }
+  else if (k === 'v' && !$('sh_vox').disabled) { $('sh_vox').checked = !$('sh_vox').checked; $('sh_vox').onchange(); }
   else if (k === 'm') $('sound').click();
   else if (k === 'c') $('sh_call').click();
   else if ('1234'.includes(k)) fitCamera(['iso', 'side', 'end', 'top'][+k - 1]);
@@ -1639,7 +1709,7 @@ function loop(now) {
 /* boot */
 (function boot() {
   try { if (!window.THREE || !THREE.OrbitControls || !THREE.LineSegments2) throw new Error('3D libraries did not load'); init3d(); }
-  catch (e) { const el = $('err'); el.hidden = false; el.textContent = 'The 3D view could not start (' + e.message + '). The simulation, KPIs and image slices still run.'; }
+  catch { startFallback(); }
   renderTab(); subline(); imgReset();
   $('kv').innerHTML = ['p at slab', 'zenith · φ', 'θ scatter', 'θx · θy', 'PoCA x · y', 'PoCA z · DCA', 'path c · s · void', 'ΔE in slab', 'fibres · clusters', 'layers hit top · bottom'].map(k => `<div class="k">${k}</div><div class="v">–</div><div class="t">–</div>`).join('');
   buildScene();

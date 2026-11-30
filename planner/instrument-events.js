@@ -50,7 +50,7 @@ function emptyEvent(seed, status, tries = 0) {
     reconstructed: false, status, hitLabel, hitDescription };
 }
 
-function projectEvent(raw, geometry, origin, seed, tries) {
+export function projectEvent(raw, geometry, origin, seed, tries) {
   const world = (x, y, z) => [x + origin[0], y + origin[1], z + origin[2]];
   const event = emptyEvent(seed, raw.why, tries);
   event.truth = (raw.path || []).map(([x,y,z]) => world(x,y,z));

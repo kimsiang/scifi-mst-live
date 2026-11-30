@@ -222,6 +222,9 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
             line(interp(screen[0], screen[3]), interp(screen[1], screen[2]), '#0b25394d', .6);
           }
         }
+      } else if (!shape.mesh && /^air$/i.test(shape.obj.material || '')) {
+        // The transport model assigns this internal cavity to air.
+        poly(screen, '#a0e9f414', selected ? '#f4ffff' : '#b3e6ef', selected ? 1.8 : 1, [3,3]);
       } else if (shape.mesh) {
         const a = minus(face.world[1], face.world[0]), b = minus(face.world[2], face.world[0]);
         const n = [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
