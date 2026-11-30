@@ -925,7 +925,7 @@ function drawFallback(raw) {
     fallbackEvent = null;
   }
   if (raw) fallbackEvent = projectEvent(raw, G, [0,0,0], null, null);
-  fallbackScene.render(fallbackPlan, {readOnly:true, hardware:true, event:fallbackEvent,
+  fallbackScene.render(fallbackPlan, {readOnly:true, hardware:true, slabMode, event:fallbackEvent,
     layers:{hits:$('sh_fib').checked, poca:$('sh_poca').checked}});
 }
 
@@ -946,7 +946,6 @@ function startFallback() {
     $(id).closest('label').hidden = true;
   }
   $('explode').closest('.row').hidden = true;
-  document.querySelectorAll('[data-slab]').forEach(b => { b.disabled = true; b.closest('.row').hidden = true; });
   const partsTab = document.querySelector('[data-tab="parts"]');
   partsTab.hidden = true; partsTab.disabled = true;
   if (tab === 'parts') tab = 'det';
@@ -1290,6 +1289,8 @@ function buildReadout() {
 
 /* ---------- display modes ---------- */
 function applySlab() {
+  document.querySelectorAll('[data-slab]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.slab === slabMode)));
+  if (fallbackScene) { drawFallback(); return; }
   if (!ready3d) return;
   const M = textures().M;
   for (const m of slabPieces) { const cut = m.userData.isCut;
@@ -1298,7 +1299,6 @@ function applySlab() {
     m.castShadow = m.material !== M.ghost; }
   grp.obj.children.forEach(c => { if (!slabPieces.includes(c)) c.visible = slabMode !== 'off'; });
   for (const mod of MOD) for (const c of mod.cut) if (c) c.visible = slabMode === 'solid';
-  document.querySelectorAll('[data-slab]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.slab === slabMode)));
 }
 function applyExplode() {
   const e = explodeV, step = 28;
