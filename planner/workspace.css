@@ -195,8 +195,11 @@ footer { max-width: 1664px; margin: 0 auto; padding: 15px 24px; color: #526674; 
   #display-switch button:focus-visible { outline-color: #005967; }
   .file-panel { max-height: calc(100dvh - 67px); overflow-y: auto; }
 }
-@media (max-width: 355px) {
+@media (max-width: 480px) {
   .modes > button svg { display: none; }
+  .modes > button { white-space: nowrap; }
+}
+@media (max-width: 355px) {
   .mast .brand { column-gap: 6px; }
 }
 @media (pointer: coarse) {
