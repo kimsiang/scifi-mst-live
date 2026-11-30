@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#112038">
+<title>Deployment planner · SciFi Muography</title>
+<link rel="stylesheet" href="planner.css">
+<link rel="stylesheet" href="editor.css">
+<link rel="stylesheet" href="exposure.css">
+</head>
+<body>
+<header class="mast">
+  <a class="brand" href="../index.html" aria-label="SciFi-MST Live home">
+    <svg viewBox="0 0 38 40" aria-hidden="true" width="33" height="36" fill="none"><path d="m3 12 16-9 16 9-16 9z" stroke="#9ae5dd" stroke-width="2"/><path d="m3 19 16 9 16-9M3 26l16 9 16-9" stroke="#9ae5dd" stroke-width="2"/><path d="m22 2-7 34" stroke="#f5bd6a" stroke-width="2.6"/></svg>
+    <span>SciFi<span class="brand-suffix"> / Muography</span></span>
+  </a>
+  <nav aria-label="Workspaces"><a href="../index.html">Event display</a><a href="index.html" aria-current="page">Deployment planner</a></nav>
+</header>
+<main>
+  <section class="intro" aria-labelledby="title">
+    <div><h1 id="title">Deployment planner</h1><p>Position the trackers, estimate coincidences and prepare a field drawing.</p></div>
+    <div class="project-actions">
+      <button id="open-plan" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 15.5V5h6l2 2h7v2M2 16l2.2-6h14L16 16z"/></svg>Open plan</button>
+      <button id="save-plan" class="primary" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2.5v9m-3.7-3.7L10 11.5l3.7-3.7M3 12.5v4h14v-4"/></svg>Save plan</button>
+      <input id="plan-file" type="file" hidden accept=".json,application/json">
+    </div>
+  </section>
+  <div id="offered-setup" class="offer" hidden><span>Your saved draft is open. A detector layout is also available from the event display.</span><button id="use-live" type="button">Use live geometry</button><button id="dismiss-live" type="button">Dismiss</button></div>
+  <div class="notice" id="message" role="status" hidden></div>
+  <section class="project-strip" aria-label="Current plan">
+    <div class="project-name"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7V4.5h6.5l2.2 2.7h8.8v12H3z"/></svg><label for="plan-name" class="sr">Plan name</label><input id="plan-name" value="SciFi deployment" maxlength="96" required aria-label="Plan name" title="Edit the plan name"></div>
+    <div class="project-status"><span id="draft-state">Local draft</span><button type="button" id="undo" disabled>Undo edit</button></div>
+  </section>
+  <nav class="modes" aria-label="Planner views">
+    <button id="layout-tab" data-page="layout" aria-current="page"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m10 2 7 4-7 4-7-4zM3 6v8l7 4 7-4V6M10 10v8"/></svg>Layout</button>
+    <button id="exposure-tab" data-page="exposure"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 3v14h14M6 13l4-6 3 3 4-6"/></svg>Exposure</button>
+    <button id="drawing-tab" data-page="drawing"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 4h14v12H3zM6 12l4-6 4 6z"/></svg>Field drawing</button>
+  </nav>
+  <section id="layout-page" aria-labelledby="layout-tab">
+    <div class="layout-grid">
+      <div class="scene-col">
+        <section class="viewport-card" aria-label="Deployment geometry">
+          <div class="viewport-top"><h2>Survey volume</h2><span class="unit-tag">mm <span> / </span> Z up</span></div>
+          <div class="viewport-tools">
+            <div class="camera-group" aria-label="Camera view"><button data-camera="orbit" aria-pressed="true">Orbit</button><button data-camera="top" aria-pressed="false">Plan</button><button data-camera="front" aria-pressed="false">Front</button></div>
+            <div class="zoom-group"><button id="minus" title="Zoom out" aria-label="Zoom out">−</button><button id="plus" title="Zoom in" aria-label="Zoom in">+</button><button id="fit">Fit</button></div>
+          </div>
+          <div id="scene" aria-label="Three-dimensional deployment scene"></div>
+          <div id="pick-instruction" role="status" hidden><span></span><button type="button" id="cancel-pick">Cancel</button></div>
+          <div class="scene-key"><span><i class="upper"></i>Upper panel</span><span><i class="lower"></i>Lower panel</span><span><i class="roi"></i>Region of interest</span><span><i class="exclusion"></i>Exclusion</span></div>
+        </section>
+        <div class="scene-controls"><label><input type="checkbox" id="coverage" checked> Show pair coverage</label><span>Drag the background to orbit.</span></div>
+        <div id="conflicts" role="status" hidden></div>
+        <section id="summary" class="scene-summary" aria-label="Layout estimates">
+          <div><span>Detector panels</span><b id="panel-count">–</b></div>
+          <div><span>Upper–lower pairs</span><b id="pair-count">–</b></div>
+          <div><span>Pair-summed rate</span><b id="rate-value">–</b></div>
+          <button type="button" id="see-rates">View exposure</button>
+        </section>
+      </div>
+      <aside class="inspector" aria-label="Layout editor"><div id="editor"></div></aside>
+    </div>
+  </section>
+  <section id="exposure-page" aria-labelledby="exposure-tab" hidden><div id="exposure"></div></section>
+  <section id="drawing-page" aria-labelledby="drawing-tab" hidden><div id="drawing"></div></section>
+  <noscript>This planner requires JavaScript to display and edit a deployment.</noscript>
+</main>
+<footer><span>SciFi-MST Live</span><span>Muon scattering tomography</span></footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

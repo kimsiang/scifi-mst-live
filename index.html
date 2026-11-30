@@ -108,6 +108,15 @@ body { font-family: var(--sans); font-size: 13px; line-height: 1.45; overflow-x:
 .btn.live .eq i { animation: eq 0.9s ease-in-out infinite; }
 .btn.live .eq i:nth-child(2) { animation-delay: -0.3s; } .btn.live .eq i:nth-child(3) { animation-delay: -0.6s; }
 @keyframes eq { 0%, 100% { height: 3px; } 50% { height: 10px; } }
+.planner-link { display:inline-flex; align-items:center; gap:8px; margin:9px 0 0; font:600 13px/1.25 var(--sans); color:#c9f1ff; text-decoration:underline; text-underline-offset:3px; }
+.planner-link:focus-visible { outline:2px solid #7dd6ff; outline-offset:4px; }
+.planner-link svg { width:16px; height:16px; }
+.mobile-workspaces { display:none; }
+@media (max-width:1099px) {
+  .brand .planner-link { display:none; }
+  .mobile-workspaces { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; color:var(--ink); background:#071b2c; font:600 14px var(--sans); }
+  .mobile-workspaces .planner-link { margin:0; }
+}
 @media (prefers-reduced-motion: reduce) { .btn.live .eq i { animation: none; height: 7px; } }
 
 /* tuning drawer */
@@ -231,9 +240,19 @@ body { font-family: var(--sans); font-size: 13px; line-height: 1.45; overflow-x:
 @media (min-width: 1100px) and (max-height: 860px) { #hist, .cap { display: none; } }
 @media (max-width: 560px) { .slices { grid-template-columns: 1fr; } }
 @media (max-width: 700px) { .call span { display: none; } .call { padding: 2px; } }
+.planner-link { display:inline-flex; align-items:center; gap:8px; margin:9px 0 0; font:600 13px/1.25 var(--sans); color:#c9f1ff; text-decoration:underline; text-underline-offset:3px; }
+.planner-link:focus-visible { outline:2px solid #7dd6ff; outline-offset:4px; }
+.planner-link svg { width:16px; height:16px; }
+.mobile-workspaces { display:none; }
+@media (max-width:1099px) {
+  .brand .planner-link { display:none; }
+  .mobile-workspaces { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; color:var(--ink); background:#071b2c; font:600 14px var(--sans); }
+  .mobile-workspaces .planner-link { margin:0; }
+}
 @media (prefers-reduced-motion: reduce) { .badge.live i { animation: none; } .btn { transition: none; } }
 </style>
 
+<nav class="mobile-workspaces" aria-label="Workspaces"><span>SciFi-MST Live</span><a class="planner-link" data-deployment href="planner/index.html"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m2 7 8-4 8 4-8 4zM2 11l8 4 8-4M2 15l8 4 8-4"/></svg>Deployment planner</a></nav>
 <div class="app" id="app">
   <div class="stagebox">
     <canvas id="stage" aria-label="3D view of the fibre trackers, the reinforced-concrete slab and the current muon"></canvas>
@@ -256,6 +275,7 @@ body { font-family: var(--sans); font-size: 13px; line-height: 1.45; overflow-x:
         <div class="eyebrow">STCSM 2026 · 塑料闪烁光纤缪子成像</div>
         <h1>SciFi-MST <span>//</span> Live</h1>
         <div class="sub" id="sub">–</div>
+        <a class="planner-link" data-deployment href="planner/index.html"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m2 7 8-4 8 4-8 4zM2 11l8 4 8-4M2 15l8 4 8-4"/></svg>Deployment planner</a>
         <div class="evtno"><span class="l">Event</span><span class="n" id="evn">000000</span></div>
         <div class="badge live" id="badge"><i></i><span id="badgeTxt">starting</span></div>
       </div>
@@ -1049,6 +1069,26 @@ function applyPreset(t, over) {
 }
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200); }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; try { localStorage.setItem('scifi-mst-tab', tab); } catch (e) {} renderTab(); });
+
+// The planner represents each tracking arm by one effective coincidence plane.
+document.querySelectorAll('[data-deployment]').forEach(link => {
+  link.addEventListener('click', () => {
+    const midplane = trk => {
+      const planes = G.sls.filter(s => s.trk === trk);
+      return planes.reduce((sum, s) => sum + s.mid, 0) / planes.length;
+    };
+    const setup = {detX:P.detX, detY:P.detY, objX:P.objX, objY:P.objY, objZ:P.objZ,
+      upperZ:midplane(0), lowerZ:midplane(1), panelThickness:G.slT, bars:G.bars};
+    try {
+      sessionStorage.setItem('scifi.planner.live.v1', JSON.stringify(setup));
+      link.href = 'planner/index.html?from=live';
+    } catch {
+      const compact = {...setup};
+      delete compact.bars;
+      link.href = 'planner/index.html?' + new URLSearchParams({from:'live', setup:JSON.stringify(compact)});
+    }
+  });
+});
 
 /* ---------------- readouts ---------------- */
 function subline() {
