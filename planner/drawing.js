@@ -376,45 +376,48 @@ export function createDrawing(host,{onChange,onPick}){
   const root=document.createElement('div');
   root.className='field-drawing';
   root.innerHTML=`
-    <div class="fd-controls">
+    <section class="fd-setup" aria-labelledby="fd-setup-title">
+      <h2 id="fd-setup-title">Sheet settings</h2>
       <div class="fd-fields">
         <label>Sheet<select data-key="paper"><option>A3</option><option>A4</option></select></label>
         <label>Plan scale<select data-key="planScale"></select></label>
         <label>Section scale<select data-key="sectionScale"></select></label>
       </div>
+      <details class="fd-details">
+        <summary>Section, north and drawing style</summary>
+        <div class="fd-detail-grid">
+          <fieldset><legend>Section A–A′</legend>
+            <div class="fd-coords">
+              <label>A x (mm)<input type="number" step="any" data-xy="0"></label>
+              <label>A y (mm)<input type="number" step="any" data-xy="1"></label>
+              <label>A′ x (mm)<input type="number" step="any" data-xy="2"></label>
+              <label>A′ y (mm)<input type="number" step="any" data-xy="3"></label>
+            </div>
+            <div class="fd-actions"><button type="button" data-act="section">Apply section</button><button type="button" data-act="pick-section">Pick on scene</button></div>
+          </fieldset>
+          <fieldset><legend>Orientation and linework</legend>
+            <div class="fd-fields">
+              <label>North clockwise from +Y (°)<input type="number" step="any" data-key="northDeg"></label>
+              <label>Structure ink<input type="color" data-key="ink"></label>
+              <label>Line weight<select data-key="weight"><option value="standard">Standard</option><option value="bold">Bold</option></select></label>
+            </div>
+            <button type="button" data-act="pick-north">Pick north on scene</button>
+          </fieldset>
+        </div>
+        <div class="fd-layer-list" aria-label="Drawing layers"></div>
+      </details>
       <div class="fd-actions" aria-label="Drawing exports">
         <button type="button" data-act="svg">Download SVG</button>
         <button type="button" data-act="png">Download PNG</button>
         <button type="button" data-act="print">Print / PDF</button>
       </div>
-    </div>
-    <details class="fd-details">
-      <summary>Section, north and drawing style</summary>
-      <div class="fd-detail-grid">
-        <fieldset><legend>Section A–A′</legend>
-          <div class="fd-coords">
-            <label>A x (mm)<input type="number" step="any" data-xy="0"></label>
-            <label>A y (mm)<input type="number" step="any" data-xy="1"></label>
-            <label>A′ x (mm)<input type="number" step="any" data-xy="2"></label>
-            <label>A′ y (mm)<input type="number" step="any" data-xy="3"></label>
-          </div>
-          <div class="fd-actions"><button type="button" data-act="section">Apply section</button><button type="button" data-act="pick-section">Pick on scene</button></div>
-        </fieldset>
-        <fieldset><legend>Orientation and linework</legend>
-          <div class="fd-fields">
-            <label>North clockwise from +Y (°)<input type="number" step="any" data-key="northDeg"></label>
-            <label>Structure ink<input type="color" data-key="ink"></label>
-            <label>Line weight<select data-key="weight"><option value="standard">Standard</option><option value="bold">Bold</option></select></label>
-          </div>
-          <button type="button" data-act="pick-north">Pick north on scene</button>
-        </fieldset>
-      </div>
-      <div class="fd-layer-list" aria-label="Drawing layers"></div>
-    </details>
-    <div class="fd-warn" role="status" hidden></div>
-    <div class="fd-preview-controls"><label>Preview zoom<select data-zoom><option value="1">Fit width</option><option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option></select></label></div>
-    <div class="fd-sheet" tabindex="0" aria-label="Drawing preview"></div>
-    <p class="fd-status" aria-live="polite"></p>`;
+      <p class="fd-status" aria-live="polite"></p>
+    </section>
+    <section class="fd-worktable" aria-label="Field sheet">
+      <div class="fd-warn" role="status" hidden></div>
+      <div class="fd-preview-controls"><h2>Drawing preview</h2><label>Zoom<select data-zoom><option value="1">Fit width</option><option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option></select></label></div>
+      <div class="fd-sheet" tabindex="0" aria-label="Drawing preview"></div>
+    </section>`;
   host.appendChild(root);
   const $=q=>root.querySelector(q);
   const keys=['paper','planScale','sectionScale','northDeg','ink','weight'];

@@ -60,12 +60,8 @@ function setValue(input, value) {
 
 export function createExposure(host, { onSettings, onInspectPair }) {
   const section = element('section', 'exp-workspace');
-  const header = element('header', 'exp-header');
-  const heading = element('h2', '', 'Exposure forecast');
-  const intro = element('p', '', 'Estimate how many detector-pair coincidences your layout can collect during a deployment.');
-  header.append(heading, intro);
-
-  const inputs = element('div', 'exp-settings');
+  const inputs = element('section', 'exp-settings');
+  inputs.append(element('h2', 'exp-settings-heading', 'Exposure parameters'));
   const durationBlock = element('div', 'exp-duration');
   const durationField = field('Exposure time', 'days', { min: 0, max: 36525, positive: true }, days => onSettings({ days }));
   const presets = element('div', 'exp-presets');
@@ -84,7 +80,8 @@ export function createExposure(host, { onSettings, onInspectPair }) {
   const transmissionField = field('Site transmission', '%', { min: 0, max: 100 }, percent => onSettings({ transmission: percent / 100 }));
   inputs.append(durationBlock, intensityField.label, efficiencyField.label, transmissionField.label);
 
-  const tiles = element('div', 'exp-metrics');
+  const tiles = element('section', 'exp-metrics');
+  tiles.setAttribute('aria-label', 'Forecast results');
   const expected = metric('Expected pair coincidences');
   const inTarget = metric('Through any target');
   const rate = metric('Summed pair rate');
@@ -92,12 +89,12 @@ export function createExposure(host, { onSettings, onInspectPair }) {
 
   const results = element('div', 'exp-results');
   const breakdown = element('section', 'exp-block');
-  const pairHeading = element('h3', '', 'Detector pairs');
+  const pairHeading = element('h2', '', 'Detector pairs');
   const pairSummary = element('p', 'exp-note');
   const tableArea = element('div', 'exp-table-wrap');
   breakdown.append(pairHeading, pairSummary, tableArea);
   const through = element('section', 'exp-block');
-  const throughHeading = element('h3', '', 'Counts through each target');
+  const throughHeading = element('h2', '', 'Counts through each target');
   const chartNote = element('p', 'exp-note', 'Each bar shows the fraction of all pair coincidences crossing that target. Overlapping targets can include the same coincidence.');
   const chart = element('div', 'exp-chart');
   through.append(throughHeading, chartNote, chart);
@@ -117,7 +114,7 @@ export function createExposure(host, { onSettings, onInspectPair }) {
   reference.href = 'https://pdg.lbl.gov/2022/reviews/rpp2022-rev-cosmic-rays.pdf';
   description.append(reference);
   method.append(summary, description);
-  section.append(header, inputs, tiles, results, method);
+  section.append(tiles, inputs, results, method);
   host.replaceChildren(section);
 
   function render(plan, result) {

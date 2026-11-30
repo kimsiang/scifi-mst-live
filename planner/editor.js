@@ -69,6 +69,7 @@ function distinctName(objects, base) {
 export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
   let plan, selection, formKey, listKey, bindings = [], importPending = false;
   const objectButtons = new Map();
+  let lastListSelection = null;
   const root = el('section', 'edi-root');
   const top = el('div', 'edi-head');
   const title = el('h2', '', 'Scene objects');
@@ -81,7 +82,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
   const addMenu = el('div', 'edi-menu');
   const importer = el('div', 'edi-import');
   const form = el('div', 'edi-properties');
-  root.append(top, library, commands, addMenu, importer, form);
+  root.append(top, commands, addMenu, importer, library, form);
   host.replaceChildren(root);
 
   const addButton = button('Add object', () => setPanel(addMenu.hidden ? 'add' : null), 'add');
@@ -184,11 +185,16 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
       listKey = signature;
       const scroll = library.scrollTop;
       const fragment = document.createDocumentFragment();
+      const openGroups = new Map(Array.from(library.querySelectorAll('details'), node => [node.dataset.group, node.open]));
       objectButtons.clear();
       for (const [group, groupName] of GROUPS) {
         if (!plan[group].length) continue;
-        const section = el('div', 'edi-group');
-        section.append(el('div', 'edi-kind', groupName));
+        const section = el('details', 'edi-group');
+        section.dataset.group = group;
+        section.open = openGroups.get(group) ?? group !== 'parts';
+        const summary = el('summary', 'edi-kind');
+        summary.append(el('span', '', groupName), el('span', 'edi-group-count', String(plan[group].length)));
+        section.append(summary);
         for (const obj of plan[group]) {
           const [key, label] = typeOf(group, obj);
           const row = el('button', `edi-object edi-${key}`);
@@ -206,6 +212,16 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
       library.scrollTop = scroll;
     }
     for (const [id, row] of objectButtons) row.setAttribute('aria-pressed', String(id === selection));
+    if (selection !== lastListSelection) {
+      const row = objectButtons.get(selection);
+      if (row) {
+        row.parentElement.open = true;
+        const viewport = library.getBoundingClientRect(), item = row.getBoundingClientRect();
+        if (item.top < viewport.top) library.scrollTop += item.top - viewport.top;
+        else if (item.bottom > viewport.bottom) library.scrollTop += item.bottom - viewport.bottom;
+      }
+      lastListSelection = selection;
+    }
   }
 
   function inspector(group, obj) {
