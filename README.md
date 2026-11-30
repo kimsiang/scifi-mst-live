@@ -2,7 +2,7 @@
 
 Plan a detector deployment, inspect individual simulated muons in that layout, estimate the exposure and export a field drawing. All four views use the same survey geometry and coordinates in millimetres.
 
-[Open the workspace](https://kimsiang.github.io/scifi-mst-live/) · [Start in Layout](https://kimsiang.github.io/scifi-mst-live/planner/#layout)
+[Open the workspace](https://kimsiang.github.io/scifi-mst-live/) · [Start in Layout](https://kimsiang.github.io/scifi-mst-live/planner/#layout) · [Standalone reference instrument](https://kimsiang.github.io/scifi-mst-live/instrument.html)
 
 ## Use the workspace
 
