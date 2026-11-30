@@ -57,7 +57,7 @@ let sequence = 0;
 let pending = null;
 let inFlight = false;
 let worker;
-let fittedCamera = 'orbit';
+let editorPlan = null;
 let lastSaved = '';
 const formatRate = new Intl.NumberFormat('en', {maximumSignificantDigits:3});
 const pendingText = document.createElement('p');
@@ -102,6 +102,8 @@ function apply(next, selection = selectedId) {
 }
 function select(id) {
   if (!itemFor(id)) return;
+  pickMode = null;
+  firstPoint = null;
   selectedId = id;
   editor.render(plan,selectedId);
   renderScene();
@@ -239,7 +241,11 @@ try {
 function render() {
   get('plan-name').value = plan.name;
   get('undo').disabled = !history.length;
-  if (page === 'layout') { editor.render(plan,selectedId); renderConflicts(); }
+  if (editorPlan !== plan || page === 'layout') {
+    editor.render(plan,selectedId);
+    editorPlan = plan;
+  }
+  if (page === 'layout') renderConflicts();
   if (page === 'drawing') drawing.render(plan);
   updateRates();
 }
@@ -256,9 +262,8 @@ function showPage(next) {
   render();
 }
 function setCamera(mode) {
-  fittedCamera = mode;
   scene.setCamera(mode);
-  for (const btn of document.querySelectorAll('[data-camera]')) btn.setAttribute('aria-pressed',String(btn.dataset.camera === fittedCamera));
+  for (const btn of document.querySelectorAll('[data-camera]')) btn.setAttribute('aria-pressed',String(btn.dataset.camera === mode));
 }
 document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => showPage(b.dataset.page));
 document.querySelectorAll('[data-camera]').forEach(b => b.onclick = () => setCamera(b.dataset.camera));
@@ -277,6 +282,17 @@ get('undo').onclick = () => {
   if (!history.length) return;
   ({plan,selectedId} = history.pop());
   cancelPick(); message(''); autosave(); render();
+};
+get('new-plan').onclick = () => {
+  const empty = {version:1, name:'Untitled survey', panels:[], parts:[], zones:[], measurements:[],
+    settings:{intensity:70, efficiency:1, days:1}, drawing:{section:[[-500,0],[500,0]],northDeg:0}};
+  if (apply(empty,null)) {
+    scene.reset();
+    showPage('layout');
+    get('plan-name').focus();
+    get('plan-name').select();
+    message('Started an empty plan. Add detectors or import a structure. Undo edit restores your previous layout.');
+  }
 };
 get('open-plan').onclick = () => get('plan-file').click();
 get('plan-file').onchange = async event => {
@@ -309,6 +325,6 @@ get('use-live').onclick = () => {
   }
 };
 get('dismiss-live').onclick = () => {livePlan=null;get('offered-setup').hidden=true;};
-if (!draft && !notice.dataset.error?.includes('true')) autosave();
+if (!draft && notice.dataset.error !== 'true') autosave();
 else if (draft) get('draft-state').textContent = 'Saved on this device';
 render();

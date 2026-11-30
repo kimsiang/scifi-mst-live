@@ -106,11 +106,14 @@ export function createExposure(host, { onSettings }) {
   const summary = element('summary', '', 'How the estimate is calculated');
   const description = element('div', 'exp-method-body');
   description.append(
-    element('p', '', 'The ground-level baseline uses a vertical intensity of 70 m⁻² s⁻¹ sr⁻¹ and a cos²θ angular distribution. You can adjust the intensity for your planning scenario.'),
-    element('p', '', 'For each pair, the geometric integral accounts for both panel areas, their projected areas along the ray, and their separation. Independent panel efficiencies multiply. Exposure in seconds times the pair rate gives its expected count.'),
+    element('p', '', 'The starting intensity of 70 m⁻² s⁻¹ sr⁻¹ is an illustrative sea-level reference for vertical muons above about 1 GeV/c. The planner uses a cos²θ angular distribution. Adjust the normalization for your site.'),
+    element('p', '', 'The layout represents each tracker arm by a horizontal effective plane. For each pair, the geometric integral accounts for both panel areas, their projected areas along the ray, and their separation. Independent panel efficiencies multiply. Exposure in seconds times the pair rate gives its expected count.'),
     element('p', '', 'Straight rays crossing both panels contribute to a pair. A ray contributes to the combined target count once per pair if its segment intersects any target. One muon can trigger several pairs, so summed counts describe coincidences.'),
     element('p', '', 'The estimate omits material attenuation, multiple scattering, dead time and reconstruction cuts. Numerical sampling can miss very small targets. Fractional counts describe expectations over repeated deployments.')
   );
+  const reference = element('a', '', 'Particle Data Group · Cosmic Rays, §30.3.1');
+  reference.href = 'https://pdg.lbl.gov/2022/reviews/rpp2022-rev-cosmic-rays.pdf';
+  description.append(reference);
   method.append(summary, description);
   section.append(header, inputs, tiles, results, method);
   host.replaceChildren(section);
