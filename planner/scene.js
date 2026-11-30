@@ -25,7 +25,13 @@ const midpoint = (a, b) => a.map((v, i) => (v + b[i]) / 2);
 const point = p => [p.x, p.y, p.z];
 const EPS = 1e-7;
 const mono = 'ui-monospace, SFMono-Regular, Consolas, monospace';
-const fmt = n => new Intl.NumberFormat('en', { maximumFractionDigits: 1 }).format(n);
+const numberFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
+const fmt = n => numberFormat.format(n);
+const navigationHelp = 'Arrow keys orbit, plus and minus zoom, Home fits the scene.';
+const surveyHelp = 'Survey geometry, orbitable three-dimensional view. ' + navigationHelp + ' Use the equipment list for precise placement.';
+const eventHelp = 'Event tracks over the deployment geometry. Drag anywhere to orbit. ' + navigationHelp;
+const validPoint = p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
+
 const clamp = (num, low, high) => Math.max(low, Math.min(high, num));
 
 function boxVertices(obj) {
@@ -94,7 +100,7 @@ function hitFace(face, x, y) {
 export function createScene(host, { onSelect, onMove, onPick } = {}) {
   const canvas = document.createElement('canvas');
   canvas.tabIndex = 0;
-  canvas.setAttribute('aria-label', 'Survey geometry, orbitable three-dimensional view. Arrow keys orbit, plus and minus zoom, Home fits the scene. Use the equipment list for precise placement.');
+  canvas.setAttribute('aria-label', surveyHelp);
   canvas.setAttribute('role', 'img');
   canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;cursor:grab';
   host.append(canvas);
@@ -102,6 +108,9 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
   let plan = { parts: [], panels: [], zones: [], measurements: [] }, view = {};
   let camera = { ...ISO }, zoomLevel = 1, width = 1, height = 1, frame;
   let objectGeometry = [], pickFaces = [], guideHits = [], extent, boundsCorners, center;
+  // Reuse the CAD layer between events; its projection changes only with the
+  // plan, camera, viewport or coverage guides. This matters for imported meshes.
+  let sceneCache = null, sceneKey = null, eventBounds;
   let drag = null, pinch = null, firstPick = null, queued = false;
   const pointers = new Map();
 
@@ -120,8 +129,14 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
     for (const obj of plan.zones) add(obj, obj.kind);
     for (const measure of plan.measurements) { extend(measure.a); extend(measure.b); }
     if (!Number.isFinite(low[0])) { low.fill(-250); high.fill(250); }
+    sceneKey = null;
     center = midpoint(low, high);
     extent = Math.max(1, ...minus(high, low));
+    // The effective planner planes lie between physical tracking stations.
+    // Leave space for their hits, while excluding arbitrarily distant PoCAs
+    // from the view fit. This bound is independent of the current event.
+    const pad = extent * .35;
+    eventBounds = [low.map(v => v - pad), high.map(v => v + pad)];
     boundsCorners = boxVertices({ x: center[0], y: center[1], z: center[2],
       w: Math.max(4, high[0] - low[0]), d: Math.max(4, high[1] - low[1]), h: Math.max(4, high[2] - low[2]) });
   }
@@ -189,7 +204,7 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
     faces.sort((a, b) => a.z - b.z);
     for (const face of faces) {
       const { shape, screen, faceIndex } = face;
-      const selected = shape.obj.id === view.selectedId, color = PALETTE[shape.kind] || PALETTE.part;
+      const selected = !view.readOnly && shape.obj.id === view.selectedId, color = PALETTE[shape.kind] || PALETTE.part;
       const zone = shape.kind === 'roi' || shape.kind === 'exclusion';
       const isPanel = shape.kind === 'upper' || shape.kind === 'lower';
       if (zone) {
@@ -224,7 +239,7 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
     // Each edge is drawn once, including the rear edges of its volume.
     for (const shape of objectGeometry.filter(s => s.kind === 'roi')) {
       const v = shape.vertices.map(frame.project);
-      const color = shape.obj.id === view.selectedId ? '#ffe6a5' : '#f8bb67';
+      const color = !view.readOnly && shape.obj.id === view.selectedId ? '#ffe6a5' : '#f8bb67';
       for (let i = 0; i < 4; i++) {
         line(v[i], v[(i + 1) % 4], color, 1, [3, 3]);
         line(v[4 + i], v[4 + (i + 1) % 4], color, 1, [3, 3]);
@@ -249,7 +264,7 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
       for (const v of [a, b]) { ctx.beginPath(); ctx.arc(v[0], v[1], 3, 0, 2 * PI); ctx.fillStyle = tint; ctx.fill(); }
       labels.push({ anchor: midpoint(a, b), text: fmt(length) + ' mm', color: tint, id: measure.id, dx: 7 });
     }
-    const selectedZone = plan.zones.find(z => z.id === view.selectedId);
+    const selectedZone = !view.readOnly && plan.zones.find(z => z.id === view.selectedId);
     if (selectedZone) labels.push({ anchor: p(point(selectedZone)), text: selectedZone.name, color: PALETTE[selectedZone.kind][2], id: selectedZone.id, dx: -16 });
     // Keep selected equipment labelled even with many imported components.
     const shown = detectors.length <= 6 ? detectors : detectors.filter(d => d.obj.id === view.selectedId);
@@ -262,9 +277,11 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
     for (const item of labels) {
       const label = String(item.text || '').slice(0, 22);
       const w = ctx.measureText(label).width + 12, h = 20;
-      let x = clamp(item.anchor[0] + item.dx, 4, width - w - 4);
+      const x = clamp(item.anchor[0] + item.dx, 4, width - w - 4);
       let y = clamp(item.anchor[1] - 12, 5, height - h - 4);
-      if (x + w > width - 7) x = Math.max(4, item.anchor[0] - w - 10);
+      // With little spare horizontal space, keep the label at the edge of
+      // the canvas rather than moving it back over the central particle path.
+      if (x <= item.anchor[0] && item.dx > 0) y = clamp(y - h, 5, height - h - 4);
       for (let j = 0; j < 10 && placed.some(r => x < r.x + r.w + 3 && x + w > r.x - 3 && y < r.y + h && y + h > r.y); j++) {
         y = y + 22 + h < height - 4 ? y + 22 : 4;
       }
@@ -274,6 +291,61 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
       ctx.fillStyle = '#0c1f2eef'; ctx.fillRect(x, y, w, h);
       ctx.fillStyle = item.color; ctx.fillRect(x, y, 2, h);
       ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(label, x + 7, y + h / 2 + .5);
+    }
+  }
+  function drawEvent() {
+    const event = view.event;
+    if (!event) return;
+    const layers = view.layers ?? {}, [lo, hi] = eventBounds;
+    const inside = p => validPoint(p) && p.every((n,i) => n >= lo[i] && n <= hi[i]);
+    // Clip fitted extrapolations in model coordinates before projection.
+    // Very distant or parallel-track solutions never change the camera scale.
+    function segment(a, b, color, weight, dash) {
+      if (!validPoint(a) || !validPoint(b)) return;
+      let start = 0, stop = 1;
+      const dir = minus(b, a);
+      if (!dir.every(Number.isFinite)) return;
+      for (let i = 0; i < 3; i++) {
+        if (dir[i] === 0) {
+          if (a[i] < lo[i] || a[i] > hi[i]) return;
+          continue;
+        }
+        const t1 = (lo[i] - a[i]) / dir[i], t2 = (hi[i] - a[i]) / dir[i];
+        start = Math.max(start, Math.min(t1,t2));
+        stop = Math.min(stop, Math.max(t1,t2));
+        if (stop < start) return;
+      }
+      const at = t => frame.project(a.map((n,i) =>
+        clamp(t < .5 ? n + t * dir[i] : b[i] - (1 - t) * dir[i], lo[i], hi[i])));
+      const from = at(start), to = at(stop);
+      line(from, to, '#092232df', weight + 2, dash);
+      line(from, to, color, weight, dash);
+    }
+    const truth = event.truth ?? [];
+    if (layers.truth !== false) for (let i = 1; i < truth.length; i++) {
+      segment(truth[i - 1], truth[i], '#56e7e1', 3.8, []);
+    }
+    if (layers.fits !== false) for (const [a,b] of event.fits ?? []) {
+      segment(a, b, '#b8a7ff', 2.7, [7,5]);
+    }
+    if (layers.hits !== false) for (const hit of event.hits ?? []) {
+      if (!inside(hit)) continue;
+      const [x,y] = frame.project(hit);
+      ctx.beginPath(); ctx.arc(x, y, 3.5, 0, 2 * PI);
+      ctx.fillStyle = '#ffffff'; ctx.fill();
+      ctx.strokeStyle = '#163d50'; ctx.lineWidth = 1.6; ctx.stroke();
+    }
+    if (layers.poca === false || !event.poca) return;
+    const pt = inside(event.poca) ? frame.project(event.poca) : null;
+    if (pt && pt[0] >= 6 && pt[0] <= width - 6 && pt[1] >= 6 && pt[1] <= height - 6) {
+      const [x,y] = pt;
+      poly([[x,y-6],[x+6,y],[x,y+6],[x-6,y]], '#ffd16a', '#40341b', 1.8);
+    } else {
+      const text = pt ? 'PoCA outside view' : 'PoCA outside scene';
+      ctx.font = '12px ' + mono; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const w = ctx.measureText(text).width + 16, y = height - 24;
+      ctx.fillStyle = '#122633f5'; ctx.fillRect((width - w) / 2, y - 11, w, 22);
+      ctx.fillStyle = '#ffd16a'; ctx.fillText(text, width / 2, y);
     }
   }
   function drawScaleAndAxes() {
@@ -302,12 +374,25 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
     const pixelsX = Math.round(width * dpr), pixelsY = Math.round(height * dpr);
     if (canvas.width !== pixelsX || canvas.height !== pixelsY) { canvas.width = pixelsX; canvas.height = pixelsY; }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineJoin = 'round';
-    const bg = ctx.createLinearGradient(0, 0, width, height);
-    bg.addColorStop(0, '#19364a'); bg.addColorStop(1, '#091b2b');
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, width, height);
     frame = makeFrame(camera, center, boundsCorners, width, height, zoomLevel);
-    drawGround();
-    drawAnnotations(drawBodies());
+    const key = view.readOnly ? [width, height, dpr, camera.az, camera.el, zoomLevel,
+      view.selectedId, view.showCoverage && (view.pairs || []).map(p => p.upperId + '/' + p.lowerId).join(',')].join('|') : null;
+    if (sceneCache && key !== null && key === sceneKey) {
+      ctx.drawImage(sceneCache, 0, 0, width, height);
+    } else {
+      const bg = ctx.createLinearGradient(0, 0, width, height);
+      bg.addColorStop(0, '#19364a'); bg.addColorStop(1, '#091b2b');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, width, height);
+      drawGround();
+      drawAnnotations(drawBodies());
+      if (key !== null) {
+        sceneCache ??= document.createElement('canvas');
+        sceneCache.width = pixelsX; sceneCache.height = pixelsY;
+        sceneCache.getContext('2d').drawImage(canvas, 0, 0);
+      }
+      sceneKey = key;
+    }
+    drawEvent();
     drawScaleAndAxes();
     if (firstPick) {
       const mark = frame.project(firstPick);
@@ -316,7 +401,7 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
       line([mark[0] - 8, mark[1]], [mark[0] + 8, mark[1]], '#fff3b6');
       line([mark[0], mark[1] - 8], [mark[0], mark[1] + 8], '#fff3b6');
     }
-    canvas.style.cursor = view.pickMode ? 'crosshair' : drag ? 'grabbing' : 'grab';
+    canvas.style.cursor = view.pickMode && !view.readOnly ? 'crosshair' : drag ? 'grabbing' : 'grab';
   }
   function requestPaint() { if (!queued) { queued = true; requestAnimationFrame(paint); } }
   function hitAt(x, y, allowLabel) {
@@ -377,8 +462,8 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
       pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); drag = null; return;
     }
     if (pointers.size !== 1) return;
-    const hit = hitAt(x, y, true);
-    const movable = hit?.id === view.selectedId && objectGeometry.find(s => s.obj.id === hit.id);
+    const hit = view.readOnly ? null : hitAt(x, y, true);
+    const movable = hit && hit.id === view.selectedId && objectGeometry.find(s => s.obj.id === hit.id);
     drag = { start: [x,y], last: [x,y], obj: movable?.obj, hit, axis: workingAxis(), moved: false };
     if (drag.obj) drag.anchor = frame.plane(x, y, drag.axis, point(drag.obj)[drag.axis]);
   });
@@ -414,7 +499,7 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
     const [x,y] = onCanvas(event); pointers.delete(event.pointerId);
     if (pinch !== null) { if (!pointers.size) pinch = null; drag = null; return; }
     const old = drag; drag = null;
-    if (!cancelled && old) {
+    if (!cancelled && old && !view.readOnly) {
       if (!old.moved) {
         if (view.pickMode) pickAt(x, y);
         else if (old.hit) onSelect?.(old.hit.id);
@@ -438,8 +523,15 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
   const observer = new ResizeObserver(requestPaint); observer.observe(host);
   return {
     render(next, options = {}) {
-      if (options.pickMode !== view.pickMode) firstPick = null;
-      plan = next; view = options; buildGeometry(); requestPaint();
+      if (options.pickMode !== view.pickMode || options.readOnly) firstPick = null;
+      if (Boolean(options.readOnly) !== Boolean(view.readOnly)) {
+        drag = null; pinch = null; pointers.clear();
+        canvas.setAttribute('aria-label', options.readOnly ? eventHelp : surveyHelp);
+      }
+      const rebuild = !options.readOnly || plan !== next || !boundsCorners;
+      plan = next; view = options;
+      if (rebuild) buildGeometry();
+      requestPaint();
     },
     reset, setCamera, zoom
   };
