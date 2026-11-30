@@ -444,10 +444,10 @@ if (embedded && options.has('parameters')) {
 const physicalSnapshot = () => JSON.stringify(physicalParameters(P, {live:true}));
 let appliedPhysical = primary ? physicalSnapshot() : null;
 let requestedPhysical = null, changedSetup = false;
-function reportSetupChange() {
+function reportSetupChange(force = false) {
   if (!primary) return;
   const changed = physicalSnapshot() !== appliedPhysical;
-  if (changed !== changedSetup) {
+  if (force || changed !== changedSetup) {
     changedSetup = changed;
     parent.postMessage({type:'scifi:live-dirty', dirty:changed}, location.origin);
   }
@@ -801,7 +801,7 @@ if (embedded) {
     } else if (primary && message?.type === 'scifi:live-applied' && requestedPhysical !== null) {
       appliedPhysical = requestedPhysical;
       requestedPhysical = null;
-      reportSetupChange();
+      reportSetupChange(true);
       if (!changedSetup && lastProjection?.physical === appliedPhysical) publishEvent();
       // If a slider is still rebuilding, its first event will publish the new geometry.
     } else if (primary && message?.type === 'scifi:live-active' && typeof message.active === 'boolean') {
