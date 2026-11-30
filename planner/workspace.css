@@ -196,6 +196,7 @@ footer { max-width: 1664px; margin: 0 auto; padding: 15px 24px; color: #526674; 
   .file-panel { max-height: calc(100dvh - 67px); overflow-y: auto; }
 }
 @media (max-width: 480px) {
+  .modes, .instrument-primary .modes { grid-template-columns: .85fr .85fr 1fr 1.3fr; }
   .modes > button svg { display: none; }
   .modes > button { white-space: nowrap; }
 }
