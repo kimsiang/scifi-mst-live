@@ -1,17 +1,31 @@
 # SciFi-MST Live
 
-Explore a simulated scintillating-fibre muon scattering tomograph, then plan a deployment with its target and tracking geometry. Both workspaces run in the browser.
+Plan a detector deployment, inspect individual simulated muons in that layout, estimate the exposure and export a field drawing. All four views use the same survey geometry and coordinates in millimetres.
 
-[Open the event display](https://kimsiang.github.io/scifi-mst-live/) · [Open the deployment planner](https://kimsiang.github.io/scifi-mst-live/planner/)
+[Open the workspace](https://kimsiang.github.io/scifi-mst-live/) · [Start in Layout](https://kimsiang.github.io/scifi-mst-live/planner/#layout)
 
-## Plan a survey
+## Use the workspace
 
-1. Open **Deployment planner** from the event display to carry over the active slab dimensions, reinforcement and detector geometry. Opening the planner directly starts with a reinforced-concrete slab example. If a device already has a draft, the planner offers the incoming layout separately.
+1. **Events** opens on the current survey. The supplied example places two SciFi arms around a reinforced-concrete slab. Select **Next** to inspect a different muon or **Previous** to replay one. Switch between **Events** and **Layout** to keep the same camera, detector pair on return to Events, and survey.
 2. In **Layout**, select a detector to edit its footprint, elevation and yaw. Drag a selected item to move it, or enter surveyed coordinates in millimetres. Use **Add object** for another detector, an inspection volume, a keep-clear box or a dimension. Use **New plan** to start an empty survey.
 3. Use **Import CAD** for registered multipart OBJ or ASCII/binary STL files. Select the source units before importing. The importer retains shared coordinates and separate model components. Use a tessellated mesh export from CAD. The planner accepts up to 12,000 triangles per plan.
-4. Open **Exposure**. The planner pairs every upper panel with each lower panel beneath it. Enter the deployment duration and local flux assumptions to see the expected coincidences for each pair and region of interest (ROI).
-5. In **Field drawing**, set the section line and north direction. Choose the sheet size, plan scale, section scale and layers. Export **SVG** or **PNG**, or use **Print / PDF** with landscape paper at 100% to preserve the stated scales. Check the scale bar on the physical print.
-6. **Save plan** downloads editable JSON with the geometry, fields and drawing preferences. **Open plan** restores it on another device. The working draft is also saved in the current browser when space is available. **Undo edit** restores the previous layout after an import or a new plan.
+4. Select **Inspect events** to view the selected pair. For a reconstructed event, toggle the simulated path, fitted segments, fibre-cluster markers and point of closest approach (PoCA). On a supported setup, **Instrument detail** opens the original fibre-level display on the same seeded event. **Apply setup to survey** brings edited instrument settings back.
+5. Open **Exposure**. The planner pairs every upper panel with each lower panel beneath it. Enter the deployment duration and local flux assumptions to see the expected coincidences for each pair and region of interest (ROI).
+6. In **Field drawing**, set the section line and north direction. Choose the sheet size, plan scale, section scale and layers. Export **SVG** or **PNG**, or use **Print / PDF** with landscape paper at 100% to preserve the stated scales. Check the scale bar on the physical print.
+7. **Save plan** downloads editable JSON with the geometry, fields and drawing preferences. **Open plan** restores it on another device. The working draft is also saved in the current browser when space is available. **Undo edit** restores the previous layout after an import or a new plan.
+
+### From a muon to a field plan
+
+In the example survey, open **Events**, choose **Next** and compare the simulated path with the two fitted segments. **Add ROI at PoCA** creates an editable 50 mm inspection cube for a fitted PoCA inside the structure bounds and between the arms. In **Exposure**, read the expected coincidences through that ROI, or select **Inspect events** on another detector pair. **Field drawing** uses the same volumes for the field team.
+
+| Event source | Applies to | Readouts |
+| --- | --- | --- |
+| SciFi fibre simulation | A compatible, verified slab and pair of co-aligned, symmetric tracking arms | Transported muon path, digitized one-dimensional fibre clusters, incoming and outgoing fits, angular deflection and PoCA |
+| Geometric coincidence | Downward crossings of any valid upper/lower pair, including displaced or yawed detectors and imported CAD scenes | Straight sampled ray, panel intersections, zenith angle and crossed ROIs |
+
+The geometric view samples conditional on crossing the selected panels. The fibre view uses the existing cosmic-ray generator and detector response and normally selects a reconstructed event for inspection. Playback speed is an interface setting. **Exposure** supplies the separate geometric counting-rate forecast. A single fitted PoCA can guide a region selection, while defect assessment requires many events and a reconstruction analysis.
+
+The layout and instrument parameters are included in saved plans. Earlier version 1 plans still open. The workspace reports when it can use baseline readout assumptions or when custom geometry calls for geometric events. The recent event history and camera are session state.
 
 ## What the recording demonstrated
 
@@ -26,17 +40,18 @@ The supplied *GScan Plan* recording shows a pre-deployment workflow. The table d
 | 01:08–01:19 | Pair detectors and estimate counts over an exposure | Finite-panel acceptance, coverage guides, per-pair rates, counts through each ROI and the union of all ROIs |
 | 01:20–02:00 | Set north and a section, produce a scaled field sheet | Plan view and intersected vertical section with independent scales, dimensions, style and layer controls, A3/A4, SVG, PNG and print-to-PDF |
 
-## How the SciFi planner works
+## How the workspace works
 
 | Module | Responsibility |
 | --- | --- |
 | [Geometry and plan files](planner/model.js) | Validates the versioned plan, applies source-unit conversions and builds the scene from the live telescope or imported geometry. X and Y are horizontal, and Z increases upward. |
 | [Scene](planner/scene.js) and [object editor](planner/editor.js) | Project the same metric objects into an orbitable canvas or edit them numerically. Picking resolves a surface point in world coordinates. |
+| [Event controller](planner/events.js), [fibre engine](planner/instrument-core.js) and [geometry sampler](planner/event-geometry.js) | Select a pair in the active survey, validate its instrument geometry, and render either a seeded fibre-response event or a geometric coincidence in the survey frame. The detailed instrument uses the same fibre engine. |
 | [Pair acceptance](planner/physics.js) and [exposure view](planner/exposure.js) | Integrate straight rays between active rectangles, intersect ray segments with ROIs and scale the results to the selected exposure. A module worker keeps geometry calculations off the UI thread when available. |
 | [Field drawing](planner/drawing.js) | Projects the layout and intersects boxes and triangles with a selected vertical section. The SVG stores physical page dimensions and is the source for the raster and print exports. |
 | [Workspace](planner/app.js) | Keeps the model, scene selection, detector pairing, drawing settings, undo and local persistence in sync. |
 
-Each simulated tracker arm becomes **one horizontal effective plane** at the mean of its superlayer midplanes. In the default live telescope, the active area is 500 × 500 mm on each arm and the effective midplanes are 754 mm apart. The event display continues to resolve individual layers, scattering, readout and track fits. Planned layouts stay with the planner.
+Each simulated tracker arm becomes **one horizontal effective plane** at the mean of its superlayer midplanes. In the default live telescope, the active area is 500 × 500 mm on each arm and the effective midplanes are 754 mm apart. The fibre event engine resolves the individual layers within each arm. Cluster markers use the measured coordinate across a fibre and the simulated position along it.
 
 The forecast integrates a configurable vertical intensity with an approximate cos²θ angular distribution over both finite apertures. It includes geometrical projection, pair efficiency and a user-supplied site transmission factor. Material labels do not determine this factor. A pair contributes to the combined ROI count once when its ray segment intersects any ROI. A muon crossing several pairs can produce several coincidences. Very small ROIs can be missed at the integration resolution. A site count prediction requires measured flux or transmission and detector calibration. The separate Python research framework provides the transport and reconstruction studies.
 
@@ -44,16 +59,16 @@ The forecast integrates a configurable vertical intensity with an approximate co
 
 ## Run locally and verify
 
-Serve the repository root with any static HTTP server. The planner uses native browser modules and has no external runtime dependencies. The event display uses its existing Three.js CDN assets.
+Serve the repository root with any static HTTP server. The shared scene, event sources and planning tools use native browser modules. The detailed instrument view uses its existing Three.js CDN assets for its WebGL rendering.
 
 ```sh
 python -m http.server 8000
 ```
 
-Open `http://localhost:8000/planner/` for the planner or `http://localhost:8000/` for the event display. Run the model and physics regression tests with Node.js 20 or newer.
+Open `http://localhost:8000/` for Events or `http://localhost:8000/planner/#layout` for Layout. Run the model and physics regression tests with Node.js 20 or newer.
 
 ```sh
 node --test tests/*.test.mjs
 ```
 
-The tests cover registered CAD assemblies, finite-area numerical reference calculations, close- and far-field acceptance, rotated panels, overlapping ROIs, exclusion contact and portable-plan round-tripping.
+The tests cover registered CAD assemblies, finite-area numerical reference calculations, close- and far-field acceptance, rotated panels, overlapping ROIs, exclusion contact and portable-plan round-tripping. The event tests also cover seeded replay against the fibre engine, survey translations, pair sampling, and ROI classification.

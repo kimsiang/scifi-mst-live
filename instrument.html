@@ -1576,7 +1576,8 @@ function runBurst(N) {
 }
 function rebuildAll() {
   G = SIM.build(P); resetStats(); imgReset(); ptsRebuild(); buildScene(); renderBudget(); subline();
-  vox3dDirty = true; toast('Geometry updated · image reset'); runBurst(20000);
+  vox3dDirty = true; toast('Geometry updated · image reset');
+  if (embedded) nextEvent(false); else runBurst(20000);
 }
 $('play').onclick = () => { playing = !playing; $('play').classList.toggle('on', playing); $('play').firstChild.textContent = playing ? 'Pause' : 'Play'; $('badge').classList.toggle('live', playing); };
 $('step').onclick = () => nextEvent(true);
@@ -1651,7 +1652,8 @@ function loop(now) {
     const seed = Number(options.get('seed'));
     SIM.seed(options.has('seed') && Number.isInteger(seed) ? seed : 20261001);
     playing = false;
-    $('play').textContent = 'Play';
+    $('play').firstChild.textContent = 'Play';
+    $('badge').classList.remove('live');
     $('play').classList.remove('on');
     nextEvent(false);
     parent.postMessage({type:'scifi:instrument-ready'},location.origin);
