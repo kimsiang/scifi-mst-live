@@ -1,3 +1,6 @@
+import { DEF, SIM } from './instrument-core.js';
+import { physicalParameters } from './instrument-parameters.js';
+
 // Field plans use millimetres, world X/Y horizontal and +Z upward. Every
 // mesh vertex is relative to the part's bounding-box centre.
 export const LIMITS = Object.freeze({
@@ -137,7 +140,13 @@ export function validatePlan(raw) {
     axis: oneOf(m.axis, ['free', 'x', 'y', 'z'], 'Measurement axis')
   }));
   const s = record(raw.settings, 'Exposure settings');
+  let instrument;
+  if ('instrument' in raw) {
+    const saved = record(raw.instrument, 'Instrument');
+    instrument = { parameters: physicalParameters(saved.parameters) };
+  }
   return {
+    ...(instrument ? { instrument } : {}),
     version: 1, name: text(raw.name, 'Plan name'), panels, parts, zones, measurements,
     settings: { intensity: number(s.intensity, 'Vertical intensity', 0, 100000),
       efficiency: number(s.efficiency, 'Efficiency', 0, 1),
@@ -188,8 +197,38 @@ function rebarMats(bars, g) {
       }
     }
   }
-  return [...mats].filter(([,m]) => m.faces.length).map(([sign,m]) =>
-    centredMesh((sign === 1 ? 'Upper' : 'Lower') + ' reinforcement mat', 'Steel', m.vertices, m.faces));
+  return [...mats].filter(([,m]) => m.faces.length).map(([sign,m]) => {
+    const which = sign === 1 ? 'Upper' : 'Lower';
+    const part = centredMesh(which + ' reinforcement mat', 'Steel', m.vertices, m.faces);
+    part.id = which.toLowerCase() + '-mat';
+    return part;
+  });
+}
+
+function canonicalSetup(parameters) {
+  const G = SIM.build(parameters);
+  function meanElevation(side) {
+    const stations = G.sls.filter(s => s.trk === side);
+    return stations.reduce((sum, s) => sum + s.mid, 0) / stations.length;
+  }
+  return {detX:parameters.detX, detY:parameters.detY,
+    objX:parameters.objX, objY:parameters.objY, objZ:parameters.objZ,
+    upperZ:meanElevation(0), lowerZ:meanElevation(1), panelThickness:G.slT,
+    bars:G.bars, void:G.void, parameters};
+}
+
+function structuralParts(g) {
+  const parts = [{id:'slab', name:'Concrete slab', material:'Concrete',
+    x:0, y:0, z:0, w:g.objX, d:g.objY, h:g.objZ}, ...rebarMats(g.bars ?? [],g)];
+  if (g.void) {
+    // The transport engine treats this subvolume as air wherever it is clear of steel.
+    const v = record(g.void, 'Simulated air cavity');
+    const edge = 2 * size(v.h, 'Cavity half-size');
+    parts.push({id:'air-cavity', name:'Simulated air cavity', material:'Air',
+      x:coord(v.cx,'Cavity X'), y:coord(v.cy,'Cavity Y'), z:coord(v.cz,'Cavity Z'),
+      w:edge, d:edge, h:edge});
+  }
+  return parts;
 }
 
 export function fromLiveGeometry(g) {
@@ -201,11 +240,18 @@ export function fromLiveGeometry(g) {
     id: role + '-arm', name: (role === 'upper' ? 'Upper' : 'Lower') + ' SciFi arm', role,
     x:0, y:0, z:role === 'upper' ? g.upperZ : g.lowerZ, w:g.detX, d:g.detY, t:g.panelThickness, yaw:0
   }));
-  const slab = {id:'slab',name:'Concrete slab',material:'Concrete',x:0,y:0,z:0,w:g.objX,d:g.objY,h:g.objZ};
+  const parameters = 'parameters' in g ? physicalParameters(g.parameters, {live:true}) : null;
+  // The compact URL handoff omits bulky bar meshes. Rebuild those from the
+  // exact transferred parameters. Older payloads without metadata remain geometric.
+  if (parameters && (g.bars === undefined || g.void === undefined)) {
+    const canonical = canonicalSetup(parameters);
+    g = {...g, bars:g.bars ?? canonical.bars, void:g.void === undefined ? canonical.void : g.void};
+  }
   const roi = {id:'scan-volume',name:'Inspection volume',kind:'roi',x:0,y:0,z:0,
     w:Math.min(g.objX,g.detX)*0.4,d:Math.min(g.objY,g.detY)*0.4,h:g.objZ*0.5};
   const plan = {
-    version:1,name:'SciFi slab survey',panels:planes,parts:[slab, ...rebarMats(g.bars ?? [],g)],zones:[roi],measurements:[],
+    version:1,name:'SciFi slab survey',panels:planes,parts:structuralParts(g),zones:[roi],measurements:[],
+    ...(parameters ? {instrument:{parameters}} : {}),
     settings:{intensity:70,efficiency:1,transmission:1,days:1},
     drawing:{section:[[-g.objX/2,0],[g.objX/2,0]],northDeg:0}
   };
@@ -213,21 +259,134 @@ export function fromLiveGeometry(g) {
 }
 
 export function defaultPlan() {
-  // Proposal baseline from SIM.build(DEF) on the live event page. The reduced
-  // segment is illustrative ground truth. The pair uses one mean plane per arm.
-  const bars = [];
-  for (const mesh of [-1,1]) for (const ax of [0,1]) {
-    const count = ax === 0 ? 4 : 6; // floor(2 × (half-width − 35 mm cover − 8 mm radius) / 150 mm)
-    for (let i=0;i<=count;i++) bars.push({mesh,ax,a:(i-count/2)*150,z:mesh*(ax === 0 ? 82 : 66),r:8});
-  }
-  bars.find(b => b.mesh === -1 && b.ax === 0 && b.a === -150).corr = {c:110,h:80,r:8*Math.sqrt(0.4)};
-  const p = fromLiveGeometry({detX:500,detY:500,objX:1000,objY:800,objZ:250,
-    upperZ:377,lowerZ:-377,panelThickness:4,bars});
+  const p = fromLiveGeometry(canonicalSetup(DEF));
   Object.assign(p.zones[0],{name:'Rebar inspection volume',x:110,y:-150,z:-82,w:200,d:80,h:70});
   p.zones.push({id:'keep-clear',name:'Bench access strip',kind:'exclusion',x:0,y:365,z:180,w:1000,d:70,h:400});
-  p.measurements.push({id:'arm-spacing',name:'Arm separation',a:[-250,-250,377],b:[-250,-250,-377],axis:'z'});
+  p.measurements.push({id:'arm-spacing',name:'Arm separation',
+    a:[-p.panels[0].w/2,-p.panels[0].d/2,p.panels[0].z],
+    b:[-p.panels[1].w/2,-p.panels[1].d/2,p.panels[1].z],axis:'z'});
   p.drawing.section = [[-500,-150],[500,-150]];
   return p;
+}
+
+const near = (a, b) => Number.isFinite(a) && Number.isFinite(b) &&
+  Math.abs(a-b) <= Math.max(1e-7, Math.abs(b)*1e-10);
+
+function sameRows(a, b, compare) {
+  if (!a || !b) return !a && !b;
+  return a.length === b.length && a.every((row, i) =>
+    row.length === b[i].length && row.every((v,j) => compare(v, b[i][j])));
+}
+
+function samePart(actual, expected, origin) {
+  return actual.material.trim().toLowerCase() === expected.material.toLowerCase() &&
+    ['x','y','z'].every((k,i) => near(actual[k]-origin[i], expected[k])) &&
+    ['w','d','h'].every(k => near(actual[k], expected[k])) &&
+    sameRows(actual.faces, expected.faces, (a,b) => a === b) &&
+    sameRows(actual.vertices, expected.vertices, near);
+}
+
+// A full comparison includes topology and local vertices. Matching labels, IDs
+// or bounding boxes alone cannot establish that a material model is still valid.
+// Cache the canonical template, never a mutable input plan or a compatibility result.
+let previousKey, previousParts;
+function canonicalParts(parameters) {
+  const key = JSON.stringify(parameters);
+  if (key !== previousKey) {
+    previousParts = structuralParts(canonicalSetup(parameters));
+    previousKey = key;
+  }
+  return previousParts;
+}
+
+function matchStructure(plan, physical) {
+  const slabs = plan.parts.filter(p => !p.vertices && p.material.trim().toLowerCase() === 'concrete');
+  if (slabs.length !== 1) return null;
+  const origin = [slabs[0].x, slabs[0].y, slabs[0].z];
+  const expected = canonicalParts(physical);
+  if (plan.parts.length !== expected.length) return null;
+  const byRole = new Map(), unused = new Set(plan.parts);
+  for (const ref of expected) {
+    const found = [...unused].find(part => samePart(part, ref, origin));
+    if (!found) return null;
+    unused.delete(found);
+    byRole.set(ref.id, found);
+  }
+  return {origin, byRole};
+}
+
+// This checks target provenance only. The event adapter separately checks
+// whether the selected two panels are representable by the SciFi instrument.
+function resolveInstrument(plan) {
+  const legacy = !Object.hasOwn(plan, 'instrument');
+  const containsAir = plan.parts.some(p => p.material.trim().toLowerCase() === 'air');
+  // Old field plans did not record fibre settings or show the native cavity.
+  // Only known baseline geometry can be inferred. If no air part is visible,
+  // run the older layout with the cavity switched off.
+  const parameters = legacy
+    ? physicalParameters({...DEF, voidOn:containsAir ? DEF.voidOn : 0}, {live:true})
+    : physicalParameters(plan.instrument.parameters);
+  const structure = matchStructure(plan, parameters);
+  if (!structure) {
+    const reason = legacy
+      ? 'This plan has no saved instrument setup and its structure differs from the SciFi baseline.'
+      : 'The slab, steel, or air geometry differs from the saved SciFi material model.';
+    return {ok:false, reason};
+  }
+  const reason = legacy
+    ? 'Legacy plan. Baseline SciFi response is assumed; the displayed air geometry sets the cavity model.'
+    : 'Structure matches the saved SciFi instrument setup.';
+  return {ok:true, reason, legacy, parameters, ...structure};
+}
+
+export function instrumentCompatibility(plan) {
+  try {
+    const info = resolveInstrument(plan);
+    if (!info.ok) return info;
+    const {byRole, ...publicInfo} = info;
+    return publicInfo;
+  } catch (err) {
+    return {ok:false, reason:err.message};
+  }
+}
+
+// Apply edits made in the instrument inspector back into the same field plan.
+// New geometry is expressed in simulator-local coordinates. The field origin
+// restores all original survey coordinates, including translated instruments.
+export function overlayInstrumentSetup(plan, upperId, lowerId, setup, origin) {
+  const old = validatePlan(plan);
+  const before = resolveInstrument(old);
+  if (!before.ok) fail(before.reason);
+  const base = origin === undefined ? before.origin : point(origin,3,'Instrument origin');
+  if (!base.every((v,i) => near(v, before.origin[i]))) fail('The instrument origin changed since it was opened.');
+  const roles = new Map([[upperId,'upper'], [lowerId,'lower']]);
+  for (const [id,role] of roles) {
+    if (!old.panels.some(p => p.id === id && p.role === role)) fail('The selected instrument pair changed.');
+  }
+  if (upperId === lowerId) fail('Select two distinct instrument panels.');
+  const incoming = fromLiveGeometry(setup);
+  if (!incoming.instrument) fail('The returning instrument setup has no saved parameters.');
+  const after = resolveInstrument(incoming);
+  if (!after.ok) fail(after.reason);
+  const used = new Set([...old.panels,...old.zones,...old.measurements,...before.byRole.values()].map(o => o.id));
+  function inWorld(p) {
+    return {...p, x:p.x+base[0], y:p.y+base[1], z:p.z+base[2]};
+  }
+  old.parts = incoming.parts.map(p => {
+    const previous = before.byRole.get(p.id);
+    let id = previous?.id ?? p.id;
+    if (!previous && used.has(id)) id = makeId('part');
+    used.add(id);
+    return {...inWorld(p), id, name:previous?.name ?? p.name};
+  });
+  old.panels = old.panels.map(p => {
+    const selectedRole = roles.get(p.id);
+    if (!selectedRole) return p;
+    const update = inWorld(incoming.panels.find(q => q.role === selectedRole));
+    return {...p, x:update.x, y:update.y, z:update.z, w:update.w, d:update.d, t:update.t, yaw:update.yaw};
+  });
+  old.instrument = incoming.instrument;
+  return validatePlan(old);
 }
 
 const UNIT_SCALE = {mm:1, cm:10, m:1000};
