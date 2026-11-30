@@ -1,4 +1,6 @@
-# SciFi-MST Live
+# SciFi Muography
+
+The Muon Technology Laboratory’s SciFi-MST Live workspace combines instrument simulation and deployment planning.
 
 Plan a detector deployment, inspect individual simulated muons in that layout, estimate the exposure and export a field drawing. All four views use the same survey geometry and coordinates in millimetres.
 
@@ -6,13 +8,13 @@ Plan a detector deployment, inspect individual simulated muons in that layout, e
 
 ## Use the workspace
 
-1. **Events** opens the original full-window SciFi-MST Live instrument for the example reinforced-concrete survey. Orbit the detector, use the camera presets, step through cosmic muons, and inspect the scattering-density slices. **Survey overlay** places the selected muon in survey coordinates alongside the planned inspection regions. Both views remember their camera while you switch between them.
-2. In **Layout**, select a detector to edit its footprint, elevation and yaw. Drag a selected item to move it, or enter surveyed coordinates in millimetres. Use **Add object** for another detector, an inspection volume, a keep-clear box or a dimension. Use **New plan** to start an empty survey.
+1. **Events** opens the SciFi-MST Live instrument console for the example reinforced-concrete survey. Orbit the detector, use the camera presets, step through cosmic muons, and inspect the scattering-density slices. **Survey overlay** places the selected muon in survey coordinates alongside the planned inspection regions. Both views remember their camera while you switch between them.
+2. In **Layout**, select a detector to edit its footprint, elevation and yaw. Drag a selected item to move it, or enter surveyed coordinates in millimetres. Use **Add object** for another detector, an inspection volume, a keep-clear box or a dimension. Open the survey file menu in the masthead and choose **New plan** to start an empty survey.
 3. Use **Import CAD** for registered multipart OBJ or ASCII/binary STL files. Select the source units before importing. The importer retains shared coordinates and separate model components. Use a tessellated mesh export from CAD. The planner accepts up to 12,000 triangles per plan.
 4. Select **Inspect events** from a detector or an exposure row to open that pair. The **Instrument** and **Survey overlay** switches share the selected fibre event, including its fitted tracks, cluster positions and PoCA. In the instrument, **Apply setup to survey** commits changes to the active survey. Offset arms and arbitrary CAD assemblies open in the survey overlay, which explains the available event model.
 5. Open **Exposure**. The planner pairs every upper panel with each lower panel beneath it. Enter the deployment duration and local flux assumptions to see the expected coincidences for each pair and region of interest (ROI).
 6. In **Field drawing**, set the section line and north direction. Choose the sheet size, plan scale, section scale and layers. Export **SVG** or **PNG**, or use **Print / PDF** with landscape paper at 100% to preserve the stated scales. Check the scale bar on the physical print.
-7. **Save plan** downloads editable JSON with the geometry, fields and drawing preferences. **Open plan** restores it on another device. The working draft is also saved in the current browser when space is available. **Undo edit** restores the previous layout after an import or a new plan.
+7. In the survey file menu, **Save plan** downloads editable JSON with the geometry, fields and drawing preferences. **Open plan** restores it on another device. The working draft is also saved in the current browser when space is available. **Undo edit** restores the previous layout after an import or a new plan.
 
 ### From a muon to a field plan
 

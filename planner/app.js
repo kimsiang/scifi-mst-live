@@ -12,6 +12,28 @@ const draftKey = 'scifi.planner.draft.v1';
 const groups = ['panels','parts','zones','measurements'];
 const history = [];
 const notice = get('message');
+const fileMenu = get('survey-file');
+const fileTrigger = get('survey-trigger');
+function closeFileMenu(restoreFocus = false) {
+  if (!fileMenu.open) return;
+  fileMenu.open = false;
+  if (restoreFocus) fileTrigger.focus();
+}
+document.addEventListener('pointerdown', e => {
+  if (!fileMenu.contains(e.target)) closeFileMenu();
+});
+document.addEventListener('focusin', e => {
+  if (!fileMenu.contains(e.target)) closeFileMenu();
+});
+window.addEventListener('blur', () => {
+  requestAnimationFrame(() => {
+    if (document.activeElement?.tagName === 'IFRAME') closeFileMenu();
+  });
+});
+document.querySelector('.skip-link').addEventListener('click', e => {
+  e.preventDefault();
+  get('workspace-content').focus();
+});
 function message(text, error = false) {
   notice.textContent = text;
   notice.dataset.error = String(error);
@@ -65,7 +87,12 @@ let eventFrame = {event:null,layers:{},pair:null};
 let preferredDisplay = 'instrument';
 let nativeVisible = false;
 let renderedPairOptions = '';
-const viewNames = ['layout','events','exposure','drawing'];
+const views = {
+  events: {title:'Event display',description:'Inspect simulated muon tracks, detector hits and reconstruction in the survey geometry.'},
+  layout: {title:'Deployment layout',description:'Position detector arms, structures and inspection regions in survey coordinates.'},
+  exposure: {title:'Exposure forecast',description:'Estimate coincidence rates and counts for the selected deployment duration.'},
+  drawing: {title:'Field drawing',description:'Set the plan and section scales, annotate the deployment and export the field sheet.'}
+};
 const formatRate = new Intl.NumberFormat('en', {maximumSignificantDigits:3});
 const pendingText = document.createElement('p');
 pendingText.className = 'notice';
@@ -365,6 +392,8 @@ try {
 
 function render() {
   get('plan-name').value = plan.name;
+  get('survey-label').textContent = plan.name;
+  fileTrigger.setAttribute('aria-label','Survey file: '+plan.name);
   get('undo').disabled = !history.length;
   if (editorPlan !== plan || page === 'layout') {
     editor.render(plan,selectedId);
@@ -375,7 +404,12 @@ function render() {
   updateRates();
 }
 function showPage(next, recordNavigation = true) {
-  if (!viewNames.includes(next)) next = 'layout';
+  if (!Object.hasOwn(views,next)) next = 'layout';
+  closeFileMenu();
+  const {title,description} = views[next];
+  document.title = title+' · SciFi Muography';
+  get('title').textContent = title;
+  get('view-description').textContent = description;
   page = next; pickMode = null; firstPoint = null;
   if (recordNavigation && location.hash !== '#'+next) window.history.pushState(null,'','#'+next);
   for (const button of document.querySelectorAll('[data-page]')) {
@@ -415,7 +449,14 @@ get('see-events').onclick = () => {
 get('see-rates').onclick = () => {showPage('exposure');get('exposure-tab').focus();};
 function cancelPick() {pickMode=null; firstPoint=null; renderScene();}
 get('cancel-pick').onclick = cancelPick;
-document.addEventListener('keydown',e=>{if(e.key==='Escape' && pickMode) cancelPick();});
+document.addEventListener('keydown',e => {
+  if (e.key !== 'Escape') return;
+  if (fileMenu.open) closeFileMenu(true);
+  else if (pickMode) cancelPick();
+});
+get('plan-name').onkeydown = e => {
+  if (e.key === 'Enter') fileTrigger.focus();
+};
 get('plan-name').onchange = event => {
   if (event.target.value.trim() !== plan.name && !apply({...plan,name:event.target.value})) event.target.value = plan.name;
 };
@@ -431,6 +472,7 @@ get('new-plan').onclick = () => {
     scene.reset();
     showPage('layout');
     events.reset();
+    fileMenu.open = true;
     get('plan-name').focus();
     get('plan-name').select();
     message('Started an empty plan. Add detectors or import a structure. Undo edit restores your previous layout.');
@@ -459,6 +501,7 @@ get('save-plan').onclick = () => {
   link.download = (plan.name.replace(/[^\p{L}\p{N}._-]+/gu,'-').slice(0,90) || 'scifi')+'.plan.json';
   document.body.append(link); link.click(); link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),60000);
+  closeFileMenu(true);
   message('Saved a portable plan with geometry, exposure settings and drawing preferences.');
 };
 get('use-live').onclick = () => {
