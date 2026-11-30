@@ -34,7 +34,7 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
     if (current?.confirming) {
       // Applying the settings already on screen makes this iframe authoritative
       // for the new survey geometry. Keep its camera and reconstructed volume.
-      Object.assign(current,{key,pair:context.pair,origin:context.inspection.origin});
+      Object.assign(current,{key,pair:context.pair,origin:context.inspection.origin,accepted:null});
       return;
     }
     if (current?.key !== key) {
@@ -56,6 +56,7 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
       active = true;
       const tries = context.event?.tries;
       if (!current.dirty && (!context.event || context.seed !== current.seed || tries !== current.tries)) {
+        current.accepted = null;
         current.seek = {seed:context.seed,tries};
         if (current.ready) send('scifi:live-seek',current.seek);
         current.seed = context.seed;
@@ -64,8 +65,21 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
       send('scifi:live-active',{active:true});
     }
   }
+  function acceptVisibleEvent(event) {
+    if (!event || !Number.isInteger(event.seed) || current.dirty) return;
+    if (current.seek && event.seed !== current.seek.seed) return;
+    current.seek = null;
+    if (current.accepted?.seed === event.seed && current.accepted.tries === event.tries) return;
+    current.seed = event.seed;
+    current.tries = event.tries;
+    current.accepted = {seed:event.seed,tries:event.tries};
+    onEvent(inSurveyFrame(event,current.origin),current.pair);
+  }
   function hide() {
     if (!active) return;
+    // A user can switch views while the last instrument postMessage is queued.
+    // Take the visible selection before activating the survey's own controls.
+    acceptVisibleEvent(current.frame.readSurveySelection?.());
     active = false;
     send('scifi:live-active',{active:false});
   }
@@ -88,13 +102,8 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
       current.dirty = Boolean(data.dirty);
       current.error = '';
       updateControls();
-    } else if (data?.type === 'scifi:live-event' && active && !data.changed && !current.dirty) {
-      if (!data.event || !Number.isInteger(data.seed)) return;
-      if (current.seek && data.seed !== current.seek.seed) return;
-      current.seek = null;
-      current.seed = data.seed;
-      current.tries = data.event.tries;
-      onEvent(inSurveyFrame(data.event,current.origin),current.pair);
+    } else if (data?.type === 'scifi:live-event' && active && !data.changed) {
+      acceptVisibleEvent(data.event);
     } else if (data?.type === 'scifi:apply-setup' && current.applying) {
       const entry = current;
       try {

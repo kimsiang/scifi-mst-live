@@ -1519,6 +1519,12 @@ function setPlaying(value) {
   $('run-status').textContent = playing ? 'Simulation running' : 'Playback paused';
   $('run-status').classList.toggle('paused', !playing);
 }
+// Capture the last visible event synchronously when the same-origin workspace
+// switches to the survey, even if its normal postMessage is still queued.
+if (primary && window.frameElement) {
+  window.frameElement.readSurveySelection = () =>
+    !geometryPending && !changedSetup && lastProjection?.physical === appliedPhysical ? lastProjection.event : null;
+}
 function publishEvent() {
   const {event} = lastProjection;
   parent.postMessage({type:'scifi:live-event', event, seed:event.seed, changed:changedSetup}, location.origin);

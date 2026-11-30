@@ -81,3 +81,18 @@ test('apply native edits in place and reject stale frames after a new survey geo
   receive({type:'scifi:live-event',event,seed:event.seed},{source:initial.contentWindow});
   assert.equal(received.length,0);
 });
+
+test('take the final visible muon before the survey handles input', t => {
+  const {context,live,frames,received,receive} = fixture(t);
+  live.show(context);
+  receive({type:'scifi:live-event',event,seed:event.seed});
+  const final = {...event,seed:event.seed + 1};
+  frames[0].readSurveySelection = () => final;
+  live.hide();
+  assert.deepEqual(received.map(([muon]) => muon.seed),[event.seed,final.seed]);
+  receive({type:'scifi:live-event',event:final,seed:final.seed});
+  assert.equal(received.length,2);
+  live.show({...context,event:final,seed:final.seed});
+  live.hide();
+  assert.equal(received.length,2);
+});
