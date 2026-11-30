@@ -810,7 +810,7 @@ if (embedded) {
     } else if (primary && message?.type === 'scifi:live-seek' && isUint32(message.seed)) {
       // A recorded single trial can be a miss even if the current filter skips misses.
       const tries = isTrialCount(message.tries) ? message.tries : 400;
-      pendingSeek = {seed:message.seed, tries};
+      pendingSeek = {seed:message.seed, tries, replay:true};
       if (canRun() && !geometryPending) nextEvent(false);
     }
   });
@@ -833,10 +833,11 @@ function subline() {
   const I = G.inv;
   $('sub').textContent = `${P.nsl * 2} superlayers · ${G.layers.length} layers · ${nf(I.nf)} fibres · Ø${nf(P.fibD, 2)} mm @ ${nf(G.pitch, 2)} mm · ${nf(P.detX / 10)}×${nf(P.detY / 10)} cm² · slab ${nf(P.objZ)} mm`;
 }
-function showEvent(ev, n) {
+function showEvent(ev, n, replaySeed = null) {
   $('evn').textContent = String(n).padStart(6, '0');
   const b = $('badge'); b.classList.toggle('miss', !ev.ok);
-  $('badgeTxt').textContent = ev.ok ? `track · θ ${nf(ev.th, 1)} mrad` : ev.why;
+  const outcome = ev.ok ? `track · θ ${nf(ev.th, 1)} mrad` : ev.why;
+  $('badgeTxt').textContent = replaySeed === null ? outcome : 'replay · ' + outcome;
   const nfib = ev.fired.reduce((a, [, f]) => a + f.size, 0), ncl = ev.clu.reduce((a, c) => a + (c ? c.length : 0), 0);
   const nl = ev.clu.filter(c => c && c.length).length;
   const nTop = G.layers.filter(L => L.trk === 0 && ev.clu[L.id] && ev.clu[L.id].length).length, nBot = G.layers.filter(L => L.trk === 1 && ev.clu[L.id] && ev.clu[L.id].length).length;
@@ -854,7 +855,8 @@ function showEvent(ev, n) {
   ];
   $('kv').innerHTML = rows.map(r => `<div class="k">${r[0]}<small>${r[1]}</small></div><div class="v">${r[2]}</div><div class="t">${r[3]}</div>`).join('');
   const log = $('log'); const line = document.createElement('div');
-  line.innerHTML = `#${String(n).padStart(6, '0')} p ${nf(ev.pObj / 1000, 2)} GeV · <span class="${ev.ok ? 'ok' : 'no'}">${ev.ok ? 'θ ' + nf(ev.th, 1) + ' mrad' : ev.why}</span>`;
+  const label = replaySeed === null ? '#' + String(n).padStart(6, '0') : 'Replay ' + replaySeed;
+  line.innerHTML = `${label} p ${nf(ev.pObj / 1000, 2)} GeV · <span class="${ev.ok ? 'ok' : 'no'}">${ev.ok ? 'θ ' + nf(ev.th, 1) + ' mrad' : ev.why}</span>`;
   log.prepend(line); while (log.children.length > 3) log.lastChild.remove();
 }
 function robustSigma(arr, n) {
@@ -1717,17 +1719,30 @@ function publishEvent() {
 function nextEvent(animate = true) {
   if (primary && (!canRun() || geometryPending)) return;
   const seed = pendingSeek?.seed ?? nextSeed;
+  const replay = pendingSeek?.replay === true;
   const limit = pendingSeek?.tries ?? ($('sh_miss').checked ? 1 : 400);
   pendingSeek = null;
   if (primary) {
-    SIM.seed(seed);
-    nextSeed = (seed + 0x9e3779b1) >>> 0;
+    if (!replay) {
+      SIM.seed(seed);
+      nextSeed = (seed + 0x9e3779b1) >>> 0;
+    }
     lastEv = performance.now();
   }
-  let ev, tries = 0;
-  do { ev = SIM.simulate(G, true); account(ev); tries++; } while (!ev.ok && tries < limit);
+  let tries = 0;
+  function generate() {
+    let raw;
+    do {
+      raw = SIM.simulate(G, true);
+      if (!replay) account(raw);
+      tries++;
+    } while (!raw.ok && tries < limit);
+    return raw;
+  }
+  const ev = replay ? SIM.withSeed(seed, generate) : generate();
   lastShown = ev;
-  showEvent(ev, S.gen); drawEvent(ev, animate && !(primary && reducedMotion.matches)); setPocaLabel(ev);
+  showEvent(ev, S.gen, replay ? seed : null);
+  drawEvent(ev, animate && !(primary && reducedMotion.matches)); setPocaLabel(ev);
   if (primary) {
     const event = projectEvent(ev, G, [0,0,0], seed, tries);
     lastProjection = {event, physical:physicalSnapshot()};

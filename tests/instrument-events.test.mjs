@@ -98,3 +98,19 @@ test('a low-light high-threshold setup reports unreconstructed trials without in
   assert.deepEqual(e.fits,[]);
   assert.ok(e.truth.length>1);
 });
+
+test('a diagnostic replay preserves subsequent exposure samples even when interrupted', () => {
+  const {geometry} = inspect(defaultPlan());
+  const sample = () => SIM.simulate(geometry,true);
+  SIM.seed(971);
+  sample();
+  const second = sample(), third = sample();
+  SIM.seed(971);
+  sample();
+  const recorded = SIM.withSeed(58,sample);
+  assert.deepEqual(sample(),second);
+  assert.throws(() => SIM.withSeed(91,() => { sample(); throw new Error('Stopped'); }),/Stopped/);
+  assert.deepEqual(sample(),third);
+  SIM.seed(58);
+  assert.deepEqual(recorded,sample());
+});

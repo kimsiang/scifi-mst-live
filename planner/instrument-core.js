@@ -18,6 +18,13 @@ export const SIM = (() => {
   function seed(v) { s0 = v | 0; spare = null; }
   function rnd() { s0 = (s0 + 0x6D2B79F5) | 0; let t = Math.imul(s0 ^ (s0 >>> 15), 1 | s0); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
   let spare = null;
+  // Replay synchronously without advancing the exposure's random stream or its cached Gaussian.
+  function withSeed(value, generate) {
+    const previous = s0, previousSpare = spare;
+    seed(value);
+    try { return generate(); }
+    finally { s0 = previous; spare = previousSpare; }
+  }
   function gauss() { if (spare !== null) { const g = spare; spare = null; return g; }
     let u = 0; while (u < 1e-12) u = rnd(); const v = rnd(), m = Math.sqrt(-2 * Math.log(u));
     spare = m * Math.sin(6.283185307 * v); return m * Math.cos(6.283185307 * v); }
@@ -319,7 +326,7 @@ export const SIM = (() => {
     return ev;
   }
 
-  return { build, simulate, matAt, seed, FLUX, MATS };
+  return { build, simulate, matAt, seed, withSeed, FLUX, MATS };
 })();
 
 export const DEF = {
