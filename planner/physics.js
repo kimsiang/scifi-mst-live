@@ -36,12 +36,12 @@ function makeSamples() {
 }
 const samples = makeSamples();
 
-function panelGeometry(panel) {
+export function panelGeometry(panel) {
   const angle = panel.yaw * Math.PI / 180;
   return { ...panel, c: Math.cos(angle), s: Math.sin(angle), area: panel.w * panel.d };
 }
 
-function insidePanel(panel, x, y) {
+export function insidePanel(panel, x, y) {
   const dx = x - panel.x;
   const dy = y - panel.y;
   return Math.abs(dx * panel.c + dy * panel.s) <= panel.w / 2 &&
