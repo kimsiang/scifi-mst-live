@@ -1,0 +1,236 @@
+"""Browser acceptance checks for the static SciFi workspace.
+
+Run with Python Playwright and Chromium. Set CHROMIUM_PATH to use a local
+Chromium binary. Each case starts with an isolated browser storage area.
+"""
+import functools
+import json
+import os
+import threading
+import unittest
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+class Workspace(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        root = Path(__file__).resolve().parents[1]
+        handler = functools.partial(Handler, directory=str(root))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        cls.addClassCleanup(server.server_close)
+        cls.base = f"http://127.0.0.1:{server.server_port}"
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        cls.addClassCleanup(server.shutdown)
+        automation = sync_playwright().start()
+        cls.addClassCleanup(automation.stop)
+        cls.browser = automation.chromium.launch(
+            executable_path=os.getenv("CHROMIUM_PATH"),
+            args=["--disable-webgl", "--disable-gpu"],
+        )
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.errors = []
+
+    def tearDown(self):
+        self.assertEqual(self.errors, [])
+
+    def workspace(self, route="/", width=1440, height=900):
+        page = self.browser.new_page(
+            viewport={"width": width, "height": height},
+            is_mobile=width < 800,
+            has_touch=width < 800,
+            reduced_motion="reduce",
+        )
+        self.addCleanup(page.close)
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.goto(self.base + route)
+        return page
+
+    def download(self, page, selector):
+        with page.expect_download() as result:
+            page.click(selector)
+        return result.value.path().read_bytes()
+
+    def test_instrument_to_field_sheet(self):
+        page = self.workspace()
+        frame = page.frame_locator("#live-frame")
+        expect(frame.locator("#play")).to_have_text("Play")
+        frame.locator(".tune summary").first.click()
+        frame.locator("#p_gap").fill("200")
+        page.click("#drawing-tab")
+        expect(page.locator("#edited-setup")).to_be_visible()
+        expect(page.locator("[data-act=svg]")).to_be_disabled()
+        page.click("#apply-live-setup")
+        expect(page.locator("#edited-setup")).to_be_hidden()
+
+        page.click("#exposure-tab")
+        transmission = page.locator(".exp-input").last
+        transmission.fill("120")
+        expect(page.locator(".exp-metrics")).to_be_hidden()
+        transmission.fill("70")
+        transmission.press("Enter")
+        expect(page.locator(".exp-assumptions")).to_contain_text("70%")
+        forecast = page.locator(".exp-value").first.inner_text()
+
+        page.click("#drawing-tab")
+        page.locator(".fd-details summary").click()
+        for index in (1, 3):
+            page.fill(f'[data-xy="{index}"]', "-250")
+        page.select_option("[data-key=paper]", "A4")
+        expect(page.locator('[data-xy="1"]')).to_have_value("-250")
+        expect(page.locator("[data-act=svg]")).to_be_disabled()
+        page.click("[data-act=section]")
+        page.select_option("[data-key=planScale]", "1")
+        for action in ("svg", "png", "print"):
+            expect(page.locator(f"[data-act={action}]")).to_be_disabled()
+        page.click("[data-act=auto-fit]")
+        page.click("#survey-trigger")
+        data = self.download(page, "#save-plan")
+        saved = json.loads(data)
+        self.assertEqual(saved["settings"]["transmission"], 0.7)
+        self.assertEqual(saved["drawing"]["section"][0][1], -250)
+        self.assertEqual(saved["issue"]["state"], "draft")
+
+        # A second operator opens a portable copy in a fresh profile.
+        other = self.workspace("/planner/#layout")
+        other.set_input_files("#plan-file", {
+            "name": "handover.plan.json", "mimeType": "application/json", "buffer": data,
+        })
+        expect(other.locator("#message")).to_contain_text("Opened")
+        other.click("#exposure-tab")
+        expect(other.locator(".exp-value").first).to_have_text(forecast)
+        expect(other.locator(".exp-assumptions")).to_contain_text("70%")
+        other.click("#drawing-tab")
+        svg = self.download(other, "[data-act=svg]").decode()
+        issue = saved["issue"]
+        for label in ("954 mm", "DRAFT", issue["id"], issue["date"], issue["datum"], f'Rev {issue["revision"]}'):
+            self.assertIn(label, svg)
+        self.assertNotIn("754 mm", svg)
+
+    def test_phone_navigation_and_event_identity(self):
+        for width, height in [(320, 720), (390, 844)]:
+            with self.subTest(width=width):
+                page = self.workspace(width=width, height=height)
+                frame = page.frame_locator("#live-frame")
+                expect(frame.locator("#play")).to_have_text("Play")
+                step = frame.locator("#step")
+                bounds = step.bounding_box()
+                self.assertLessEqual(bounds["y"] + bounds["height"], height)
+                step.click()
+                selected = frame.locator("#evn").inner_text()
+                page.click("#survey-mode")
+                expect(page.locator(".evt-number")).to_have_text(selected)
+                page.click("#instrument-mode")
+                expect(frame.locator("#evn")).to_have_text(selected)
+                page.click("#layout-tab")
+                page.click(".edi-quick-edit")
+                expect(page.locator("#object-properties")).to_be_visible()
+                page.click(".edi-back")
+                page.click("#drawing-tab")
+                for view in ("plan", "section"):
+                    page.click(f"[data-view={view}]")
+                    expect(page.locator("[data-zoom]")).to_have_value("labels")
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                expect(page.locator(".fd-dimension-list")).to_contain_text("754")
+                page.close()
+
+    def test_portable_multidetector_selection(self):
+        page = self.workspace("/planner/#layout")
+        page.get_by_role("button", name="Add object").click()
+        page.locator("#object-choices button").first.click()
+        expect(page.locator("#panel-count")).to_have_text("3")
+        page.click("#events-tab")
+        page.click("#survey-mode")
+        selector = ".evt-controls select"
+        pair = page.locator(selector).first
+        pair.select_option(index=1)
+        selection = pair.input_value()
+        page.click("#survey-trigger")
+        data = self.download(page, "#save-plan")
+        saved = json.loads(data)
+        self.assertEqual(saved["selectedPair"]["upperId"], json.loads(selection)[0])
+        other = self.workspace("/planner/#layout")
+        other.set_input_files("#plan-file", {
+            "name": "pair.plan.json", "mimeType": "application/json", "buffer": data,
+        })
+        expect(other.locator("#message")).to_contain_text("Opened")
+        other.click("#events-tab")
+        other.click("#survey-mode")
+        expect(other.locator(selector).first).to_have_value(selection)
+
+    def test_conflicting_copy_when_storage_fills(self):
+        for quota_first in (False, True):
+            with self.subTest(quota_first=quota_first):
+                self.check_conflict(quota_first)
+
+    def check_conflict(self, quota_first):
+        context = self.browser.new_context(reduced_motion="reduce")
+        self.addCleanup(context.close)
+        first, second = context.new_page(), context.new_page()
+        for tab in (first, second):
+            tab.on("pageerror", lambda error: self.errors.append(str(error)))
+            tab.goto(self.base + "/planner/#layout")
+            tab.wait_for_selector("#scene canvas")
+
+        def rename(tab, name):
+            tab.click("#survey-trigger")
+            tab.fill("#plan-name", name)
+            tab.press("#plan-name", "Enter")
+            tab.click("#drawing-tab")
+
+        def fill_storage():
+            second.evaluate("""() => {
+                Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError') }
+            }""")
+
+        if quota_first:
+            fill_storage()
+            rename(second, "Survey B")
+            rename(first, "Survey A")
+        else:
+            rename(first, "Survey A")
+            rename(second, "Survey B")
+            fill_storage()
+        expect(second.locator("#storage-warning")).to_contain_text("differs")
+        second.click("#copy-plan")
+        expect(second.locator("[data-act=svg]")).to_be_disabled()
+        separate = json.loads(self.download(second, "#download-plan"))
+        first.click("#survey-trigger")
+        original = json.loads(self.download(first, "#save-plan"))
+        self.assertNotEqual(original["issue"]["id"], separate["issue"]["id"])
+        self.assertEqual(original["name"], "Survey A")
+        self.assertEqual(separate["name"], "Survey B")
+
+    def test_keyboard_edit_and_recovery(self):
+        page = self.workspace("/planner/#layout")
+        page.get_by_role("button", name="Add object").press("Enter")
+        expect(page.locator("#object-choices button").first).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(page.locator("#object-properties input[aria-label=Name]")).to_be_focused()
+        place = page.get_by_role("button", name="Place in scene")
+        place.press("Enter")
+        expect(page.locator("#scene canvas")).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(place).to_be_focused()
+        place.press("Enter")
+        page.keyboard.press("Tab")
+        expect(page.locator("#numeric-pick")).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(page.get_by_label("Centre X (mm)", exact=True)).to_be_focused()
+        page.get_by_role("button", name="Remove", exact=True).press("Enter")
+        expect(page.locator(".edi-object[aria-pressed=true]")).to_be_focused()
+        page.keyboard.press("Control+z")
+        expect(page.locator("#panel-count")).to_have_text("3")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

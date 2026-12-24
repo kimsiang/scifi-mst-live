@@ -27,7 +27,7 @@ body { background: var(--paper); }
 .brand img { flex: none; width: 40px; height: 45px; object-fit: contain; }
 .lab-identity { display: grid; gap: 4px; }
 .lab-identity strong { font: 650 1.045rem/1.1 var(--sans); letter-spacing: -.025em; }
-.lab-identity > span { color: var(--muted); font: 400 .765rem/1.2 var(--sans); }
+.lab-identity > span { color: var(--muted); font: 400 .765rem/1.35 var(--sans); }
 .product-name {
   display: block; border-left: 1px solid var(--line); padding: 7px 0 7px 20px; margin-left: 7px;
   font: 650 1.32rem/1.1 var(--sans); letter-spacing: -.045em; white-space: nowrap;

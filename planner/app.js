@@ -4,7 +4,7 @@ import { collisions, estimate } from './physics.js';
 import { clearanceEnvelope } from './clearance.js';
 import { createScene } from './scene.js';
 import { createEditor, focusInView } from './editor.js';
-import { createDrawing } from './drawing.js';
+import { createDrawing, drawSheet } from './drawing.js';
 import { createExposure } from './exposure.js';
 import { createEvents } from './events.js';
 import { createLiveDisplay } from './live-display.js';
@@ -107,8 +107,13 @@ pendingText.textContent = 'Calculating geometric acceptance…';
 get('exposure').before(pendingText);
 
 function storageStatus(error) {
-  saveFailure = error;
   const warning = get('storage-warning');
+  // A failed attempt to save a separate copy cannot resolve the original conflict.
+  if (saveFailure?.code === 'conflict' && error && error.code !== 'conflict') {
+    warning.querySelector('span').textContent = 'This local revision has changed and the copy could not be saved. Download a separate JSON copy.';
+    return;
+  }
+  saveFailure = error;
   warning.hidden = !error;
   warning.querySelector('span').textContent = error?.code === 'conflict'
     ? 'This revision differs from the local survey. Save your work as a separate copy.'
@@ -649,6 +654,12 @@ get('datum').onchange = e => {
 };
 get('review-plan').onclick = () => {
   const state = plan.issue.state === 'draft' ? 'reviewed' : 'draft';
+  if (state === 'reviewed' && drawSheet(plan).clipped.length) {
+    showPage('drawing');
+    message('Fit the entire drawing on the sheet before marking it as reviewed.',true);
+    get('drawing').querySelector('[data-act="auto-fit"]').focus();
+    return;
+  }
   if (state === 'reviewed' && !confirm('Mark the current geometry, assumptions and drawing as reviewed? Any further edit starts a new draft.')) return;
   apply(plan,selectedId,{action:'review status',issue:{state}});
 };
@@ -685,15 +696,23 @@ get('plan-file').onchange = async event => {
   if (!file) return;
   try {
     if (file.size > 16*1024*1024) throw Error('Plan file exceeds 16 MiB.');
-    const replacement = validatePlan(JSON.parse(await file.text()));
+    const saved = JSON.parse(await file.text());
+    const replacement = validatePlan(saved);
     if (replaceSurvey(replacement)) {
+      const pair = candidatePairs().find(p => p.upperId === saved.selectedPair?.upperId && p.lowerId === saved.selectedPair?.lowerId);
+      if (pair) {
+        events.preparePair(pair.upperId,pair.lowerId);
+        select(pair.upperId);
+      }
       message('Opened '+file.name+'.');
     }
   } catch (error) { message('Could not open plan. '+error.message,true); }
 };
 get('save-plan').onclick = get('download-plan').onclick = () => {
   if (!allowChange() || drawing.sectionPending()) return;
-  const output = saveFailure?.code === 'conflict' ? asCopy(plan) : plan;
+  // Pair selection is a viewing preference. It does not advance the engineering revision.
+  const saved = saveFailure?.code === 'conflict' ? asCopy(plan) : plan;
+  const output = {...saved,selectedPair:events.currentPair};
   const url = URL.createObjectURL(new Blob([JSON.stringify(output,null,2)+'\n'],{type:'application/json'}));
   const link = document.createElement('a');
   link.href = url;
@@ -748,7 +767,7 @@ get('copy-plan').onclick = () => {
   }
 };
 window.addEventListener('storage',event=>{
-  if (saveFailure || (event.key && !event.key.startsWith('scifi.planner.survey.v2.'+plan.issue.id+'.'))) return;
+  if (saveFailure?.code === 'conflict' || (event.key && !event.key.startsWith('scifi.planner.survey.v2.'+plan.issue.id+'.'))) return;
   try {
     if (store.isCurrent(plan.issue)) return;
     storageStatus({code:'conflict'});
