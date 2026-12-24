@@ -20,6 +20,7 @@ button, select, input { font: inherit; color: inherit; }
 button, summary, select, input[type=checkbox] { cursor: pointer; }
 button:disabled, select:disabled { opacity: .55; cursor: default; }
 [hidden], html[data-embedded] .standalone { display: none !important; }
+.config-warning { color: #92400e; background: #fff4df; padding: .7rem; font-size: .92rem; line-height: 1.45; }
 :where(button, summary, a, input, select):focus-visible { outline: 3px solid #078477; outline-offset: 3px; }
 button { border-radius: 4px; }
 summary { font-weight: 630; }

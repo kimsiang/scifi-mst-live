@@ -11,6 +11,11 @@
 }
 .exp-workspace *, .exp-workspace *::before, .exp-workspace *::after { box-sizing: border-box; }
 .exp-workspace [hidden] { display: none; }
+.exp-assumptions { border-left: 3px solid var(--teal); padding: .35rem .8rem; font-size: .92rem; color: var(--ink); }
+.exp-error:empty { display: none; }
+.exp-error { font-size: .88rem; color: #a31339; }
+.exp-input-line:has([aria-invalid=true]) { outline: 2px solid #a31339; }
+.exp-pairs td { overflow-wrap: anywhere; }
 .exp-header h2, .exp-block h3, .exp-header p, .exp-note, .exp-empty { margin: 0; }
 .exp-header h2 { color: var(--exp-ink); font-size: clamp(1.55rem, 3vw, 2.25rem); line-height: 1.12; letter-spacing: -.035em; }
 .exp-header p { margin-top: .45rem; color: var(--exp-muted); }

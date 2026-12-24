@@ -143,7 +143,9 @@ export function validatePlan(raw) {
   let instrument;
   if ('instrument' in raw) {
     const saved = record(raw.instrument, 'Instrument');
-    instrument = { parameters: physicalParameters(saved.parameters) };
+    // Let older surveys reopen for geometric inspection even if their mats
+    // do not fit. resolveInstrument applies strict validation before transport.
+    instrument = { parameters: physicalParameters(saved.parameters, {allowLegacySlab:true}) };
   }
   return {
     ...(instrument ? { instrument } : {}),
@@ -172,6 +174,10 @@ function rebarMats(bars, g) {
     const mat = oneOf(bar.mesh, [-1,1], 'Bar mat');
     const r = size(bar.r, 'Bar radius');
     const offset = coord(bar.a, 'Bar offset'), z = coord(bar.z, 'Bar elevation');
+    const transverseSpan = axis === 0 ? g.objY : g.objX;
+    if (Math.abs(z) + r > g.objZ / 2 || Math.abs(offset) + r > transverseSpan / 2) {
+      fail('Reinforcement extends outside the concrete slab. Check the bar positions and diameter.');
+    }
     if (!mats.has(mat)) mats.set(mat, {vertices: [], faces: []});
     const {vertices,faces} = mats.get(mat);
     const span = (axis === 0 ? g.objX : g.objY) / 2;
@@ -241,6 +247,9 @@ export function fromLiveGeometry(g) {
     x:0, y:0, z:role === 'upper' ? g.upperZ : g.lowerZ, w:g.detX, d:g.detY, t:g.panelThickness, yaw:0
   }));
   const parameters = 'parameters' in g ? physicalParameters(g.parameters, {live:true}) : null;
+  if (parameters && ['objX','objY','objZ'].some(key => !near(g[key], parameters[key]))) {
+    fail('Slab dimensions differ from the instrument setup.');
+  }
   // The compact URL handoff omits bulky bar meshes. Rebuild those from the
   // exact transferred parameters. Older payloads without metadata remain geometric.
   if (parameters && (g.bars === undefined || g.void === undefined)) {

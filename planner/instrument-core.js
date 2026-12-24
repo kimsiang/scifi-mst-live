@@ -1,4 +1,21 @@
 'use strict';
+
+// Each enabled mat occupies two perpendicular courses of touching bars.
+// Preserve concrete cover on both faces, including with a single mat.
+export function slabGeometryError({meshTop, meshBot, barD, barS, cover, objX, objY, objZ}) {
+  const mats = Number(meshTop) + Number(meshBot);
+  if (!mats) return '';
+  if (!(barD > 0 && barS >= barD)) return 'Bar spacing must be at least the bar diameter.';
+  const minDepth = 2 * cover + 2 * mats * barD;
+  if (objZ < minDepth) {
+    return `Reinforcement needs at least ${minDepth} mm slab thickness. Increase thickness or reduce cover, diameter or the number of mats.`;
+  }
+  if (Math.min(objX, objY) < 2 * cover + barD) {
+    return 'Increase the slab width and length to fit the bar diameter and cover.';
+  }
+  return '';
+}
+
 /* =====================================================================================================
    SIM — pure physics, no rendering. Units: mm, MeV, mrad where noted.
    Coordinates: x, y horizontal (slab length x, width y), z vertical up, object centred at the origin.
@@ -57,6 +74,8 @@ export const SIM = (() => {
 
   // ---------- geometry ----------
   function build(P) {
+    const slabError = slabGeometryError(P);
+    if (slabError) throw new RangeError(slabError);
     const G = { P };
     const pitch = Math.max(P.pitch, P.fibD);
     G.pitch = pitch;
@@ -92,11 +111,11 @@ export const SIM = (() => {
 
     // reinforcement: two orthogonal meshes (bottom and/or top). Longitudinal bars (along x) outermost.
     const bars = [], br = P.barD / 2;
-    const positions = (half) => { const lim = half - P.cover - br; if (lim <= 0) return [];
+    const positions = (half) => { const lim = half - P.cover - br;
       const n = Math.floor(2 * lim / P.barS); const out = []; for (let i = 0; i <= n; i++) out.push((i - n / 2) * P.barS); return out; };
     const meshes = []; if (P.meshBot) meshes.push(-1); if (P.meshTop) meshes.push(1);
     for (const sg of meshes) {
-      let zo = sg * (HZ - P.cover - br); if (Math.abs(zo) < 3 * br) zo = sg * 3 * br;
+      const zo = sg * (HZ - P.cover - br);
       const zi = zo - sg * 2 * br;
       for (const y of positions(HY)) bars.push({ ax: 0, a: y, z: zo, r: br, mesh: sg });
       for (const x of positions(HX)) bars.push({ ax: 1, a: x, z: zi, r: br, mesh: sg });

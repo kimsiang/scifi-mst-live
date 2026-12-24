@@ -55,7 +55,7 @@ The supplied *GScan Plan* recording shows a pre-deployment workflow. The table d
 
 Each simulated tracker arm becomes **one horizontal effective plane** at the mean of its superlayer midplanes. In the default live telescope, the active area is 500 × 500 mm on each arm and the effective midplanes are 754 mm apart. The fibre event engine resolves the individual layers within each arm. Cluster markers use the measured coordinate across a fibre and the simulated position along it.
 
-The forecast integrates a configurable vertical intensity with an approximate cos²θ angular distribution over both finite apertures. It includes geometrical projection, pair efficiency and a user-supplied site transmission factor. Material labels do not determine this factor. A pair contributes to the combined ROI count once when its ray segment intersects any ROI. A muon crossing several pairs can produce several coincidences. Very small ROIs can be missed at the integration resolution. A site count prediction requires measured flux or transmission and detector calibration. The separate Python research framework provides the transport and reconstruction studies.
+The forecast integrates a configurable vertical intensity with an approximate cos²θ angular distribution over both finite apertures. It includes geometrical projection, pair efficiency and a user-supplied site transmission factor. Material labels do not determine this factor. A pair contributes to the combined ROI count once when its ray segment intersects any ROI. A muon crossing several pairs can produce several coincidences. The estimator samples each ROI adaptively. Reported ± values describe numerical sampling error. Unresolved counts show “Insufficient sampling”. A site count prediction requires measured flux or transmission and detector calibration. The separate Python research framework provides the transport and reconstruction studies.
 
 [Sea-level muon intensity and angular distribution, Particle Data Group §30.3.1](https://pdg.lbl.gov/2022/reviews/rpp2022-rev-cosmic-rays.pdf)
 
@@ -74,3 +74,7 @@ node --test tests/*.test.mjs
 ```
 
 The tests cover registered CAD assemblies, finite-area numerical reference calculations, close- and far-field acceptance, rotated panels, overlapping ROIs, exclusion contact and portable-plan round-tripping. The event tests also cover seeded replay against the fibre engine, survey translations, pair sampling, and ROI classification.
+
+## Verified revisions
+
+- **v2.1** — Adaptive ROI integration and error reporting, forecast validation, reinforcement containment, fibre pitch consistency and cancellable reconstruction updates. Image arrays use a 64 MiB budget. Oversized grids use the smallest fitting coarser integer voxel with visible feedback. Legacy layouts with incompatible reinforcement remain available for geometric inspection.

@@ -1,1 +1,5 @@
-{"private":true,"type":"module"}
+{
+  "private": true,
+  "type": "module",
+  "version": "2.1.0"
+}

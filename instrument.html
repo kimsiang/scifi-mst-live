@@ -51,6 +51,7 @@
             <button class="plain-button" id="imgHide" type="button" aria-expanded="true" aria-controls="slice-data">Hide slices</button></div>
         </div>
         <div id="slice-data">
+          <p class="image-meta" id="grid-status" role="status" hidden></p>
           <p class="image-meta" id="imgTag"></p>
           <div class="slices">
             <div class="slice">
@@ -119,6 +120,7 @@
         <summary>Detector configuration</summary>
         <div class="tune-body">
           <p class="meta" id="tuneTag">Changing geometry restarts the reconstruction.</p>
+          <p class="config-warning" role="alert" id="geometry-error" hidden></p>
           <div class="tabs" role="tablist" aria-label="Configuration">
             <button type="button" id="tab-det" role="tab" aria-controls="tbody" aria-selected="true" data-tab="det">Detector</button>
             <button type="button" id="tab-obj" role="tab" aria-controls="tbody" aria-selected="false" data-tab="obj">Object</button>
@@ -165,7 +167,7 @@
 
 
 <script type="module">
-import { SIM, DEF } from './planner/instrument-core.js';
+import { SIM, DEF, slabGeometryError } from './planner/instrument-core.js';
 import { physicalParameters } from './planner/instrument-parameters.js';
 import { fromLiveGeometry } from './planner/model.js';
 import { createScene } from './planner/scene.js';
@@ -183,7 +185,16 @@ const embedded = document.documentElement.hasAttribute('data-embedded');
 const primary = embedded && options.get('primary') === '1';
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 if (embedded && options.has('parameters')) {
-  Object.assign(P,physicalParameters(JSON.parse(options.get('parameters')),{live:true}));
+  try {
+    Object.assign(P,physicalParameters(JSON.parse(options.get('parameters')),{live:true}));
+  } catch (error) {
+    const warning = document.createElement('p');
+    warning.className = 'config-warning';
+    warning.setAttribute('role', 'alert');
+    warning.textContent = 'Cannot open this setup. ' + error.message;
+    document.body.replaceChildren(warning);
+    throw error;
+  }
 }
 
 const physicalSnapshot = () => JSON.stringify(physicalParameters(P, {live:true}));
@@ -271,7 +282,7 @@ const SCHEMA = {
     { g: 'Simulation' },
     { k: 'burst', l: 'Tracks per batch', opts: [[1000, '1 000'], [5000, '5 000'], [20000, '20 000'], [100000, '100 000']] },
     { k: 'step', l: 'MC step in slab', min: 0.5, max: 5, step: 0.5, u: 'mm', d: 1, kind: 'geo' },
-    { note: 'Cuts, voxel size and estimator re-bin the stored PoCA list instantly; nothing is re-simulated.' },
+    { note: 'Release a slider to re-bin the stored PoCA points using the new settings.' },
   ],
 };
 SCHEMA.parts = [{ parts: true }];
@@ -325,14 +336,98 @@ function account(ev) {
 
 /* ---------------- scattering-density image ---------------- */
 const IMG = { nx: 1, ny: 1, nz: 1, v: 10, x0: 0, y0: 0, z0: 0, sum: null, cnt: null, n: 0, lo: 0, hi: 1, dirty: true };
+const MIB = 1024 * 1024;
+const GRID_LIMIT = 64 * MIB;
+const CELL_BYTES = Float64Array.BYTES_PER_ELEMENT + Uint32Array.BYTES_PER_ELEMENT + Float32Array.BYTES_PER_ELEMENT;
+
+function gridSize(region, v) {
+  const cells = radius => Math.max(1, Math.round(2 * radius / v));
+  const nx = cells(region.hx), ny = cells(region.hy), nz = cells(region.hz);
+  const count = nx * ny * nz;
+  return {v, nx, ny, nz, count, bytes: count * CELL_BYTES};
+}
+function fitGrid(region, requested) {
+  let grid = gridSize(region, requested);
+  while (grid.bytes > GRID_LIMIT) grid = gridSize(region, grid.v + 1);
+  return grid;
+}
+function showGridBudget(requested, preview = false) {
+  const line = $('grid-budget');
+  if (!line) return;
+  const grid = fitGrid(G.imgR, requested);
+  const size = nf(gridSize(G.imgR, requested).bytes / MIB, 1);
+  const action = grid.v > requested ? ' · Uses ' + grid.v + ' mm to fit' : '';
+  line.textContent = (preview ? 'Preview' : 'Grid') + ' · ' + size + ' MiB / ' + GRID_LIMIT / MIB + ' MiB' + action;
+}
+function gridStatus(message) {
+  $('grid-status').textContent = message;
+  $('grid-status').hidden = !message;
+}
+
+function imageBuffer(grid) {
+  // Allocate all three arrays together, keeping the previous image intact on failure.
+  if (IMG.buffer?.byteLength === grid.bytes) {
+    new Uint8Array(IMG.buffer).fill(0);
+    return IMG.buffer;
+  }
+  return new ArrayBuffer(grid.bytes);
+}
+let rebinTimer = null;
 function imgReset() {
-  const R = G.imgR, v = P.vox;
-  IMG.v = v; IMG.nx = Math.max(1, Math.round(2 * R.hx / v)); IMG.ny = Math.max(1, Math.round(2 * R.hy / v)); IMG.nz = Math.max(1, Math.round(2 * R.hz / v));
-  IMG.x0 = -IMG.nx * v / 2; IMG.y0 = -IMG.ny * v / 2; IMG.z0 = -IMG.nz * v / 2;
-  const N = IMG.nx * IMG.ny * IMG.nz; IMG.sum = new Float64Array(N); IMG.cnt = new Uint32Array(N); IMG.len = new Float32Array(N); IMG.n = 0;
-  for (let i = 0; i < ST.n; i++) imgAdd(i);
-  IMG.dirty = true;
-  $('zSl').max = IMG.nz - 1; $('ySl').max = IMG.ny - 1;
+  const requested = P.vox;
+  let grid = fitGrid(G.imgR, requested);
+  let buffer;
+  let notice = grid.v === requested ? '' : 'Grid exceeds 64 MiB. Using ' + grid.v + ' mm voxels.';
+  try {
+    buffer = imageBuffer(grid);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    if (IMG.region === G.imgR) {
+      P.vox = IMG.v;
+      syncVoxelControl();
+      gridStatus('Insufficient memory. Kept the previous ' + IMG.v + ' mm reconstruction.');
+      return;
+    }
+    // New geometry invalidates the previous image. Retry with the coarsest supported grid.
+    grid = gridSize(G.imgR, 50);
+    buffer = imageBuffer(grid);
+    notice = 'Insufficient memory for this grid. Using 50 mm voxels.';
+  }
+  clearTimeout(rebinTimer);
+  rebinTimer = null;
+  const {v, nx, ny, nz, count} = grid;
+  P.vox = v;
+  syncVoxelControl();
+  Object.assign(IMG, {region:G.imgR, buffer, v, nx, ny, nz, n:0, dirty:true,
+    x0:-nx * v / 2, y0:-ny * v / 2, z0:-nz * v / 2,
+    sum:new Float64Array(buffer, 0, count),
+    cnt:new Uint32Array(buffer, 8 * count, count),
+    len:new Float32Array(buffer, 12 * count, count)});
+  $('zSl').max = nz - 1;
+  $('ySl').max = ny - 1;
+
+  // New tracks are already added by account(). Re-bin only this snapshot.
+  const total = ST.n;
+  let cursor = 0;
+  function rebin() {
+    const deadline = performance.now() + 8;
+    while (cursor < total) {
+      const end = Math.min(total, cursor + 256);
+      while (cursor < end) imgAdd(cursor++);
+      if (cursor < total && performance.now() >= deadline) {
+        $('imgTag').textContent = 'Rebinning ' + nf(cursor) + ' / ' + nf(total) + ' tracks · Previous slices shown';
+        rebinTimer = setTimeout(rebin, 0);
+        return;
+      }
+    }
+    rebinTimer = null;
+    IMG.dirty = true;
+    vox3dDirty = true;
+    gridStatus(notice);
+    scheduleFrame();
+  }
+  gridStatus(total ? 'Updating reconstruction…' : notice);
+  rebin();
 }
 function pass(i) { const t = ST.th[i]; return t >= P.thMin && t <= P.thMax && ST.dca[i] <= P.dcaMax; }
 function imgAdd(i) {
@@ -343,6 +438,7 @@ function imgAdd(i) {
   let t = ST.th[i]; if (P.pKnown) t *= ST.p[i] / 3000; if (P.clip > 0 && t > P.clip) t = P.clip;
   IMG.sum[k] += P.est === 'count' ? 1 : t * t;
   IMG.cnt[k]++; IMG.n++; IMG.dirty = true;
+  if (P.est !== 'path') return;
   // path length of the reconstructed in/out lines through every voxel (incoming above the PoCA, outgoing below)
   const v = IMG.v, h = v / 2, pz = ST.pz[i], nx = IMG.nx, ny = IMG.ny;
   const g1 = h * Math.sqrt(1 + ST.b1x[i] ** 2 + ST.b1y[i] ** 2), g2 = h * Math.sqrt(1 + ST.b2x[i] ** 2 + ST.b2y[i] ** 2);
@@ -450,7 +546,7 @@ function sliceRange(arr) {   // each slice gets its own 2–99.5 percentile wind
   const f = (v) => P.logScale ? nf(10 ** v, 1) : nf(v, v < 10 ? 1 : 0); return `${f(IMG.lo)}–${f(IMG.hi)}`;
 }
 function drawImages() {
-  if ($('imgp').classList.contains('collapsed')) return;
+  if (rebinTimer !== null || $('imgp').classList.contains('collapsed')) return;
   const a = sliceScores('xy'), b = sliceScores('xz');
   const ra = sliceRange(a); drawSlice($('cxy'), 'xy', a);
   const rb = sliceRange(b); drawSlice($('cxz'), 'xz', b);
@@ -490,11 +586,42 @@ function renderTab() {
     else if (c.tog) { const i = document.createElement('input'); i.type = 'checkbox'; i.className = 'tg'; i.id = id; i.checked = !!P[c.k];
       i.onchange = () => setParam(c.k, i.checked ? 1 : 0); row.appendChild(i); }
     else { const o = document.createElement('output'); o.htmlFor = id; o.innerHTML = `${fmtVal(c, P[c.k])}<small>${c.u}</small>`; row.appendChild(o);
-      const r = document.createElement('input'); r.type = 'range'; r.id = id; r.min = c.min; r.max = c.max; r.step = c.step; r.value = P[c.k];
-      r.oninput = () => { o.innerHTML = `${fmtVal(c, r.value)}<small>${c.u}</small>`; setParam(c.k, +r.value, true); };
-      r.onchange = () => setParam(c.k, +r.value); row.appendChild(r); }
+      const r = document.createElement('input'); r.type = 'range'; r.id = id;
+      r.min = c.k === 'pitch' ? P.fibD : c.min;
+      r.max = c.max; r.step = c.step; r.value = P[c.k];
+      r.oninput = () => {
+        o.firstChild.textContent = fmtVal(c, r.value);
+        if (c.k === 'vox') showGridBudget(+r.value, true);
+        setParam(c.k, +r.value, true);
+      };
+      r.onchange = () => {
+        setParam(c.k, +r.value);
+        if (c.k === 'vox') syncVoxelControl();
+      };
+      if (KIND[c.k] === 'img') r.onpointercancel = () => {
+        r.value = P[c.k];
+        o.firstChild.textContent = fmtVal(c, P[c.k]);
+        if (c.k === 'vox') showGridBudget(P.vox);
+      };
+      row.appendChild(r);
+    }
     host.appendChild(row);
+    if (c.k === 'vox') {
+      const budget = document.createElement('p');
+      budget.id = 'grid-budget';
+      budget.className = 'note';
+      host.appendChild(budget);
+      $('p_vox').setAttribute('aria-describedby', budget.id);
+      showGridBudget(P.vox);
+    }
   }
+}
+function syncVoxelControl() {
+  const control = $('p_vox');
+  if (!control) return;
+  control.value = P.vox;
+  control.previousElementSibling.firstChild.textContent = nf(P.vox);
+  showGridBudget(P.vox);
 }
 function renderBudget() {
   const el = $('budget'); if (!el) return; const I = G.inv;
@@ -504,10 +631,42 @@ function renderBudget() {
     `</div><div class="note">${nf(I.nf)} fibres in ${G.layers.length} layers, +10 cm routing tail each. SCD multiplexing sets channels = SiPM ÷ factor; 64 channels per board.</div>`;
 }
 let geoTimer = 0, geometryPending = false;
+function acceptSlabChange(key, value) {
+  const reason = slabGeometryError({...P, [key]:value});
+  const warning = $('geometry-error');
+  if (!reason && P[key] === value) return true;
+  warning.hidden = !reason;
+  warning.textContent = reason;
+  if (!reason) return true;
+  const field = $('p_' + key);
+  if (field.type === 'checkbox') field.checked = Boolean(P[key]);
+  else {
+    field.value = P[key];
+    const control = SCHEMA.obj.find(c => c.k === key);
+    field.previousElementSibling.firstChild.textContent = fmtVal(control, P[key]);
+  }
+  return false;
+}
 function setParam(k, v, live) {
-  if (k === 'pitch' || k === 'fibD') { if (k === 'fibD' && P.pitch < v) { P.pitch = v; const r = $('p_pitch'); if (r) { r.value = v; r.previousSibling.innerHTML = `${nf(v, 2)}<small>mm</small>`; } }
-    if (k === 'pitch') v = Math.max(v, P.fibD); }
-  if (P[k] === v) return; P[k] = v; const kind = KIND[k];
+  if (KIND[k] === 'geo' && !acceptSlabChange(k, v)) return;
+  const kind = KIND[k];
+  // While dragging, keep simulation and display on the same applied settings.
+  // The change event commits once, even for runs over 200,000 stored tracks.
+  if (kind === 'img' && live) return;
+  if (k === 'pitch' || k === 'fibD') {
+    const diameter = k === 'fibD' ? v : P.fibD;
+    const pitch = Math.max(diameter, k === 'pitch' ? v : P.pitch);
+    if (k === 'pitch') v = pitch;
+    else P.pitch = pitch;
+    const control = $('p_pitch');
+    if (control) {
+      control.min = diameter;
+      control.value = pitch;
+      control.previousElementSibling.firstChild.textContent = nf(pitch, 2);
+    }
+  }
+  if (P[k] === v) return;
+  P[k] = v;
   if (kind === 'geo') {
     reportSetupChange();
     geometryPending = true;
@@ -517,13 +676,14 @@ function setParam(k, v, live) {
       if (canRun()) rebuildAll();
     }, live ? 350 : 60);
   }
-  else if (kind === 'img') { if (!live || ST.n < 200000) { imgReset(); ptsRebuild(); vox3dDirty = true; } }
+  else if (kind === 'img') { imgReset(); ptsRebuild(); }
   else if (kind === 'pts') { ptsRebuild(); }
   else if (kind === 'vox') { vox3dDirty = true; }
   else if (kind === 'slab') { IMG.dirty = true; }
   if (k === 'burst') $('burst').textContent = 'Accumulate ' + nf(v) + ' tracks';
 }
 function applyPreset(t, over) {
+  $('geometry-error').hidden = true;
   const keys = SCHEMA[t].filter(c => c.k).map(c => c.k);
   for (const k of keys) P[k] = k in over ? over[k] : DEF[k];
   reportSetupChange();
@@ -1099,7 +1259,7 @@ function ptsRebuild() {
   ptsGeo.setDrawRange(0, ptsCount); ptsGeo.attributes.position.needsUpdate = true; ptsGeo.attributes.color.needsUpdate = true;
 }
 function vox3d() {
-  if (!ready3d || !$('sh_vox').checked) return; vox3dDirty = false;
+  if (rebinTimer !== null || !ready3d || !$('sh_vox').checked) return; vox3dDirty = false;
   const N = IMG.cnt.length, vals = []; for (let k = 0; k < N; k++) { const s = score(k); if (s === s) vals.push([s, k]); }
   if (!vals.length) { voxMesh.count = 0; return; }
   vals.sort((a, b) => b[0] - a[0]);

@@ -37,8 +37,13 @@ function field(labelText, unitText, config, update) {
   input.min = String(config.min);
   input.max = String(config.max);
   input.step = 'any';
+  const feedback = element('span', 'exp-error');
+  feedback.id = 'error-' + labelText.toLowerCase().replaceAll(' ', '-');
+  input.setAttribute('aria-describedby', feedback.id);
   const check = () => {
     input.setCustomValidity(config.positive && input.valueAsNumber <= 0 ? 'Enter a duration greater than zero.' : '');
+    input.setAttribute('aria-invalid', String(!input.validity.valid));
+    feedback.textContent = input.validity.valid ? '' : input.validationMessage;
   };
   input.addEventListener('input', check);
   input.addEventListener('change', () => {
@@ -49,13 +54,15 @@ function field(labelText, unitText, config, update) {
     if (event.key === 'Enter') input.blur();
   });
   line.append(input, element('span', 'exp-unit', unitText));
-  label.append(title, line);
+  label.append(title, line, feedback);
   return { label, input };
 }
 
 function setValue(input, value) {
   if (input.valueAsNumber !== value) input.value = String(value);
   input.setCustomValidity('');
+  input.removeAttribute('aria-invalid');
+  input.closest('label').querySelector('.exp-error').textContent = '';
 }
 
 export function createExposure(host, { onSettings, onInspectPair }) {
@@ -83,7 +90,7 @@ export function createExposure(host, { onSettings, onInspectPair }) {
   const tiles = element('section', 'exp-metrics');
   tiles.setAttribute('aria-label', 'Forecast results');
   const expected = metric('Expected pair coincidences');
-  const inTarget = metric('Through any target');
+  const inTarget = metric('Through any ROI');
   const rate = metric('Summed pair rate');
   tiles.append(expected.card, inTarget.card, rate.card);
 
@@ -94,8 +101,8 @@ export function createExposure(host, { onSettings, onInspectPair }) {
   const tableArea = element('div', 'exp-table-wrap');
   breakdown.append(pairHeading, pairSummary, tableArea);
   const through = element('section', 'exp-block');
-  const throughHeading = element('h2', '', 'Counts through each target');
-  const chartNote = element('p', 'exp-note', 'Each bar shows the fraction of all pair coincidences crossing that target. Overlapping targets can include the same coincidence.');
+  const throughHeading = element('h2', '', 'Counts through each ROI');
+  const chartNote = element('p', 'exp-note', 'Bars show the fraction of pair coincidences crossing each region of interest (ROI). Overlapping ROIs can include the same coincidence. ± indicates estimated numerical sampling error.');
   const chart = element('div', 'exp-chart');
   through.append(throughHeading, chartNote, chart);
   results.append(breakdown, through);
@@ -108,17 +115,36 @@ export function createExposure(host, { onSettings, onInspectPair }) {
     element('p', '', 'The layout represents each tracker arm by a horizontal effective plane. For each pair, the geometric integral accounts for both panel areas, their projected areas along the ray, and their separation. Independent panel efficiencies multiply. Exposure in seconds times the pair rate gives its expected count.'),
     element('p', '', 'Straight rays crossing both panels contribute to a pair. A ray contributes to the combined target count once per pair if its segment intersects any target. One muon can trigger several pairs, so summed counts describe coincidences.'),
     element('p', '', 'Site transmission is the fraction of incident muons assumed to reach the detector layout. Enter a measured or assumed fraction for the site. This single factor scales each pair and target rate once, uniformly across directions and energies. The default 100% represents open sky.'),
-    element('p', '', 'The estimator omits transport through the modelled materials, multiple scattering, dead time and reconstruction cuts. Numerical sampling can miss very small targets. Fractional counts describe expectations over repeated deployments.')
+    element('p', '', 'The estimator omits material transport, scattering, dead time and reconstruction cuts. Adaptive integration refines small ROIs. Insufficient sampling means the integral could not be resolved within the sampling budget. The error estimate covers numerical sampling only. Fractional counts describe expectations over repeated deployments.')
   );
   const reference = element('a', '', 'Particle Data Group · Cosmic Rays, §30.3.1');
   reference.href = 'https://pdg.lbl.gov/2022/reviews/rpp2022-rev-cosmic-rays.pdf';
   description.append(reference);
   method.append(summary, description);
-  section.append(tiles, inputs, results, method);
+  const assumptions = element('div', 'exp-assumptions');
+  assumptions.setAttribute('role', 'status');
+  inputs.addEventListener('input', () => {
+    tiles.hidden = results.hidden = true;
+    assumptions.textContent = inputs.querySelector(':invalid')
+      ? 'Forecast paused. Correct the highlighted value.'
+      : 'Press Enter or leave the field to recalculate.';
+  });
+  inputs.addEventListener('focusout', event => {
+    const field = event.target;
+    if (field.matches('.exp-input:valid') && tiles.hidden && !inputs.querySelector(':invalid')) {
+      // Restoring the original value before blur does not fire a change event.
+      field.dispatchEvent(new Event('change'));
+    }
+  });
+  section.append(assumptions, tiles, inputs, results, method);
   host.replaceChildren(section);
 
   function render(plan, result) {
     const { days, intensity, efficiency, transmission = 1 } = plan.settings;
+    tiles.hidden = results.hidden = false;
+    const site = transmission === 1 ? 'Open sky (100% transmission)' : format(100 * transmission) + '% site transmission';
+    assumptions.textContent = 'Geometric estimate · ' + site + ' · ' + format(100 * efficiency)
+      + '% efficiency per panel. Material labels do not set transmission.';
     setValue(durationField.input, days);
     setValue(intensityField.input, intensity);
     setValue(efficiencyField.input, Number((efficiency * 100).toPrecision(12)));
@@ -133,8 +159,9 @@ export function createExposure(host, { onSettings, onInspectPair }) {
     const count = result.summedHz * seconds;
     expected.value.textContent = formatCount(count);
     expected.unit.textContent = 'over ' + duration;
-    inTarget.value.textContent = rois.length ? formatCount(result.summedRoiHz * seconds) : '—';
-    inTarget.unit.textContent = rois.length ? 'over ' + duration : 'Add a target volume';
+    const unresolved = result.summedRoiHz === null;
+    inTarget.value.textContent = rois.length && !unresolved ? formatCount(result.summedRoiHz * seconds) : '—';
+    inTarget.unit.textContent = unresolved ? 'Insufficient sampling' : rois.length ? 'over ' + duration : 'Add an ROI';
     rate.value.textContent = format(result.summedHz);
     rate.unit.textContent = 'coincidences per second';
 
@@ -146,7 +173,7 @@ export function createExposure(host, { onSettings, onInspectPair }) {
       const table = element('table', 'exp-pairs');
       const caption = element('caption', 'exp-sr-only', 'Coincidence estimates by detector pair');
       const head = table.createTHead().insertRow();
-      for (const text of ['Upper / lower', 'Rate (Hz)', 'Expected', 'Through any target']) {
+      for (const text of ['Upper / lower', 'Rate (Hz)', 'Expected', 'Any ROI']) {
         const th = element('th', '', text);
         th.scope = 'col';
         head.append(th);
@@ -168,7 +195,8 @@ export function createExposure(host, { onSettings, onInspectPair }) {
           pairName.append(inspect);
         }
         row.append(pairName);
-        for (const text of [format(pair.hz), formatCount(pair.hz * seconds), rois.length ? formatCount(pair.roiHz * seconds) : '—']) {
+        const roiCount = pair.roiHz === null ? 'Insufficient sampling' : formatCount(pair.roiHz * seconds);
+        for (const text of [format(pair.hz), formatCount(pair.hz * seconds), rois.length ? roiCount : '—']) {
           row.append(element('td', '', text));
         }
       }
@@ -179,14 +207,23 @@ export function createExposure(host, { onSettings, onInspectPair }) {
     chart.replaceChildren();
     chartNote.hidden = rois.length === 0;
     if (!rois.length) {
-      chart.append(element('p', 'exp-empty', 'Add a target volume in the layout to forecast counts through it.'));
+      chart.append(element('p', 'exp-empty', 'Add an ROI in Layout to forecast counts through it.'));
     }
     for (const roi of rois) {
-      const hz = result.pairs.reduce((sum, pair) => sum + (pair.roiRates[roi.id] || 0), 0);
-      const share = result.summedHz > 0 ? hz / result.summedHz : 0;
       const bar = element('div', 'exp-roi');
       const top = element('div', 'exp-roi-title');
-      top.append(element('strong', '', roi.name), element('span', 'exp-roi-count', formatCount(hz * seconds) + ' counts'));
+      top.append(element('strong', '', roi.name));
+      if (result.pairs.some(pair => pair.roiRates[roi.id] === null)) {
+        top.append(element('span', 'exp-roi-count', 'Insufficient sampling'));
+        bar.append(top);
+        chart.append(bar);
+        continue;
+      }
+      const hz = result.pairs.reduce((sum, pair) => sum + pair.roiRates[roi.id], 0);
+      const error = result.pairs.reduce((sum, pair) => sum + pair.roiErrorsHz[roi.id], 0);
+      const share = result.summedHz > 0 ? hz / result.summedHz : 0;
+      const uncertainty = error > 0 ? ' ± ' + format(error * seconds) : '';
+      top.append(element('span', 'exp-roi-count', formatCount(hz * seconds) + uncertainty + ' counts'));
       const track = element('div', 'exp-track');
       track.setAttribute('aria-hidden', 'true');
       const fill = element('div', 'exp-fill');

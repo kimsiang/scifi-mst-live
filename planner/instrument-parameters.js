@@ -1,7 +1,7 @@
 // These bounds match the live instrument controls. The shared engine supplies
 // the defaults. Display styling, image cuts and exposure estimates are separate
 // from the generator, tracking response, target transport and reconstruction.
-import { DEF } from './instrument-core.js';
+import { DEF, slabGeometryError } from './instrument-core.js';
 
 const ranges = {
   detX:[200,1200], detY:[200,1200], fibD:[0.25,2], pitch:[0.25,4],
@@ -16,7 +16,7 @@ const choices = {
   meshTop:[0,1], meshBot:[0,1], voidOn:[0,1], corrOn:[0,1]
 };
 
-export function physicalParameters(raw, { live = false } = {}) {
+export function physicalParameters(raw, { live = false, allowLegacySlab = false } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('Instrument parameters must be an object from a SciFi setup.');
   }
@@ -38,5 +38,7 @@ export function physicalParameters(raw, { live = false } = {}) {
     result[key] = raw[key];
   }
   if (result.pitch < result.fibD) throw new Error('Fibre pitch must be at least the fibre diameter.');
+  const slabError = slabGeometryError(result);
+  if (slabError && !allowLegacySlab) throw new RangeError(slabError);
   return result;
 }
