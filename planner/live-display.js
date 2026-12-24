@@ -63,6 +63,7 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
       frame.title = 'SciFi-MST Live detector, event controls and reconstruction';
       const url = new URL('../instrument.html',location.href);
       url.search = new URLSearchParams({embedded:'1',primary:'1',seed:context.seed,
+        upperId:context.pair.upperId,lowerId:context.pair.lowerId,
         parameters:JSON.stringify(context.inspection.parameters)}).toString();
       current = {frame,key,pair:context.pair,origin:context.inspection.origin,ready:false,
         dirty:false,applyStage:null,error:'',seed:context.seed,tries:context.event?.tries};

@@ -6,7 +6,8 @@ const colors = {
   paper: '#ffffff', ink: '#162c44', muted: '#455c72', line: '#b6c6ce', grid: '#e6edf0',
   upper: '#285e9c', lower: '#126a64', roi: '#976020', exclusion: '#a53b52', cut: '#a2365e'
 };
-const layerNames = {parts: 'Structure', panels: 'Detectors', zones: 'Zones', dimensions: 'Dimensions', labels: 'Labels'};
+const layerNames = {parts: 'Structure', panels: 'Detectors', zones: 'ROI and exclusions', dimensions: 'Dimensions', labels: 'Labels'};
+const printLabelMm = 3.2;
 const number = value => Number(value.toFixed(3));
 const fmt = value => new Intl.NumberFormat('en', {maximumFractionDigits: 2}).format(value);
 const plus = (a,b) => a.map((v,i) => v + b[i]);
@@ -25,8 +26,8 @@ function svgNode(tag, attrs, parent, content) {
   if (parent) parent.appendChild(el);
   return el;
 }
-function label(parent,x,y,text,size=3,extra={}) {
-  return svgNode('text',{x:number(x),y:number(y),'font-size':Math.max(3.2,size),fill:colors.ink,...extra},parent,text);
+function label(parent,x,y,text,size=printLabelMm,extra={}) {
+  return svgNode('text',{x:number(x),y:number(y),'font-size':Math.max(printLabelMm,size),fill:colors.ink,...extra},parent,text);
 }
 function rule(parent,a,b,attrs={}) {
   return svgNode('line',{x1:number(a[0]),y1:number(a[1]),x2:number(b[0]),y2:number(b[1]),stroke:colors.line,'stroke-width':0.28,...attrs},parent);
@@ -176,22 +177,56 @@ function clippedLine(cut,view){
   }
   return lo<=hi?[lo,hi].map(t=>a.map((x,i)=>x+v[i]*t)):null;
 }
-function dimension(g,a,b,text,offset=0){
+// Measure at ten times print size so rounding in the canvas does not affect layout.
+let metrics;
+function textWidth(text){
+  if(metrics===undefined){
+    metrics=document.createElement?.('canvas')?.getContext?.('2d') || null;
+    if(metrics)metrics.font='32px Arial, Helvetica, sans-serif';
+  }
+  if(metrics)return metrics.measureText(text).width/10;
+  return Array.from(text).reduce((width,ch)=>width+(ch.charCodeAt(0)>255?3.2:2),0);
+}
+function fitText(value,width){
+  if(textWidth(value)<=width)return value;
+  const chars=Array.from(value);
+  while(chars.length && textWidth(chars.join('')+'…')>width)chars.pop();
+  return chars.join('')+'…';
+}
+function reserve(view,x,y,w,h){
+  const {box,occupied}=view;
+  if(x<box.x+1 || x+w>box.x+box.w-1 || y<box.y+1 || y+h>box.y+box.h-1)return false;
+  if(occupied.some(r=>x<r.x+r.w && x+w>r.x && y<r.y+r.h && y+h>r.y))return false;
+  occupied.push({x,y,w,h});
+  return true;
+}
+function dimension(g,view,a,b,text,offset){
   const dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
   if(len<1.5)return;
   const perp=[-dy/len,dx/len], move=(p,d)=>p.map((v,i)=>v+perp[i]*d);
-  const l=move(a,offset),r=move(b,offset), style={stroke:colors.muted,'stroke-width':0.25};
-  if(offset){rule(g,a,move(l,Math.sign(offset)),style);rule(g,b,move(r,Math.sign(offset)),style);}
-  rule(g,l,r,style);
-  for(const p of [l,r]) rule(g,move(p,-1.15),move(p,1.15),style);
   let angle=Math.atan2(dy,dx)*180/Math.PI;
   if(angle>90)angle-=180;
   if(angle< -90)angle+=180;
-  const mid=plus(l,r).map(v=>v/2), at=move(mid,offset>0?3.15:-1.7);
-  label(g,at[0],at[1],shortText(text,40),2.65,{'text-anchor':'middle',transform:`rotate(${number(angle)} ${number(at[0])} ${number(at[1])})`,'paint-order':'stroke',stroke:'white','stroke-width':1.1,'stroke-linejoin':'round',fill:colors.muted});
+  const width=textWidth(text)+2;
+  const w=(Math.abs(dx)*width+Math.abs(dy)*5)/len;
+  const h=(Math.abs(dy)*width+Math.abs(dx)*5)/len;
+  const mid=plus(a,b).map(v=>v/2);
+  // Crowded measurements always remain available in the schedule.
+  for(const side of [1,-1]){
+    const center=move(mid,side*(offset+3));
+    if(!reserve(view,center[0]-w/2,center[1]-h/2,w,h))continue;
+    const l=move(a,side*offset),r=move(b,side*offset),style={stroke:colors.muted,'stroke-width':0.25};
+    rule(g,a,move(l,side),style);
+    rule(g,b,move(r,side),style);
+    rule(g,l,r,style);
+    for(const p of [l,r])rule(g,move(p,-1.15),move(p,1.15),style);
+    const at=move(center,dx<0?-1.1:1.1);
+    label(view.captions,at[0],at[1],text,printLabelMm,{'text-anchor':'middle',transform:`rotate(${number(angle)} ${number(at[0])} ${number(at[1])})`,'paint-order':'stroke',stroke:'white','stroke-width':1.1,'stroke-linejoin':'round',fill:colors.muted});
+    return;
+  }
 }
-function note(g,occupied,anchor,labelText,view,index){
-  const text=shortText(labelText,25),w=text.length*1.7+2,h=4.4,box=view.box;
+function note(g,anchor,labelText,view,index){
+  const text=fitText(labelText,46),w=textWidth(text)+2,h=5.2,box=view.box;
   const [x,y]=anchor, rightFirst=index%2===0;
   for(const dy of [-3,4,-10,11,-17,18,-24,25]){
     for(const right of [rightFirst,!rightFirst]){
@@ -199,11 +234,10 @@ function note(g,occupied,anchor,labelText,view,index){
       if(xx<box.x+2 || xx+w>box.x+box.w-2)continue;
       const px=xx;
       const py=Math.max(box.y+5,Math.min(y+dy,box.y+box.h-2));
-      if(occupied.some(r=>px<r.x+r.w && px+w>r.x && py-h<r.y+r.h && py>r.y))continue;
-      occupied.push({x:px,y:py-h,w,h});
+      if(!reserve(view,px-1,py-3.6,w+2,h))continue;
       const join=right?px:px+w;
       rule(g,[x,y],[join,py-1.25],{stroke:colors.muted,'stroke-width':0.22});
-      label(g,join,py,text,3.2,{'text-anchor':right?'start':'end','paint-order':'stroke',stroke:'white','stroke-width':1.35,'stroke-linejoin':'round',fill:colors.ink});
+      label(view.captions,join,py,text,printLabelMm,{'text-anchor':right?'start':'end','paint-order':'stroke',stroke:'white','stroke-width':1.35,'stroke-linejoin':'round',fill:colors.ink});
       return;
     }
   }
@@ -233,8 +267,7 @@ function defaults(plan) {
   const layers=Object.fromEntries(Object.keys(layerNames).map(k=>[k,d.layers?.[k]!==false]));
   return {paper:d.paper==='A4'?'A4':'A3',planScale:d.planScale??'auto',sectionScale:d.sectionScale??'auto',section,northDeg:Number(d.northDeg)||0,layers,ink:/^#[a-f\d]{6}$/i.test(d.ink)?d.ink:'#334b63',weight:d.weight==='bold'?'bold':'standard',pen:d.weight==='bold'?0.55:0.31};
 }
-function dimensionRows(plan,cfg,cut){
-  if(!cfg.layers.dimensions)return [];
+function dimensionRows(plan,cut){
   return plan.measurements.map((measurement,index)=>{
     const {name,axis,a}=measurement, b=measurement.b.slice();
     const component='xyz'.indexOf(axis);
@@ -252,8 +285,9 @@ function dimensionSchedule(svg,rows,x,y,width,spacing){
     const style=header?{fill:'#fff','font-weight':700}:{};
     const end={...style,'text-anchor':'end'};
     label(svg,x+1.5,baseline,code,3.2,style);
-    const title=label(svg,x+13,baseline,shortText(name,Math.floor((width-95)/2.3)),3.2,style);
-    if(!header)svgNode('title',{},title,name);
+    const displayName=fitText(name,width-95);
+    const title=label(svg,x+13,baseline,displayName,printLabelMm,style);
+    if(displayName!==name)title.setAttribute('aria-label',name);
     label(svg,right-72,baseline,mode,3.2,end);
     label(svg,right-43,baseline,length,3.2,end);
     label(svg,right-17,baseline,projection,3.2,end);
@@ -286,7 +320,8 @@ function drawingFilename(name,issue,status){
 export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
   const W=cfg.paper==='A3'?420:297, H=cfg.paper==='A3'?297:210, m=8, gap=5;
   const cut=cutFrame(cfg.section);
-  const measurements=dimensionRows(plan,cfg,cut);
+  const allMeasurements=dimensionRows(plan,cut);
+  const measurements=cfg.layers.dimensions?allMeasurements:[];
   const appendix=measurements.length>4;
   const scheduleHeight=appendix || !measurements.length ? 0 : 6*(measurements.length+1)+2;
   const boxW=(W-2*m-gap)/2,header=37,footer=H-36, boxH=footer-header-3-scheduleHeight;
@@ -361,31 +396,38 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
       }
       if(cfg.layers.labels && type!=='clearance')pending.push({pos,name:o.name || o.id});
     });
+    const leaders=svgNode('g',{},group);
+    view.captions=svgNode('g',{},group);
+    view.occupied=[{x:x+2,y:y+h-11,w:w/5+7,h:11}];
     if(i===0){
+      view.occupied.push({x:x+w-20,y,w:20,h:27});
       const endpoints=clippedLine(cut,view);
       if(endpoints){
-        rule(group,...endpoints,{stroke:colors.cut,'stroke-width':0.35,'stroke-dasharray':'4 1 0.6 1'});
+        rule(leaders,...endpoints,{stroke:colors.cut,'stroke-width':0.35,'stroke-dasharray':'4 1 0.6 1'});
         endpoints.forEach((p,j)=>{
+          view.occupied.push({x:p[0]-4,y:p[1]-4,w:8,h:8});
           svgNode('circle',{cx:number(p[0]),cy:number(p[1]),r:2.8,fill:'white',stroke:colors.cut,'stroke-width':0.3},group);
           label(group,p[0],p[1]+1,j?'A′':'A',2.9,{'text-anchor':'middle',fill:colors.cut,'font-weight':'700'});
         });
       }
       if(cfg.layers.dimensions && topHull){
         const b=topHull;
-        dimension(group,view.map([b.lo[0],b.lo[1]]),view.map([b.hi[0],b.lo[1]]),fmt(b.hi[0]-b.lo[0])+' mm',6);
+        dimension(leaders,view,view.map([b.lo[0],b.lo[1]]),view.map([b.hi[0],b.lo[1]]),fmt(b.hi[0]-b.lo[0])+' mm',6);
       }
-      for(const m of measurements) dimension(group,view.map(m.a),view.map(m.b),m.code+' · XY '+fmt(m.xy)+' mm',1.65);
+      for(const m of measurements) dimension(leaders,view,view.map(m.a),view.map(m.b),m.code+' · XY '+fmt(m.xy)+' mm',1.65);
     }else{
       const visible=records.map((r,j)=>r.type==='panels'&&section[j].points.length?r.o:null).filter(Boolean);
       if(cfg.layers.dimensions && visible.length>1){
         const z=visible.map(o=>o.z), hull=bounds(secPts),lo=Math.min(...z),hi=Math.max(...z);
-        if(hull)dimension(group,view.map([hull.hi[0],lo]),view.map([hull.hi[0],hi]),fmt(hi-lo)+' mm centres',5.5);
+        if(hull)dimension(leaders,view,view.map([hull.hi[0],lo]),view.map([hull.hi[0],hi]),fmt(hi-lo)+' mm centres',5.5);
       }
-      for(const m of inPlane) dimension(group,view.map([cut.station(m.a),m.a[2]]),view.map([cut.station(m.b),m.b[2]]),m.code+' · '+m.mode+' '+fmt(m.length)+' mm',1.65);
-      if(!section.some(s=>s.points.length||s.segments.length))label(group,x+w/2,y+h/2,'No visible geometry intersects this section',3.2,{'text-anchor':'middle',fill:colors.muted});
+      if(!section.some(s=>s.points.length||s.segments.length)){
+        view.occupied.push({x,y:y+h/2-4,w,h:6});
+        label(group,x+w/2,y+h/2,'No visible geometry intersects this section',3.2,{'text-anchor':'middle',fill:colors.muted});
+      }
+      for(const m of inPlane) dimension(leaders,view,view.map([cut.station(m.a),m.a[2]]),view.map([cut.station(m.b),m.b[2]]),m.code+' · '+m.mode+' '+fmt(m.length)+' mm',1.65);
     }
-    const occupied=[];
-    pending.forEach(({pos,name},j)=>note(group,occupied,pos,name,view,j));
+    pending.forEach(({pos,name},j)=>note(leaders,pos,name,view,j));
     scaleBar(group,view);
     if(i===0)north(group,box,cfg.northDeg);
   });
@@ -418,7 +460,10 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     if(split)dimensionSchedule(list,measurements.slice(32),m+boxW+gap,33,boxW,spacing);
     pages.push(list);
   }
-  return {svg,pages,warning,clipped,draft,filename,issueText,measurements,W,H,brandReady:Promise.all(marks)};
+  return {
+    svg,pages,warning,clipped,draft,filename,issueText,W,H,brandReady:Promise.all(marks),
+    measurements:allMeasurements, frames:{plan:boxes[0],section:boxes[1]}
+  };
 }
 
 function download(blob,filename) {
@@ -477,6 +522,35 @@ function printSheet(sheet){
   setTimeout(()=>frame.remove(),300000);
 }
 
+// Keep screen cropping independent of the full-size SVG used by every export.
+function previewFrame(sheet,frame){
+  const {x,y,w,h}=frame;
+  const svg=sheet.svg.cloneNode(true);
+  svg.setAttribute('viewBox',[x-1,y-6,w+2,h+7].join(' '));
+  svg.setAttribute('width',w+2);
+  svg.setAttribute('height',h+7);
+  return svg;
+}
+function dimensionList(list,rows){
+  list.replaceChildren();
+  for(const row of rows){
+    const item=document.createElement('li');
+    const code=document.createElement('span');
+    code.className='fd-reference';
+    code.textContent=row.code;
+    const name=document.createElement('strong');
+    name.textContent=row.name;
+    const length=document.createElement('span');
+    length.className='fd-length';
+    length.textContent=row.mode+' · '+fmt(row.length)+' mm';
+    const projection=document.createElement('span');
+    projection.className='fd-projection';
+    projection.textContent='Plan XY '+fmt(row.xy)+' mm · '+(row.inSection?'On':'Off')+' section A–A′';
+    item.append(code,name,length,projection);
+    list.appendChild(item);
+  }
+}
+
 export function createDrawing(host,{onChange,onPick,onPending}){
   if(!document.querySelector('link[data-scifi-drawing]')){
     const css=document.createElement('link');
@@ -492,8 +566,27 @@ export function createDrawing(host,{onChange,onPick,onPending}){
         <button type="button" data-act="auto-fit">Auto fit</button>
         <label><input type="checkbox" data-draft> Allow clipped export marked DRAFT</label>
       </div>
-      <div class="fd-preview-controls"><h2>Drawing preview</h2><label>Zoom<select data-zoom><option value="1">Fit width</option><option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option></select></label></div>
-      <div class="fd-sheet" tabindex="0" aria-label="Drawing preview"></div>
+      <div class="fd-preview-controls">
+        <h2>Drawing preview</h2>
+        <div class="fd-preview-views" role="group" aria-label="Drawing view">
+          <button type="button" data-view="sheet" aria-pressed="true">Sheet</button>
+          <button type="button" data-view="plan" aria-pressed="false">Plan</button>
+          <button type="button" data-view="section" aria-pressed="false">Section</button>
+        </div>
+        <label>Zoom<select data-zoom>
+          <option value="1">Fit width</option>
+          <option value="labels">Read labels</option>
+          <option value="1.5">150%</option>
+          <option value="2">200%</option>
+          <option value="3">300%</option>
+          <option value="4">400%</option>
+        </select></label>
+      </div>
+      <div class="fd-sheet" role="region" tabindex="0" aria-label="Drawing preview"></div>
+      <details class="fd-dimensions" open>
+        <summary>Dimensions (<span data-count></span>)</summary>
+        <ol class="fd-dimension-list" tabindex="0" aria-label="Dimension values"></ol>
+      </details>
     </section>
     <section class="fd-setup" aria-labelledby="fd-setup-title">
       <h2 id="fd-setup-title">Sheet settings</h2>
@@ -552,6 +645,30 @@ export function createDrawing(host,{onChange,onPick,onPending}){
   let cfg, sheet, preparing=false, wasPending=false, exportBlock='';
   const inputs=Array.from(root.querySelectorAll('[data-xy]'));
   const draft=$('[data-draft]');
+  const preview=$('.fd-sheet'), zoom=$('[data-zoom]');
+  let view='sheet';
+  function setZoom(){
+    const readable=zoom.value==='labels';
+    const width=sheet.frames[view]?sheet.frames[view].w+2:sheet.W;
+    preview.style.setProperty('--fd-zoom',readable?'1':zoom.value);
+    preview.style.setProperty('--fd-label-width',readable?width*16/printLabelMm+'px':'0px');
+  }
+  function showView(){
+    const frame=sheet.frames[view];
+    if(frame)preview.replaceChildren(previewFrame(sheet,frame));
+    else preview.replaceChildren(...sheet.pages);
+    setZoom();
+  }
+  $('.fd-preview-views').addEventListener('click',e=>{
+    const selected=e.target.closest('[data-view]');
+    if(!selected || !sheet)return;
+    view=selected.dataset.view;
+    for(const button of root.querySelectorAll('[data-view]'))button.setAttribute('aria-pressed',String(button===selected));
+    zoom.value=view==='sheet'?'1':'labels';
+    showView();
+    preview.scrollLeft=(preview.scrollWidth-preview.clientWidth)/2;
+    preview.scrollTop=view==='sheet'?0:(preview.scrollHeight-preview.clientHeight)/2;
+  });
   function report(s){$('.fd-status').textContent=s;}
   function sectionPending(){
     if(!cfg)return false;
@@ -583,7 +700,14 @@ export function createDrawing(host,{onChange,onPick,onPending}){
   root.addEventListener('change',e=>{
     const key=e.target.dataset.key, val=e.target.value;
     if(e.target===draft || e.target.hasAttribute('data-xy')){refreshActions();return;}
-    if(e.target.hasAttribute('data-zoom')){root.style.setProperty('--fd-zoom',val);return;}
+    if(e.target===zoom){
+      const x=(preview.scrollLeft+preview.clientWidth/2)/preview.scrollWidth;
+      const y=(preview.scrollTop+preview.clientHeight/2)/preview.scrollHeight;
+      setZoom();
+      preview.scrollLeft=x*preview.scrollWidth-preview.clientWidth/2;
+      preview.scrollTop=y*preview.scrollHeight-preview.clientHeight/2;
+      return;
+    }
     if(e.target.dataset.layer){
       onChange({layers:{...cfg.layers,[e.target.dataset.layer]:e.target.checked}});
     }else if(key){
@@ -650,7 +774,10 @@ export function createDrawing(host,{onChange,onPick,onPending}){
     $('.fd-warn span').textContent=sheet.warning;
     $('.fd-draft').hidden=!conflictMessages.length;
     $('[data-paper]').textContent=cfg.paper;
-    $('.fd-sheet').replaceChildren(...sheet.pages);
+    showView();
+    $('.fd-dimensions').hidden=!sheet.measurements.length;
+    $('[data-count]').textContent=sheet.measurements.length;
+    dimensionList($('.fd-dimension-list'),sheet.measurements);
     refreshActions();
   }};
 }

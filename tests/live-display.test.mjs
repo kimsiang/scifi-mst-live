@@ -39,6 +39,8 @@ test('translate native events, suspend hidden frames and seek without replacing 
   const frame = frames[0];
   assert.equal(new URL(frame.src).pathname,'/muons/instrument.html');
   assert.equal(new URL(frame.src).searchParams.get('primary'),'1');
+  assert.equal(new URL(frame.src).searchParams.get('upperId'),context.pair.upperId);
+  assert.equal(new URL(frame.src).searchParams.get('lowerId'),context.pair.lowerId);
   receive({type:'scifi:instrument-ready'});
   const data = {type:'scifi:live-event',event,seed:event.seed,changed:false};
   receive(data,{origin:'https://other.test'});

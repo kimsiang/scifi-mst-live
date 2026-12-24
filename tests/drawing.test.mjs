@@ -75,7 +75,30 @@ test('maximum schedule fits A4 and conflict stamp appears on each page', () => {
     assert.ok(+label.attrs.x > 0 && +label.attrs.x < 297);
   }
   plan.drawing.layers = {dimensions:false};
-  assert.equal(drawSheet(plan).pages.length,1);
+  const hidden = drawSheet(plan);
+  assert.equal(hidden.pages.length,1);
+  assert.equal(hidden.measurements.length,64);
+});
+
+test('crowded labels defer to the full schedule without reducing print type', () => {
+  const plan = reviewedPlan();
+  plan.drawing.paper = 'A4';
+  plan.drawing.section = [[-500,0],[500,0]];
+  plan.measurements = Array.from({length:64}, (_, i) => ({
+    name:'基準位置'.repeat(10)+i, axis:'free', a:[0,0,0], b:[300,0,0]
+  }));
+  const sheet = drawSheet(plan);
+  const captions = labels(sheet.svg).filter(value => /^D\d+ · XY/.test(value));
+  assert.ok(captions.length > 0 && captions.length <= 2);
+  for (const page of sheet.pages) {
+    for (const label of nodes(page).filter(n => n.tag === 'text')) {
+      assert.ok(+label.attrs['font-size'] >= 3.18);
+    }
+  }
+  const scheduleNames = nodes(sheet.pages[1]).filter(node => node.tag === 'text' && node.attrs['aria-label']);
+  assert.deepEqual(scheduleNames.map(node => node.attrs['aria-label']),plan.measurements.map(m => m.name));
+  assert.ok(scheduleNames.every(node => node.textContent.endsWith('…')));
+  assert.ok(sheet.frames.plan.x + sheet.frames.plan.w < sheet.frames.section.x);
 });
 
 test('clipping is marked on the sheet and auto fit resolves only the affected view', () => {

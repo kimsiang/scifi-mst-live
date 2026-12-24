@@ -1,0 +1,48 @@
+/* Shared controls and detector overlays. The density scale stays with its plot. */
+:root {
+  --surface: #fff;
+  --paper: #f2f5f7;
+  --subtle: #f7f9fa;
+  --raised: #eef3f5;
+  --selected: #dfefee;
+  --line: #c9d3da;
+  --divider: #e0e8ed;
+  --control-edge: #708592;
+  --navy: #142d42;
+  --ink: #172d43;
+  --heading: #23495e;
+  --slate: #405768;
+  --muted: #506575;
+  --blue: #164e77;
+  --teal: #006b67;
+  --teal-strong: #005759;
+  --focus: #006f86;
+  --focus-light: #9be8d8;
+  --amber: #764709;
+  --warning-bg: #fff5e4;
+  --warning-line: #a66b1a;
+  --danger: #9a2442;
+  --danger-bg: #fdf0f2;
+  --success: #16474a;
+  --success-bg: #eef7f6;
+  --success-line: #a8c9c7;
+  --dimension: #523983;
+
+  /* Dark viewport, detector overlays and scientific legends */
+  --viewport: #0e2333;
+  --viewport-text: #e0ebf1;
+  --viewport-edge: #607d8e;
+  --callout-bg: #112a3ded;
+  --callout-line: #b4c8d2;
+  --callout-text: #a8e6db;
+  --layer-upper: #83b2ff;
+  --layer-lower: #65dbca;
+  --layer-alert: #ff9da8;
+  --layer-truth: #56e7e1;
+  --layer-fit: #b8a7ff;
+  --layer-poca: #ffc46e;
+  --fibre-truth: #58daf7;
+  --fibre-fit: #8da8ff;
+  --image-bg: #09131e;
+  --shadow: #142d4224;
+}

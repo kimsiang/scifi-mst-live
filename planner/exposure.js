@@ -90,9 +90,9 @@ export function createExposure(host, { onSettings, onInspectPair }) {
   const tiles = element('section', 'exp-metrics');
   tiles.setAttribute('aria-label', 'Forecast results');
   const expected = metric('Expected pair coincidences');
-  const inTarget = metric('Through any ROI');
+  const inRoi = metric('Through any region of interest (ROI)');
   const rate = metric('Summed pair rate');
-  tiles.append(expected.card, inTarget.card, rate.card);
+  tiles.append(expected.card, inRoi.card, rate.card);
 
   const results = element('div', 'exp-results');
   const breakdown = element('section', 'exp-block');
@@ -113,8 +113,8 @@ export function createExposure(host, { onSettings, onInspectPair }) {
   description.append(
     element('p', '', 'The starting intensity of 70 m⁻² s⁻¹ sr⁻¹ is an illustrative sea-level reference for vertical muons above about 1 GeV/c. The planner uses a cos²θ angular distribution. Adjust the normalization for your site.'),
     element('p', '', 'The layout represents each tracker arm by a horizontal effective plane. For each pair, the geometric integral accounts for both panel areas, their projected areas along the ray, and their separation. Independent panel efficiencies multiply. Exposure in seconds times the pair rate gives its expected count.'),
-    element('p', '', 'Straight rays crossing both panels contribute to a pair. A ray contributes to the combined target count once per pair if its segment intersects any target. One muon can trigger several pairs, so summed counts describe coincidences.'),
-    element('p', '', 'Site transmission is the fraction of incident muons assumed to reach the detector layout. Enter a measured or assumed fraction for the site. This single factor scales each pair and target rate once, uniformly across directions and energies. The default 100% represents open sky.'),
+    element('p', '', 'Straight rays crossing both panels contribute to a pair. A ray contributes to the combined ROI count once per pair if its segment intersects any ROI. One muon can trigger several pairs, so summed counts describe coincidences.'),
+    element('p', '', 'Site transmission is the fraction of incident muons assumed to reach the detector layout. Enter a measured or assumed fraction for the site. This single factor scales each pair and ROI rate once, uniformly across directions and energies. The default 100% represents open sky.'),
     element('p', '', 'The estimator omits material transport, scattering, dead time and reconstruction cuts. Adaptive integration refines small ROIs. Insufficient sampling means the integral could not be resolved within the sampling budget. The error estimate covers numerical sampling only. Fractional counts describe expectations over repeated deployments.')
   );
   const reference = element('a', '', 'Particle Data Group · Cosmic Rays, §30.3.1');
@@ -160,8 +160,8 @@ export function createExposure(host, { onSettings, onInspectPair }) {
     expected.value.textContent = formatCount(count);
     expected.unit.textContent = 'over ' + duration;
     const unresolved = result.summedRoiHz === null;
-    inTarget.value.textContent = rois.length && !unresolved ? formatCount(result.summedRoiHz * seconds) : '—';
-    inTarget.unit.textContent = unresolved ? 'Insufficient sampling' : rois.length ? 'over ' + duration : 'Add an ROI';
+    inRoi.value.textContent = rois.length && !unresolved ? formatCount(result.summedRoiHz * seconds) : '—';
+    inRoi.unit.textContent = unresolved ? 'Insufficient sampling' : rois.length ? 'over ' + duration : 'Add an ROI';
     rate.value.textContent = format(result.summedHz);
     rate.unit.textContent = 'coincidences per second';
 

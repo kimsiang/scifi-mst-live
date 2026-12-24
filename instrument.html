@@ -7,6 +7,7 @@
 <title>Event display · SciFi Muography</title>
 <meta name="description" content="Inspect simulated cosmic-ray muons, detector readout and scattering-density reconstruction in the SciFi tomography instrument.">
 <link rel="icon" href="assets/brand/mtl-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/styles/tokens.css">
 <link rel="stylesheet" href="assets/styles/instrument.css">
 <script>window.PUBLIC_BUILD = true; if (parent !== window && new URLSearchParams(location.search).get('embedded') === '1') document.documentElement.dataset.embedded='1';</script>
 </head>
@@ -17,7 +18,7 @@
 </header>
 <main class="app" id="app">
   <header class="page-head">
-    <div><h1>Event display</h1><p>Scintillating-fibre muon scattering tomography</p></div>
+    <div><h1>Event display</h1><p>SciFi muon tomography</p></div>
     <span class="run-status" id="run-status">Simulation running</span>
   </header>
   <div class="console-grid">
@@ -34,7 +35,7 @@
         </div>
         <div class="stagebox">
           <div id="portable-stage" hidden></div>
-          <canvas id="stage" aria-label="Orbitable 3D detector, reinforced-concrete target and current simulated muon"></canvas>
+          <canvas id="stage" aria-label="Orbitable 3D detector, reinforced-concrete structure and current simulated muon"></canvas>
           <div class="labels" id="labels"></div>
           <div id="toast" class="toast" role="status"></div>
         </div>
@@ -71,13 +72,16 @@
     </div>
     <div class="inspection-column">
       <section class="panel inspect" aria-labelledby="readout-title">
-        <div class="panel-head"><h2 id="readout-title">Event inspector</h2><span class="event-id"><span id="event-kind">Event</span> <b id="evn">000000</b></span></div>
+        <div class="panel-head"><h2 id="readout-title">Event inspector</h2></div>
         <div class="inspector-body">
           <div class="outcome badge" id="badge"><i aria-hidden="true"></i><span id="badgeTxt">Starting simulation</span></div>
-          <div class="transport">
-            <button class="btn primary" id="play" type="button" title="Toggle playback (Space)" aria-pressed="true">Pause</button>
-            <button class="btn" id="step" type="button" title="Next event (N)">Next event</button>
-            <div class="pace"><label class="sr" for="playback-rate">Playback rate</label><select id="playback-rate" title="Playback rate, in events per second"><option value="2000">0.5 event/s</option><option value="1000">1 event/s</option><option value="500" selected>2 events/s</option><option value="150">6.7 events/s</option></select></div>
+          <div id="event-playback" class="event-playback">
+            <div class="event-id"><span>Event ID</span> <b><output id="evn" aria-live="off">—</output></b></div>
+            <div class="transport">
+              <button class="btn primary" id="play" type="button" title="Toggle playback (Space)" aria-pressed="true">Pause</button>
+              <button class="btn" id="step" type="button" title="Next event (N)">Next event</button>
+              <div class="pace"><label class="sr" for="playback-rate">Playback rate</label><select id="playback-rate" title="Playback rate, in events per second"><option value="2000">0.5 event/s</option><option value="1000">1 event/s</option><option value="500" selected>2 events/s</option><option value="150">6.7 events/s</option></select></div>
+            </div>
           </div>
           <table class="event-table">
             <thead><tr><th scope="col">Quantity</th><th scope="col">Readout</th><th scope="col"><abbr title="Monte Carlo simulation">MC</abbr> reference</th></tr></thead>
@@ -90,8 +94,8 @@
       <section class="panel run-panel" aria-labelledby="run-title">
         <div class="panel-head"><h2 id="run-title">Simulation controls</h2></div>
         <div class="run-body">
-          <div class="row"><span class="lab">Target view</span>
-            <div class="seg" role="group" aria-label="Target rendering">
+          <div class="row"><span class="lab">Structure view</span>
+            <div class="seg" role="group" aria-label="Structure rendering">
               <button type="button" data-slab="cut" aria-pressed="true">Cutaway</button><button type="button" data-slab="solid" aria-pressed="false">Solid</button>
               <button type="button" data-slab="ghost" aria-pressed="false">Transparent</button><button type="button" data-slab="off" aria-pressed="false">Hidden</button>
             </div>
@@ -172,6 +176,7 @@ import { physicalParameters } from './planner/instrument-parameters.js';
 import { fromLiveGeometry } from './planner/model.js';
 import { createScene } from './planner/scene.js';
 import { projectEvent } from './planner/instrument-events.js';
+import { DEFAULT_PAIR, displayEventId, FIRST_SEED, SEED_STEP } from './planner/event-id.js';
 /* =====================================================================================================
    APP — parameters, accumulators, image reconstruction, UI, and the three.js scene.
    ===================================================================================================== */
@@ -183,6 +188,18 @@ const P = {...DEF};
 const options = new URLSearchParams(location.search);
 const embedded = document.documentElement.hasAttribute('data-embedded');
 const primary = embedded && options.get('primary') === '1';
+const pair = primary ? {
+  upperId:options.get('upperId') || DEFAULT_PAIR.upperId,
+  lowerId:options.get('lowerId') || DEFAULT_PAIR.lowerId
+} : DEFAULT_PAIR;
+const narrow = matchMedia('(max-width: 720px)');
+function placePlayback() {
+  const playback = $('event-playback');
+  if (narrow.matches) $('sub').before(playback);
+  else $('badge').after(playback);
+}
+narrow.addEventListener('change',placePlayback);
+placePlayback();
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 if (embedded && options.has('parameters')) {
   try {
@@ -738,6 +755,7 @@ if (embedded) {
     } else if (primary && message?.type === 'scifi:live-seek' && isUint32(message.seed)) {
       // A recorded single trial can be a miss even if the current filter skips misses.
       const tries = isTrialCount(message.tries) ? message.tries : 400;
+      if (isTrialCount(message.tries)) setPlaying(false);
       pendingSeek = {seed:message.seed, tries, replay:true};
       if (canRun() && !geometryPending) nextEvent(false);
     }
@@ -761,19 +779,18 @@ function subline() {
   const I = G.inv;
   const cells = [['Tracking layers', G.layers.length], ['Fibres', nf(I.nf)],
     ['Active area', nf(P.detX/10,1).replace(/\.0$/, '')+' × '+nf(P.detY/10,1).replace(/\.0$/, '')+' cm²'],
-    ['Target thickness', nf(P.objZ)+' mm']];
+    ['Structure thickness', nf(P.objZ)+' mm']];
   $('sub').innerHTML = cells.map(([name,value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('');
 }
-function showEvent(ev, n, replaySeed = null) {
-  $('event-kind').textContent = replaySeed === null ? 'Event' : 'Replay seed';
-  $('evn').textContent = replaySeed === null ? String(n).padStart(6,'0') : String(replaySeed);
+function showEvent(ev, seed, tries, replay) {
+  displayEventId($('evn'), pair, {seed,tries});
   const b = $('badge'); b.classList.toggle('miss', !ev.ok);
   const outcome = ev.ok ? 'Track reconstructed' : ev.why;
-  $('badgeTxt').textContent = replaySeed === null ? outcome : 'replay · ' + outcome;
+  $('badgeTxt').textContent = replay ? 'Replay · ' + outcome : outcome;
   const nfib = ev.fired.reduce((a, [, f]) => a + f.size, 0), ncl = ev.clu.reduce((a, c) => a + (c ? c.length : 0), 0);
   const nTop = G.layers.filter(L => L.trk === 0 && ev.clu[L.id] && ev.clu[L.id].length).length, nBot = G.layers.filter(L => L.trk === 1 && ev.clu[L.id] && ev.clu[L.id].length).length;
   const rows = [
-    ['Momentum at target', 'GeV/c', '', nf(ev.pObj / 1000, 2)],
+    ['Momentum at structure', 'GeV/c', '', nf(ev.pObj / 1000, 2)],
     ['Zenith / azimuth', '°', '', `${nf(Math.acos(ev.cosT) * 57.2958, 1)} · ${nf(ev.phi * 57.2958 % 360, 0)}`],
     ['Scattering angle', 'mrad', ev.ok ? nf(ev.th, 2) : '–', ev.trig ? nf(ev.thT, 2) : '–'],
     ['θx / θy', 'mrad', ev.ok ? `${nf(ev.thx, 1)} · ${nf(ev.thy, 1)}` : '–', ev.trig ? `${nf(ev.thxT, 1)} · ${nf(ev.thyT, 1)}` : '–'],
@@ -787,8 +804,10 @@ function showEvent(ev, n, replaySeed = null) {
   ];
   $('kv').innerHTML = rows.map(r => `<tr><th scope="row" class="k">${r[0]}<small>${r[1]}</small></th><td class="v">${r[2] || '—'}</td><td class="t">${r[3] || '—'}</td></tr>`).join('');
   const log = $('log'); const line = document.createElement('div');
-  const label = replaySeed === null ? '#' + String(n).padStart(6, '0') : 'Replay ' + replaySeed;
-  line.innerHTML = `${label} p ${nf(ev.pObj / 1000, 2)} GeV/c · <span class="${ev.ok ? 'ok' : 'no'}">${ev.ok ? 'θ ' + nf(ev.th, 1) + ' mrad' : ev.why}</span>`;
+  const result = document.createElement('span');
+  result.className = ev.ok ? 'ok' : 'no';
+  result.textContent = ev.ok ? 'θ ' + nf(ev.th, 1) + ' mrad' : ev.why;
+  line.append($('evn').textContent + ' · ' + nf(ev.pObj / 1000, 2) + ' GeV/c · ',result);
   log.prepend(line); while (log.children.length > 3) log.lastChild.remove();
 }
 function robustSigma(arr, n) {
@@ -1642,7 +1661,7 @@ const SFX = (() => {
    ===================================================================================================== */
 let playing = true, rateMs = 500, lastEv = 0, lastShown = null;
 let workspaceActive = true, frame = 0, suspendedAt = null, burst = null;
-let pendingSeek = null, nextSeed = 20261001, warmupTrials = 0, lastProjection = null;
+let pendingSeek = null, nextSeed = FIRST_SEED, warmupTrials = 0, lastProjection = null;
 const isUint32 = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
 const isTrialCount = value => Number.isInteger(value) && value >= 1 && value <= 400;
 const canRun = () => !primary || (workspaceActive && !document.hidden);
@@ -1702,13 +1721,9 @@ function nextEvent(animate = true) {
   const replay = pendingSeek?.replay === true;
   const limit = pendingSeek?.tries ?? ($('sh_miss').checked ? 1 : 400);
   pendingSeek = null;
-  if (primary) {
-    if (!replay) {
-      SIM.seed(seed);
-      nextSeed = (seed + 0x9e3779b1) >>> 0;
-    }
-    lastEv = performance.now();
-  }
+  if (!replay) SIM.seed(seed);
+  nextSeed = (seed + SEED_STEP) >>> 0;
+  lastEv = performance.now();
   let tries = 0;
   function generate() {
     let raw;
@@ -1721,7 +1736,7 @@ function nextEvent(animate = true) {
   }
   const ev = replay ? SIM.withSeed(seed, generate) : generate();
   lastShown = ev;
-  showEvent(ev, S.gen, replay ? seed : null);
+  showEvent(ev, seed, tries, replay);
   drawEvent(ev, animate && !(primary && reducedMotion.matches)); setPocaLabel(ev);
   if (primary) {
     const event = projectEvent(ev, G, [0,0,0], seed, tries);
@@ -1761,7 +1776,7 @@ function advanceSimulation() {
   vox3dDirty = IMG.dirty = true;
   if (ST.n >= CAP) toast('Store full at 500 000 tracks · reset to continue');
   else { toast(`+${nf(size)} tracks in ${nf((performance.now() - started) / 1000, 1)} s`); SFX.done(); }
-  nextEvent(false);
+  if (playing) nextEvent(false);
 }
 function rebuildAll() {
   clearTimeout(geoTimer);
@@ -1770,7 +1785,8 @@ function rebuildAll() {
   if (primary) { burst = null; $('burst-progress').textContent = ''; $('burst').disabled = false; }
   G = SIM.build(P); resetStats(); imgReset(); ptsRebuild(); buildScene(); renderBudget(); subline();
   vox3dDirty = true; toast('Geometry updated · image reset');
-  if (embedded) nextEvent(false); else runBurst(20000);
+  nextEvent(false);
+  if (!embedded) runBurst(20000);
 }
 $('play').onclick = () => setPlaying(!playing);
 $('step').onclick = () => nextEvent(true);
@@ -1854,20 +1870,21 @@ function loop(now) {
   const zb = (G.bars.find(b => b.ax === 0 && b.mesh === -1) || { z: 0 }).z;
   $('zSl').value = clamp(Math.floor((zb - IMG.z0) / IMG.v), 0, IMG.nz - 1);
   $('ySl').value = Math.max(0, Math.min(IMG.ny - 1, Math.floor(((G.corr ? G.corr.a : 0) - IMG.y0) / IMG.v)));
-  SIM.seed(20261001);
+  SIM.seed(FIRST_SEED);
   if (embedded) {
     // A matching seed replays the event from the survey workspace before the user starts a new run.
     const seed = Number(options.get('seed'));
-    nextSeed = options.has('seed') && Number.isInteger(seed) ? seed >>> 0 : 20261001;
+    nextSeed = options.has('seed') && Number.isInteger(seed) ? seed >>> 0 : FIRST_SEED;
     const tries = Number(options.get('tries'));
-    if (primary && isTrialCount(tries)) pendingSeek = {seed:nextSeed, tries};
+    if (primary && isTrialCount(tries)) pendingSeek = {seed:nextSeed, tries, replay:true};
     SIM.seed(nextSeed);
-    setPlaying(primary && !reducedMotion.matches);
+    setPlaying(primary && !pendingSeek && !reducedMotion.matches);
     nextEvent(false);
     // Cap both CPU time per frame and total trials, including near-zero-acceptance setups.
     if (primary) warmupTrials = 12000;
     parent.postMessage({type:'scifi:instrument-ready'},location.origin);
   } else {
+    nextEvent(false);
     runBurst(60000);
   }
   if (primary) syncActivity(); else scheduleFrame();

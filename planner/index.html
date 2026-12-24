@@ -8,6 +8,7 @@
 <title>SciFi Muography · Muon Technology Laboratory</title>
 <link rel="icon" href="../assets/brand/mtl-icon.png" type="image/png">
 <link rel="apple-touch-icon" href="../assets/brand/mtl-icon.png">
+<link rel="stylesheet" href="../assets/styles/tokens.css">
 <link rel="stylesheet" href="planner.css">
 <link rel="stylesheet" href="editor.css">
 <link rel="stylesheet" href="exposure.css">
@@ -96,8 +97,9 @@
           <div id="scene" aria-label="Three-dimensional deployment scene"></div>
           <div id="pick-instruction" role="status" hidden><span></span><button type="button" id="cancel-pick">Cancel</button></div>
           <div class="event-key" id="event-key" hidden><span data-layer="truth"><i class="truth"></i>Simulated path</span><span data-layer="fits"><i class="fits"></i>Track fit</span><span data-layer="hits"><i class="hits"></i><span data-key-label>Fibre clusters</span></span><span data-layer="poca"><i class="poca"></i>PoCA</span></div>
-          <div class="scene-key" id="layout-key"><span><i class="upper"></i>Upper panel</span><span><i class="lower"></i>Lower panel</span><span><i class="roi"></i>Region of interest</span><span><i class="exclusion"></i>Exclusion</span></div>
+          <div class="scene-key" id="layout-key"><span><i class="upper"></i>Upper panel</span><span><i class="lower"></i>Lower panel</span><span><i class="roi"></i>Region of interest (ROI)</span><span><i class="exclusion"></i>Exclusion</span></div>
         </section>
+        <div id="selection-strip" hidden></div>
         <div id="event-transport" class="mobile-event-transport" hidden aria-label="Event playback"></div>
         <div class="scene-controls">
           <label><input type="checkbox" id="coverage" checked> Pair coverage</label>

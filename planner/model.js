@@ -325,7 +325,7 @@ export function fromLiveGeometry(g) {
     const canonical = canonicalSetup(parameters);
     g = {...g, bars:g.bars ?? canonical.bars, void:g.void === undefined ? canonical.void : g.void};
   }
-  const roi = {id:'scan-volume',name:'Inspection volume',kind:'roi',x:0,y:0,z:0,
+  const roi = {id:'scan-volume',name:'Inspection ROI',kind:'roi',x:0,y:0,z:0,
     w:Math.min(g.objX,g.detX)*0.4,d:Math.min(g.objY,g.detY)*0.4,h:g.objZ*0.5};
   const plan = {
     version:1,name:'SciFi slab survey',panels:planes,parts:structuralParts(g),zones:[roi],measurements:[],
@@ -338,7 +338,7 @@ export function fromLiveGeometry(g) {
 
 export function defaultPlan() {
   const p = fromLiveGeometry(canonicalSetup(DEF));
-  Object.assign(p.zones[0],{name:'Rebar inspection volume',x:110,y:-150,z:-82,w:200,d:80,h:70});
+  Object.assign(p.zones[0],{name:'Rebar ROI',x:110,y:-150,z:-82,w:200,d:80,h:70});
   p.zones.push({id:'keep-clear',name:'Bench access strip',kind:'exclusion',x:0,y:365,z:180,w:1000,d:70,h:400});
   p.measurements.push({id:'arm-spacing',name:'Arm separation',
     panelIds:p.panels.map(panel => panel.id),

@@ -97,7 +97,7 @@ let nativeVisible = false;
 let renderedPairOptions = '';
 const views = {
   events: {title:'Event display',description:'Inspect simulated muon tracks, detector hits and reconstruction in the survey geometry.'},
-  layout: {title:'Deployment layout',description:'Position detector arms, structures and inspection regions in survey coordinates.'},
+  layout: {title:'Deployment layout',description:'Position detector arms, structures and regions of interest (ROIs) in survey coordinates.'},
   exposure: {title:'Exposure forecast',description:'Estimate coincidence rates and counts for the selected deployment duration.'},
   drawing: {title:'Field drawing',description:'Set the plan and section scales, annotate the deployment and export the field sheet.'}
 };
@@ -281,11 +281,11 @@ const events = createEvents(get('events'),{
     if (!event?.reconstructed || !event.poca?.every(Number.isFinite)) return;
     const [x,y,z] = event.poca.map(roundMm);
     const id = makeId('roi');
-    const zone = {id,name:'PoCA inspection '+(plan.zones.filter(z=>z.kind==='roi').length+1),
+    const zone = {id,name:'PoCA ROI '+(plan.zones.filter(z=>z.kind==='roi').length+1),
       kind:'roi',x,y,z,w:50,d:50,h:50};
     if (apply({...plan,zones:[...plan.zones,zone]},id)) {
       showPage('layout');
-      message('Added a 50 mm inspection cube at the fitted PoCA. You can edit its size and position.');
+      message('Added a 50 mm cubic ROI at the fitted PoCA. You can edit its size and position.');
     }
   }
 });
@@ -534,6 +534,7 @@ function showPage(next, recordNavigation = true) {
   get('scene-page').setAttribute('aria-labelledby',next+'-tab');
   get('events').hidden = next !== 'events';
   get('editor').hidden = next !== 'layout';
+  get('selection-strip').hidden = next !== 'layout';
   get('workspace-inspector').setAttribute('aria-label',next === 'events' ? 'Event inspector' : 'Layout editor');
   get('scene-title').textContent = next === 'events' ? 'Event display' : 'Survey volume';
   get('layout-key').hidden = next !== 'layout';
