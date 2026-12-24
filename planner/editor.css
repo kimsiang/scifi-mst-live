@@ -73,6 +73,11 @@
 .edi-delete { color: var(--danger); }
 .edi-hint { margin: 0; color: var(--edi-muted); font-size: .875rem; line-height: 1.45; }
 .edi-distance { font-variant-numeric: tabular-nums; color: var(--dimension); font-size: .95rem; font-weight: 650; }
+#scene-page #scene canvas:focus-visible { outline-offset: -3px; }
+#scene-page #pick-instruction { flex-wrap: wrap; }
+#scene-page #pick-instruction span { flex: 1 1 200px; }
+#scene-page #pick-instruction button { min-height: 44px; }
+.edi-root :is(input, select, button) { scroll-margin-block: 12px; }
 @media (pointer: coarse) {
   .edi-object, .edi-btn, .edi-actions .edi-btn, .edi-field :is(input, select) { min-height: 44px; }
   .edi-field :is(input, select) { font-size: 1rem; }
@@ -80,6 +85,7 @@
 
 #selection-strip { display: none; }
 @media (max-width: 800px) {
+  #scene-page #pick-instruction span { flex-basis: 100%; }
   #selection-strip {
     display: block;
     margin-top: 8px;

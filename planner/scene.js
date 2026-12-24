@@ -31,7 +31,8 @@ const mono = 'ui-monospace, SFMono-Regular, Consolas, monospace';
 const numberFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const fmt = n => numberFormat.format(n);
 const navigationHelp = 'Arrow keys orbit, plus and minus zoom, Home fits the scene.';
-const surveyHelp = 'Survey geometry, orbitable three-dimensional view. ' + navigationHelp + ' Use the equipment list for precise placement.';
+const surveyHelp = 'Survey geometry, orbitable three-dimensional view. ' + navigationHelp + ' Use Scene objects for precise placement.';
+const pickHelp = 'Survey geometry. Press Tab for numeric entry or Escape to cancel. ' + navigationHelp;
 const eventHelp = 'Event tracks over the deployment geometry. Drag anywhere to orbit. ' + navigationHelp;
 const validPoint = p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
 
@@ -115,7 +116,7 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
   // Reuse the CAD layer between events; its projection changes only with the
   // plan, camera, viewport or coverage guides. This matters for imported meshes.
   let sceneCache = null, sceneKey = null, eventBounds, hardware;
-  let drag = null, pinch = null, firstPick = null, queued = false;
+  let drag = null, pinch = null, queued = false;
   const pointers = new Map();
 
   function buildGeometry() {
@@ -427,8 +428,8 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
     }
     drawEvent();
     drawScaleAndAxes();
-    if (firstPick) {
-      const mark = frame.project(firstPick);
+    if (view.firstPoint) {
+      const mark = frame.project(view.firstPoint);
       ctx.beginPath(); ctx.arc(mark[0], mark[1], 5, 0, 2 * PI);
       ctx.strokeStyle = '#fff3b6'; ctx.lineWidth = 2; ctx.stroke();
       line([mark[0] - 8, mark[1]], [mark[0] + 8, mark[1]], '#fff3b6');
@@ -469,7 +470,6 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
   function pickAt(x, y) {
     const hit = hitAt(x, y, false), axis = workingAxis();
     const xyz = hit?.world ?? frame.plane(x, y, axis, 0);
-    firstPick = !firstPick && ['section', 'north', 'measure'].includes(view.pickMode) ? xyz : null;
     onPick?.({ x: xyz[0], y: xyz[1], z: xyz[2] });
   }
   function zoom(factor) {
@@ -556,10 +556,11 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
   const observer = new ResizeObserver(requestPaint); observer.observe(host);
   return {
     render(next, options = {}) {
-      if (options.pickMode !== view.pickMode || options.readOnly) firstPick = null;
-      if (Boolean(options.readOnly) !== Boolean(view.readOnly)) {
+      if (options.pickMode !== view.pickMode || Boolean(options.readOnly) !== Boolean(view.readOnly)) {
         drag = null; pinch = null; pointers.clear();
-        canvas.setAttribute('aria-label', options.readOnly ? eventHelp : surveyHelp);
+        canvas.setAttribute('aria-label', options.readOnly ? eventHelp : options.pickMode ? pickHelp : surveyHelp);
+        if (options.pickMode) canvas.setAttribute('aria-describedby', 'pick-instruction');
+        else canvas.removeAttribute('aria-describedby');
       }
       const rebuild = !options.readOnly || plan !== next || !boundsCorners ||
         options.hardware !== view.hardware || options.readOnly !== view.readOnly || options.slabMode !== view.slabMode ||

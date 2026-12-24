@@ -3,7 +3,7 @@ import { createStore, issueFor } from './storage.js';
 import { collisions, estimate } from './physics.js';
 import { clearanceEnvelope } from './clearance.js';
 import { createScene } from './scene.js';
-import { createEditor } from './editor.js';
+import { createEditor, focusInView } from './editor.js';
 import { createDrawing } from './drawing.js';
 import { createExposure } from './exposure.js';
 import { createEvents } from './events.js';
@@ -81,8 +81,7 @@ if (new URLSearchParams(location.search).get('from') === 'live') {
 }
 let selectedId = plan.panels[0]?.id ?? null;
 let page = 'layout';
-let pickMode = null;
-let firstPoint = null;
+let activePick = null;
 let pairResult = null;
 let overlaps = false;
 let lastKey = '';
@@ -182,8 +181,7 @@ function apply(next, selection = selectedId, options = {}) {
     if (history.length > 12) history.shift();
     plan = checked;
     selectedId = itemFor(selection) ? selection : null;
-    pickMode = null;
-    firstPoint = null;
+    activePick = null;
     autosave(options.replace ? null : previous);
     message('Applied survey R' + issue.revision + ' · ' + issue.state);
     render();
@@ -195,8 +193,7 @@ function apply(next, selection = selectedId, options = {}) {
 }
 function select(id) {
   if (!itemFor(id)) return;
-  pickMode = null;
-  firstPoint = null;
+  activePick = null;
   selectedId = id;
   editor.render(plan,selectedId);
   renderScene();
@@ -208,19 +205,55 @@ function move(id,coords) {
   const patch = Object.fromEntries(['x','y','z'].map(k => [k,roundMm(coords[k])]));
   apply({...plan,[match.group]:plan[match.group].map(obj => obj.id === id ? {...obj,...patch} : obj)},id);
 }
-function pick(mode) {
+const numericPick = document.createElement('button');
+numericPick.type = 'button';
+numericPick.id = 'numeric-pick';
+get('cancel-pick').before(numericPick);
+function pick(mode, trigger) {
   if (mode === 'place' && !itemFor(selectedId)) return;
   showPage('layout');
-  pickMode = mode;
-  firstPoint = null;
+  activePick = { mode, trigger, firstPoint: null };
   if (mode === 'section' || mode === 'north') setCamera('top');
   renderScene();
-  get('scene').scrollIntoView({block:'nearest'});
+  get('scene').querySelector('canvas').focus({ preventScroll: true });
+  get('scene').scrollIntoView({block:'center'});
+  get('pick-instruction').scrollIntoView({block:'nearest'});
 }
+function returnToDrawing(target) {
+  showPage('drawing');
+  get('drawing').querySelector('.fd-details').open = true;
+  focusInView(target);
+}
+numericPick.onclick = () => {
+  const {mode, firstPoint} = activePick;
+  if (mode === 'measure') {
+    // A successful addition clears the pick in apply(). A failed one can be retried.
+    editor.enterCoordinates(mode, firstPoint);
+    return;
+  }
+  if (mode === 'place') {
+    activePick = null;
+    renderScene();
+    editor.enterCoordinates(mode);
+    return;
+  }
+  if (mode === 'north') {
+    returnToDrawing(get('drawing').querySelector('[data-key="northDeg"]'));
+    return;
+  }
+  const fields = get('drawing').querySelectorAll('[data-xy]');
+  returnToDrawing(fields[firstPoint ? 2 : 0]);
+  if (firstPoint) {
+    fields[0].value = firstPoint[0];
+    fields[1].value = firstPoint[1];
+    fields[1].dispatchEvent(new Event('input', { bubbles: true }));
+  }
+};
 function picked({x,y,z}) {
-  if (!pickMode) return;
+  if (!activePick) return;
+  const {mode, firstPoint, trigger} = activePick;
   const p = [x,y,z].map(roundMm);
-  if (pickMode === 'place') {
+  if (mode === 'place') {
     const match = itemFor(selectedId);
     if (match) {
       // Position the lower face of an upper-arm panel on the picked surface.
@@ -233,28 +266,30 @@ function picked({x,y,z}) {
     return;
   }
   if (!firstPoint) {
-    firstPoint = p;
+    activePick.firstPoint = p;
     renderScene();
     return;
   }
-  const mode = pickMode;
   const a = firstPoint;
   const equal = mode === 'measure' ? p.every((value,i) => a[i] === value) : p[0] === a[0] && p[1] === a[1];
   if (equal) {message('Choose a different second point.',true);return;}
   if (mode === 'measure') {
     const id = makeId('dim');
-    apply({...plan,measurements:[...plan.measurements,{id,name:'Set-out dimension '+(plan.measurements.length+1),a,b:p,axis:'free'}]},id);
+    if (apply({...plan,measurements:[...plan.measurements,{id,name:'Set-out dimension '+(plan.measurements.length+1),a,b:p,axis:'free'}]},id)) {
+      editor.focusSelection();
+    }
   } else {
     const patch = mode === 'section' ? {section:[a.slice(0,2),p.slice(0,2)]}
       : {northDeg:Math.atan2(p[0]-a[0],p[1]-a[1]) * 180 / Math.PI};
-    if (apply({...plan,drawing:{...plan.drawing,...patch}})) showPage('drawing');
+    if (apply({...plan,drawing:{...plan.drawing,...patch}})) returnToDrawing(trigger);
   }
 }
 const scene = createScene(get('scene'),{onSelect:select,onMove:move,onPick:picked});
 const editor = createEditor(get('editor'),{onChange:apply,onSelect:select,onPick:pick,onMessage:text=>message(text)});
 const drawing = createDrawing(get('drawing'),{
   onChange:patch=>apply({...plan,drawing:{...plan.drawing,...patch}},selectedId,{sheet:true}),
-  onPick:pick, onPending:()=>syncPending()
+  onPick:mode=>pick(mode, get('drawing').querySelector(`[data-act="pick-${mode}"]`)),
+  onPending:()=>syncPending()
 });
 const exposure = createExposure(get('exposure'),{
   onSettings:patch=>apply({...plan,settings:{...plan.settings,...patch}}),
@@ -380,7 +415,7 @@ function renderScene() {
   const {event,layers,pair} = eventFrame;
   scene.render(plan,{selectedId:inspecting ? null : selectedId, showCoverage:get('coverage').checked,
     showClearance:get('clearance').checked,
-    pickMode:inspecting ? null : pickMode, readOnly:inspecting,
+    pickMode:activePick?.mode, firstPoint:activePick?.firstPoint, readOnly:inspecting,
     pairs:inspecting ? (pair ? [pair] : []) : pairResult?.pairs ?? [],
     event:inspecting ? event : null, layers});
   if (inspecting) {
@@ -393,15 +428,17 @@ function renderScene() {
     }
   }
   const hint = get('pick-instruction');
-  hint.hidden = !pickMode;
-  if (!pickMode) return;
+  hint.hidden = !activePick;
+  if (!activePick) return;
+  const {mode,firstPoint} = activePick;
   const messages = {
-    place:'Click a surface to place the selected item.',
-    measure:'Select '+(firstPoint ? 'the second endpoint.' : 'the first endpoint of the dimension.'),
-    section:'Select '+(firstPoint ? 'the end of section A–A.' : 'the start of section A–A.'),
-    north:firstPoint ? 'Select a point in the north direction.' : 'Select the origin of the north arrow.'
+    place:['Select a surface for placement.', 'Enter centre'],
+    measure:[firstPoint ? 'Select the second endpoint.' : 'Select the first endpoint.', 'Add numeric dimension'],
+    section:[firstPoint ? 'Select the end of section A–A′.' : 'Select the start of section A–A′.', 'Enter section'],
+    north:[firstPoint ? 'Select a point in the north direction.' : 'Select the origin of the north arrow.', 'Enter angle']
   };
-  hint.firstElementChild.textContent = messages[pickMode];
+  hint.firstElementChild.textContent = messages[mode][0];
+  numericPick.textContent = messages[mode][1];
 }
 function renderConflicts() {
   const panel = get('conflicts');
@@ -523,7 +560,7 @@ function showPage(next, recordNavigation = true) {
   document.title = title+' · SciFi Muography';
   get('title').textContent = title;
   get('view-description').textContent = description;
-  page = next; pickMode = null; firstPoint = null;
+  page = next; activePick = null;
   if (recordNavigation && location.hash !== '#'+next) window.history.pushState(null,'','#'+next);
   for (const button of document.querySelectorAll('[data-page]')) {
     if (button.dataset.page === next) button.setAttribute('aria-current','page');
@@ -561,12 +598,21 @@ get('see-events').onclick = () => {
   openEvents(pairs.find(p=>p.upperId===selectedId || p.lowerId===selectedId));
 };
 get('see-rates').onclick = () => {showPage('exposure');get('exposure-tab').focus();};
-function cancelPick() {pickMode=null; firstPoint=null; renderScene();}
+function cancelPick() {
+  const {mode, trigger} = activePick;
+  activePick = null;
+  if (mode === 'north' || mode === 'section') {
+    returnToDrawing(trigger);
+  } else {
+    renderScene();
+    editor.restorePick(trigger);
+  }
+}
 get('cancel-pick').onclick = cancelPick;
 document.addEventListener('keydown',e => {
-  if (e.key !== 'Escape') return;
+  if (e.defaultPrevented || e.key !== 'Escape') return;
   if (fileMenu.open) closeFileMenu(true);
-  else if (pickMode) cancelPick();
+  else if (activePick) cancelPick();
 });
 get('plan-name').onkeydown = e => {
   if (e.key === 'Enter') fileTrigger.focus();
@@ -584,7 +630,7 @@ function undo() {
   // Edits always advance the local revision, including a reversal.
   plan = last.replace ? last.plan : {...last.plan,issue:issueFor(previous,{datum:last.plan.issue.datum})};
   autosave(last.replace ? null : previous);
-  cancelPick();
+  activePick = null;
   message('Restored ' + plan.name + ' · R' + plan.issue.revision + '.');
   render();
 }

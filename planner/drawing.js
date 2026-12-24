@@ -616,13 +616,13 @@ export function createDrawing(host,{onChange,onPick,onPending}){
             <button type="button" data-act="pick-north">Pick north on scene</button>
           </fieldset>
         </div>
-        <div class="fd-layer-list" aria-label="Drawing layers"></div>
+        <div class="fd-layer-list" role="group" aria-label="Drawing layers"></div>
       </details>
       <div class="fd-pending" role="status" hidden>Apply or discard the edited section before export. <button type="button" data-act="review">Review section</button></div>
       <p class="fd-blocked" role="status" hidden></p>
       <p class="fd-draft" hidden>Unresolved clearance conflicts. Every export is marked DRAFT.</p>
       <p class="fd-print-guide">Print <strong data-paper></strong> landscape at 100% with zero margins and browser headers and footers off. Check the printed scale bar.</p>
-      <div class="fd-actions fd-export" aria-label="Drawing exports">
+      <div class="fd-actions fd-export" role="group" aria-label="Drawing exports">
         <button type="button" data-act="svg">Download SVG</button>
         <button type="button" data-act="png">Download PNG</button>
         <button type="button" data-act="print">Print / PDF</button>

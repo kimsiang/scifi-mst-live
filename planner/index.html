@@ -76,9 +76,9 @@
   </div>
   <div class="notice" id="message" role="status" hidden><span></span><button type="button" id="undo-last" hidden></button></div>
   <div id="conflicts" role="status" hidden></div>
-  <section class="intro" aria-labelledby="title">
+  <div class="intro">
     <div><h1 id="title">Deployment layout</h1><p id="view-description">Position detector arms, structures and inspection regions in survey coordinates.</p></div>
-  </section>
+  </div>
   <section id="live-display" aria-label="SciFi-MST Live instrument" hidden>
     <div id="live-panel-actions">
       <label id="live-pair-label" hidden>Detector pair <select id="live-pair"></select></label>
@@ -91,16 +91,16 @@
         <section class="viewport-card" aria-label="Deployment geometry">
           <div class="viewport-top"><h2 id="scene-title">Survey volume</h2><span class="unit-tag">mm <span> / </span> Z up</span></div>
           <div class="viewport-tools">
-            <div class="camera-group" aria-label="Camera view"><button data-camera="orbit" aria-pressed="true">Orbit</button><button data-camera="top" aria-pressed="false">Plan</button><button data-camera="front" aria-pressed="false">Front</button></div>
+            <div class="camera-group" role="group" aria-label="Camera view"><button data-camera="orbit" aria-pressed="true">Orbit</button><button data-camera="top" aria-pressed="false">Plan</button><button data-camera="front" aria-pressed="false">Front</button></div>
             <div class="zoom-group"><button id="minus" title="Zoom out" aria-label="Zoom out">−</button><button id="plus" title="Zoom in" aria-label="Zoom in">+</button><button id="fit">Fit</button></div>
           </div>
-          <div id="scene" aria-label="Three-dimensional deployment scene"></div>
+          <div id="scene" role="group" aria-label="Three-dimensional deployment scene"></div>
           <div id="pick-instruction" role="status" hidden><span></span><button type="button" id="cancel-pick">Cancel</button></div>
           <div class="event-key" id="event-key" hidden><span data-layer="truth"><i class="truth"></i>Simulated path</span><span data-layer="fits"><i class="fits"></i>Track fit</span><span data-layer="hits"><i class="hits"></i><span data-key-label>Fibre clusters</span></span><span data-layer="poca"><i class="poca"></i>PoCA</span></div>
           <div class="scene-key" id="layout-key"><span><i class="upper"></i>Upper panel</span><span><i class="lower"></i>Lower panel</span><span><i class="roi"></i>Region of interest (ROI)</span><span><i class="exclusion"></i>Exclusion</span></div>
         </section>
         <div id="selection-strip" hidden></div>
-        <div id="event-transport" class="mobile-event-transport" hidden aria-label="Event playback"></div>
+        <div id="event-transport" class="mobile-event-transport" role="group" hidden aria-label="Event playback"></div>
         <div class="scene-controls">
           <label><input type="checkbox" id="coverage" checked> Pair coverage</label>
           <label><input type="checkbox" id="clearance" checked> Clearance envelopes</label>
@@ -113,7 +113,7 @@
           <div class="summary-actions"><button type="button" id="see-events">Inspect events</button><button type="button" id="see-rates">View exposure</button></div>
         </section>
       </div>
-      <aside class="inspector" id="workspace-inspector" aria-label="Layout editor"><div id="editor"></div><div id="events" hidden></div></aside>
+      <section class="inspector" id="workspace-inspector" aria-label="Layout editor"><div id="editor"></div><div id="events" hidden></div></section>
     </div>
   </section>
   <section id="exposure-page" aria-labelledby="exposure-tab" hidden><p id="forecast-revision"></p><div id="exposure"></div></section>
