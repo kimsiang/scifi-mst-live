@@ -307,24 +307,4 @@ export function estimate(plan) {
   return { pairs, summedHz, summedRoiHz };
 }
 
-// Separating axes of a rectangle with yaw and an axis-aligned site box. Include panel
-// thickness and treat boundary contact as an encroachment; exclusion zones are advisory.
-export function collisions(plan) {
-  const conflicts = [];
-  const exclusions = plan.zones.filter(zone => zone.kind === 'exclusion');
-  for (const panel of plan.panels.map(panelGeometry)) {
-    const pc = Math.abs(panel.c);
-    const ps = Math.abs(panel.s);
-    for (const zone of exclusions) {
-      if (Math.abs(panel.z - zone.z) > (panel.t + zone.h) / 2) continue;
-      const dx = zone.x - panel.x;
-      const dy = zone.y - panel.y;
-      if (2 * Math.abs(dx) > zone.w + pc * panel.w + ps * panel.d) continue;
-      if (2 * Math.abs(dy) > zone.d + ps * panel.w + pc * panel.d) continue;
-      if (2 * Math.abs(dx * panel.c + dy * panel.s) > panel.w + pc * zone.w + ps * zone.d) continue;
-      if (2 * Math.abs(dy * panel.c - dx * panel.s) > panel.d + ps * zone.w + pc * zone.d) continue;
-      conflicts.push({ panelId: panel.id, zoneId: zone.id });
-    }
-  }
-  return conflicts;
-}
+export { collisions } from './clearance.js';

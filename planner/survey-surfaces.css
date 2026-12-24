@@ -84,6 +84,9 @@
 .scene-controls { padding: 7px 1px; font-size: .875rem; }
 .scene-controls label { min-height: 32px; }
 #conflicts { background: #fff5e4; border-color: #b87b28; color: #764709; }
+#workspace-content #conflicts { margin: 10px 0 0; overflow-wrap: anywhere; max-height: 24vh; overflow: auto; }
+#workspace-content #conflicts button { font-weight: 650; min-height: 34px; }
+.scene-controls { flex-wrap: wrap; }
 .scene-summary {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr)) auto;

@@ -78,3 +78,4 @@ The tests cover registered CAD assemblies, finite-area numerical reference calcu
 ## Verified revisions
 
 - **v2.1** — Adaptive ROI integration and error reporting, forecast validation, reinforcement containment, fibre pitch consistency and cancellable reconstruction updates. Image arrays use a 64 MiB budget. Oversized grids use the smallest fitting coarser integer voxel with visible feedback. Legacy layouts with incompatible reinforcement remain available for geometric inspection.
+- **v2.2** — Linked arm spacing follows the detector coordinates. Clearance checks cover the whole stack, per-face allowances, detector overlaps and exclusion volumes. Drawings distinguish projected and spatial lengths, list off-section dimensions, preserve section edits and require a draft override for clipped exports. Verify actual frames and cable routes against measured allowances.

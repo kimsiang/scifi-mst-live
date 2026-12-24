@@ -1,5 +1,6 @@
 import { defaultPlan, fromLiveGeometry, makeId, overlayInstrumentSetup, validatePlan } from './model.js';
 import { collisions, estimate } from './physics.js';
+import { clearanceEnvelope } from './clearance.js';
 import { createScene } from './scene.js';
 import { createEditor } from './editor.js';
 import { createDrawing } from './drawing.js';
@@ -76,6 +77,7 @@ let page = 'layout';
 let pickMode = null;
 let firstPoint = null;
 let pairResult = null;
+let overlaps = false;
 let lastKey = '';
 let sequence = 0;
 let pending = null;
@@ -167,7 +169,8 @@ function picked({x,y,z}) {
       // Position the lower face of an upper-arm panel on the picked surface.
       // The lower-arm top face touches the surface when mounting underneath it.
       const obj = match.item;
-      const offset = match.group === 'panels' ? (obj.role === 'upper' ? obj.t/2 : -obj.t/2) : 0;
+      const offset = match.group === 'panels'
+        ? (obj.role === 'upper' ? 1 : -1) * clearanceEnvelope(obj,plan).t / 2 : 0;
       move(obj.id,{x:p[0],y:p[1],z:p[2]+offset});
     }
     return;
@@ -295,6 +298,7 @@ function renderScene() {
   if (!inspecting && page !== 'layout') return;
   const {event,layers,pair} = eventFrame;
   scene.render(plan,{selectedId:inspecting ? null : selectedId, showCoverage:get('coverage').checked,
+    showClearance:get('clearance').checked,
     pickMode:inspecting ? null : pickMode, readOnly:inspecting,
     pairs:inspecting ? (pair ? [pair] : []) : pairResult?.pairs ?? [],
     event:inspecting ? event : null, layers});
@@ -321,16 +325,28 @@ function renderScene() {
 function renderConflicts() {
   const panel = get('conflicts');
   const conflicts = collisions(plan);
+  overlaps = conflicts.some(c => c.otherPanelId);
+  const messages = [];
   panel.hidden = !conflicts.length;
   panel.replaceChildren();
-  for (const {panelId,zoneId} of conflicts) {
+  for (const {panelId,zoneId,otherPanelId} of conflicts) {
     const row = document.createElement('div');
     const b = document.createElement('button');
-    b.textContent = itemFor(panelId).item.name;
-    b.onclick = () => select(panelId);
-    row.append(b,document.createTextNode(' touches or enters '+itemFor(zoneId).item.name+'.'));
+    const first = itemFor(panelId).item.name;
+    const other = itemFor(zoneId ?? otherPanelId).item.name;
+    const detail = first + (otherPanelId ? ' overlaps ' : ' touches or enters ') + other + '.';
+    messages.push(detail);
+    b.textContent = 'Review in Layout';
+    b.setAttribute('aria-label', 'Review ' + first + ' in Layout');
+    b.onclick = () => {
+      showPage('layout');
+      select(panelId);
+      get('scene').querySelector('canvas').focus();
+    };
+    row.append(document.createTextNode(detail + ' '), b);
     panel.append(row);
   }
+  return messages;
 }
 function candidatePairs() {
   if (pairResult) return pairResult.pairs;
@@ -342,10 +358,11 @@ function rateUI() {
   events.update(plan,candidatePairs());
   syncDisplay();
   get('panel-count').textContent = String(plan.panels.length);
-  get('pair-count').textContent = pairResult ? String(pairResult.pairs.length) : '…';
-  get('rate-value').textContent = pairResult ? formatRate.format(pairResult.summedHz)+' Hz' : '…';
+  get('pair-count').textContent = String(candidatePairs().length);
+  get('rate-value').textContent = overlaps ? 'On hold' : pairResult ? formatRate.format(pairResult.summedHz)+' Hz' : '…';
   if (page === 'exposure') {
     pendingText.hidden = Boolean(pairResult);
+    pendingText.textContent = overlaps ? 'Resolve the detector overlap in Layout to calculate exposure.' : 'Calculating geometric acceptance…';
     get('exposure').hidden = !pairResult;
     if (pairResult) exposure.render(plan,pairResult);
   }
@@ -371,6 +388,14 @@ function pump() {
   }
 }
 function updateRates() {
+  if (overlaps) {
+    // Discard results in flight so an old valid total cannot reappear.
+    sequence++;
+    lastKey = '';
+    pairResult = pending = null;
+    rateUI();
+    return;
+  }
   const { intensity, efficiency, transmission } = plan.settings;
   const input = {panels:plan.panels,zones:plan.zones,settings:{intensity,efficiency,transmission}};
   const key = JSON.stringify(input);
@@ -399,8 +424,8 @@ function render() {
     editor.render(plan,selectedId);
     editorPlan = plan;
   }
-  if (page === 'layout') renderConflicts();
-  if (page === 'drawing') drawing.render(plan);
+  const conflicts = renderConflicts();
+  if (page === 'drawing') drawing.render(plan,conflicts);
   updateRates();
 }
 function showPage(next, recordNavigation = true) {
@@ -427,7 +452,6 @@ function showPage(next, recordNavigation = true) {
   get('event-key').hidden = next !== 'events';
   get('event-transport').hidden = next !== 'events';
   get('see-events').hidden = next === 'events';
-  if (next !== 'layout') get('conflicts').hidden = true;
   if (next !== 'events') events.setActive(false);
   render();
 }
@@ -442,6 +466,7 @@ get('fit').onclick = () => {scene.reset(); setCamera('orbit');};
 get('minus').onclick = () => scene.zoom(1/1.22);
 get('plus').onclick = () => scene.zoom(1.22);
 get('coverage').onchange = renderScene;
+get('clearance').onchange = renderScene;
 get('see-events').onclick = () => {
   const pairs = candidatePairs();
   openEvents(pairs.find(p=>p.upperId===selectedId || p.lowerId===selectedId));
@@ -465,13 +490,19 @@ get('undo').onclick = () => {
   ({plan,selectedId} = history.pop());
   cancelPick(); message(''); autosave(); render();
 };
+function replaceSurvey(next) {
+  if (drawing.sectionPending() && !confirm('Discard the unapplied section coordinates and replace the survey?')) return false;
+  if (!apply(next,next.panels[0]?.id ?? null)) return false;
+  drawing.reset();
+  scene.reset();
+  showPage('layout');
+  events.reset();
+  return true;
+}
 get('new-plan').onclick = () => {
   const empty = {version:1, name:'Untitled survey', panels:[], parts:[], zones:[], measurements:[],
     settings:{intensity:70, efficiency:1, transmission:1, days:1}, drawing:{section:[[-500,0],[500,0]],northDeg:0}};
-  if (apply(empty,null)) {
-    scene.reset();
-    showPage('layout');
-    events.reset();
+  if (replaceSurvey(empty)) {
     fileMenu.open = true;
     get('plan-name').focus();
     get('plan-name').select();
@@ -486,10 +517,7 @@ get('plan-file').onchange = async event => {
   try {
     if (file.size > 16*1024*1024) throw Error('Plan file exceeds 16 MiB.');
     const replacement = validatePlan(JSON.parse(await file.text()));
-    if (apply(replacement,replacement.panels[0]?.id)) {
-      scene.reset();
-      showPage('layout');
-      events.reset();
+    if (replaceSurvey(replacement)) {
       message('Opened '+file.name+'.');
     }
   } catch (error) { message('Could not open plan. '+error.message,true); }
@@ -506,8 +534,8 @@ get('save-plan').onclick = () => {
 };
 get('use-live').onclick = () => {
   if (!livePlan) return;
-  if (apply(livePlan,livePlan.panels[0]?.id)) {
-    livePlan = null; get('offered-setup').hidden = true; scene.reset(); showPage('layout'); events.reset();
+  if (replaceSurvey(livePlan)) {
+    livePlan = null; get('offered-setup').hidden = true;
     message('Loaded the active telescope. Undo edit restores your previous layout.');
   }
 };

@@ -1,4 +1,5 @@
 import { importMeshes, makeId, LIMITS } from './model.js';
+import { clearanceEnvelope, placeNewPanel } from './clearance.js';
 
 const GROUPS = [
   ['panels', 'Detectors'], ['zones', 'Scan volumes'],
@@ -118,6 +119,17 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
     const [group, selected] = locate();
     if (selected) change(group, plan[group].map(obj => obj.id === selected.id ? { ...obj, ...update } : obj), selected.id);
   }
+  function appendObject(group, item) {
+    if (group === 'panels') {
+      delete item.controlUnitId;
+      item = placeNewPanel(item, plan, LIMITS.coordinate);
+      if (!item) {
+        onMessage('No free detector position found at this elevation. Move a detector or review the exclusions.');
+        return false;
+      }
+    }
+    return change(group, [...plan[group], item], item.id);
+  }
   function addObject(type) {
     const part = plan.parts[0];
     const center = { x: part?.x ?? 0, y: part?.y ?? 0, z: part?.z ?? 0 };
@@ -125,10 +137,10 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
     if (['upper', 'lower'].includes(type)) {
       group = 'panels';
       const prior = plan.panels.find(p => p.role === type);
-      const size = prior || plan.panels[0];
-      const z = center.z + (type === 'upper' ? 1 : -1) * ((part?.h ?? 250) / 2 + 100);
-      obj = { x: prior ? prior.x + prior.w + 20 : center.x, y: prior?.y ?? center.y, z: prior?.z ?? z,
-        w: size?.w ?? 500, d: size?.d ?? 500, t: size?.t ?? 4, yaw: prior?.yaw ?? 0, role: type,
+      const template = prior || plan.panels[0] || {w: 500, d: 500, t: 4, yaw: 0};
+      const halfDepth = clearanceEnvelope(template, plan).t / 2;
+      const z = center.z + (type === 'upper' ? 1 : -1) * ((part?.h ?? 250) / 2 + 100 + halfDepth);
+      obj = { ...template, x: prior?.x ?? center.x, y: prior?.y ?? center.y, z: prior?.z ?? z, role: type,
         name: distinctName(plan.panels, type === 'upper' ? 'Upper detector' : 'Lower detector') };
     } else if (['roi', 'exclusion'].includes(type)) {
       group = 'zones';
@@ -143,7 +155,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
       obj = { a, b: [a[0] + 100, a[1], a[2]], axis: 'free', name: distinctName(plan.measurements, 'Dimension') };
     }
     obj.id = makeId(group);
-    if (change(group, [...plan[group], obj], obj.id)) {
+    if (appendObject(group, obj)) {
       setPanel(null);
       form.querySelector('input')?.focus({ preventScroll: true });
     }
@@ -234,7 +246,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
       if (opts.options) for (const [k, v] of opts.options) field.append(option(k, v));
       else if (opts.number) {
         field.type = 'number'; field.step = 'any'; field.required = true;
-        field.min = opts.positive ? '0' : String(-LIMITS.coordinate);
+        field.min = opts.positive || opts.nonnegative ? '0' : String(-LIMITS.coordinate);
         field.max = String(LIMITS.coordinate);
         if (opts.angle) { field.removeAttribute('min'); field.removeAttribute('max'); }
       } else { field.type = 'text'; field.maxLength = LIMITS.text; field.required = !opts.optional; }
@@ -271,11 +283,15 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
     if (group === 'zones') form.append(prop('kind', 'Volume purpose', { options: [['roi', 'Region of interest'], ['exclusion', 'Exclusion zone']] }));
     if (group === 'parts') form.append(prop('material', 'Material label'));
     if (group === 'measurements') {
+      if (obj.panelIds) {
+        form.append(el('p','edi-hint','Linked to detector positions. Detach to edit the endpoints independently.'),
+          button('Detach dimension', () => patchSelected({panelIds:null}), 'measurements'));
+      }
       form.append(prop('axis', 'Measure along', { options: [['free', '3D distance'], ['x', 'X axis'], ['y', 'Y axis'], ['z', 'Z axis']] }));
       for (const key of ['a', 'b']) {
         const point = key.toUpperCase();
         line(`Point ${point} (mm)`, AXES.map((axis, i) => input(axis.toUpperCase(), item => item[key][i],
-          (value, cur) => ({ [key]: cur[key].map((old, n) => n === i ? value : old) }), { number: true, fullLabel: `Point ${point}, ${axis.toUpperCase()} (mm)` })));
+          (value, cur) => ({ [key]: cur[key].map((old, n) => n === i ? value : old) }), { number: true, readOnly: !!obj.panelIds, fullLabel: `Point ${point}, ${axis.toUpperCase()} (mm)` })));
       }
       const value = el('output', 'edi-distance');
       bindings.push(item => { value.textContent = `Distance  ${lengthOf(item).toLocaleString(undefined, { maximumFractionDigits: 2 })} mm`; });
@@ -286,7 +302,17 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
       line(obj.vertices ? 'Mesh bounds (mm)' : group === 'panels' ? 'Panel dimensions (mm)' : 'Dimensions (mm)',
         [['w', 'Width'], ['d', 'Depth'], [thickness, group === 'panels' ? 'Thickness' : 'Height']].map(([key, label]) =>
           prop(key, label, { number: true, positive: true, readOnly: !!obj.vertices, fullLabel: `${label} (mm)` })));
-      if (group === 'panels') form.append(prop('yaw', 'Rotation about Z (°)', { number: true, angle: true }));
+      if (group === 'panels') {
+        const envelope = el('output', 'edi-distance');
+        bindings.push(item => {
+          const box = clearanceEnvelope(item, plan);
+          const size = [box.w, box.d, box.t].map(n => +n.toFixed(3));
+          envelope.textContent = 'Clearance envelope  ' + size.join(' × ') + ' mm';
+        });
+        form.append(prop('yaw', 'Rotation about Z (°)', { number: true, angle: true }),
+          input('Clearance margin per face (mm)', item => item.margin ?? 0, margin => ({margin}), {number:true, nonnegative:true}),
+          envelope, el('p', 'edi-hint', 'Dashed outlines include the detector stack. Enter measured allowances for frames, electronics and cables.'));
+      }
       form.append(button('Place in scene', () => onPick('place'), 'place'));
     }
     const actions = el('div', 'edi-actions');
@@ -297,25 +323,28 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
     const [group, obj] = locate();
     if (!obj) return;
     const copy = { ...obj, id: makeId(group), name: distinctName(plan[group], `${obj.name.slice(0, 87)} copy`) };
-    if (group === 'panels') delete copy.controlUnitId;
     if (group === 'measurements') {
+      copy.panelIds = null;
       copy.a = obj.a.map((v, i) => i === 0 ? v + 20 : v);
       copy.b = obj.b.map((v, i) => i === 0 ? v + 20 : v);
-    } else copy.x += Math.max(10, Math.round(obj.w * .15));
-    change(group, [...plan[group], copy], copy.id);
+    } else if (group !== 'panels') copy.x += Math.max(10, Math.round(obj.w * .15));
+    appendObject(group, copy);
   }
   function remove() {
     const [group, obj] = locate();
     if (!obj) return;
     const remaining = plan[group].filter(item => item.id !== obj.id);
-    const next = remaining[0] || GROUPS.flatMap(([key]) => key === group ? [] : plan[key])[0];
-    change(group, remaining, next?.id ?? null);
+    const linked = plan.measurements.filter(m => m.panelIds?.includes(obj.id));
+    const next = remaining[0] || GROUPS.flatMap(([key]) => key === group ? [] : plan[key]).find(item => !linked.includes(item));
+    if (change(group, remaining, next?.id ?? null) && linked.length) {
+      onMessage('Removed ' + obj.name + ' and linked dimensions (' + linked.length + ').');
+    }
   }
   function render(nextPlan, id) {
     plan = nextPlan; selection = id;
     listObjects();
     const [group, selected] = locate();
-    const key = selected ? `${group}:${selected.id}:${typeOf(group, selected)[0]}` : '';
+    const key = selected ? `${group}:${selected.id}:${typeOf(group, selected)[0]}:${!!selected.panelIds}` : '';
     if (key !== formKey) {
       formKey = key; bindings = []; form.replaceChildren();
       if (selected) inspector(group, selected);

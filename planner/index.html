@@ -55,6 +55,7 @@
 <main id="workspace-content" tabindex="-1">
   <div id="offered-setup" class="offer" hidden><span>Your saved draft is open. A detector layout is also available from the event display.</span><button id="use-live" type="button">Use live geometry</button><button id="dismiss-live" type="button">Dismiss</button></div>
   <div class="notice" id="message" role="status" hidden></div>
+  <div id="conflicts" role="status" hidden></div>
   <section class="intro" aria-labelledby="title">
     <div><h1 id="title">Deployment layout</h1><p id="view-description">Position detector arms, structures and inspection regions in survey coordinates.</p></div>
   </section>
@@ -80,8 +81,11 @@
           <div class="scene-key" id="layout-key"><span><i class="upper"></i>Upper panel</span><span><i class="lower"></i>Lower panel</span><span><i class="roi"></i>Region of interest</span><span><i class="exclusion"></i>Exclusion</span></div>
         </section>
         <div id="event-transport" class="mobile-event-transport" hidden aria-label="Event playback"></div>
-        <div class="scene-controls"><label><input type="checkbox" id="coverage" checked> Show pair coverage</label><span>Drag the background to orbit.</span></div>
-        <div id="conflicts" role="status" hidden></div>
+        <div class="scene-controls">
+          <label><input type="checkbox" id="coverage" checked> Pair coverage</label>
+          <label><input type="checkbox" id="clearance" checked> Clearance envelopes</label>
+          <span>Drag to orbit.</span>
+        </div>
         <section id="summary" class="scene-summary" aria-label="Layout estimates">
           <div><span>Detector panels</span><b id="panel-count">–</b></div>
           <div><span>Upper–lower pairs</span><b id="pair-count">–</b></div>

@@ -1,6 +1,7 @@
 // Orthographic, Z-up survey viewer. Model coordinates are in millimetres.
 // The same projection drives rendering, hit testing, placement and dragging.
 import { buildHardwareView } from './hardware-render.js';
+import { clearanceEnvelope } from './clearance.js';
 
 const PI = Math.PI, RAD = PI / 180;
 const ISO = { az: -57 * RAD, el: 25 * RAD };
@@ -128,7 +129,10 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
       objectGeometry.push({ obj, kind, vertices, faces: mesh ? obj.faces : FACES, mesh: !!mesh });
     }
     for (const obj of plan.parts) add(obj, 'part');
-    for (const obj of plan.panels) add(obj, obj.role);
+    for (const obj of plan.panels) {
+      add(obj, obj.role);
+      if (view.showClearance) boxVertices(clearanceEnvelope(obj, plan)).forEach(extend);
+    }
     for (const obj of plan.zones) add(obj, obj.kind);
     for (const measure of plan.measurements) { extend(measure.a); extend(measure.b); }
     if (!Number.isFinite(low[0])) { low.fill(-250); high.fill(250); }
@@ -252,16 +256,23 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
           selected ? '#f0f6ff' : '#8ba5b7c9', selected ? 1.9 : 1);
       }
     }
-    // Keep the boundaries of an ROI legible inside a semi-transparent slab.
-    // Each edge is drawn once, including the rear edges of its volume.
-    for (const shape of objectGeometry.filter(s => s.kind === 'roi')) {
-      const v = shape.vertices.map(frame.project);
-      const color = !view.readOnly && shape.obj.id === view.selectedId ? '#ffe6a5' : '#f8bb67';
+    function outline(vertices, color) {
+      const v = vertices.map(frame.project);
       for (let i = 0; i < 4; i++) {
         line(v[i], v[(i + 1) % 4], color, 1, [3, 3]);
         line(v[4 + i], v[4 + (i + 1) % 4], color, 1, [3, 3]);
         line(v[i], v[4 + i], color, 1, [3, 3]);
       }
+    }
+    if (view.showClearance) {
+      for (const {obj} of detectorLabels) {
+        const box = clearanceEnvelope(obj, plan);
+        if (box.t > obj.t || box.w > obj.w) outline(boxVertices(box), PALETTE[obj.role][2] + '99');
+      }
+    }
+    for (const shape of objectGeometry.filter(s => s.kind === 'roi')) {
+      const selected = !view.readOnly && shape.obj.id === view.selectedId;
+      outline(shape.vertices, selected ? '#ffe6a5' : '#f8bb67');
     }
     pickFaces = faces;
     return detectorLabels;
@@ -393,7 +404,7 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineJoin = 'round';
     frame = makeFrame(camera, center, boundsCorners, width, height, zoomLevel, hardware);
     const key = view.readOnly ? [width, height, dpr, camera.az, camera.el, zoomLevel,
-      view.selectedId, view.showCoverage && (view.pairs || []).map(p => p.upperId + '/' + p.lowerId).join(',')].join('|') : null;
+      view.selectedId, view.showClearance, view.showCoverage && (view.pairs || []).map(p => p.upperId + '/' + p.lowerId).join(',')].join('|') : null;
     if (sceneCache && key !== null && key === sceneKey) {
       ctx.drawImage(sceneCache, 0, 0, width, height);
     } else {
@@ -551,7 +562,8 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
         canvas.setAttribute('aria-label', options.readOnly ? eventHelp : surveyHelp);
       }
       const rebuild = !options.readOnly || plan !== next || !boundsCorners ||
-        options.hardware !== view.hardware || options.readOnly !== view.readOnly || options.slabMode !== view.slabMode;
+        options.hardware !== view.hardware || options.readOnly !== view.readOnly || options.slabMode !== view.slabMode ||
+        options.showClearance !== view.showClearance;
       plan = next; view = options;
       if (rebuild) buildGeometry();
       requestPaint();

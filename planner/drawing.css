@@ -6,7 +6,7 @@
 .field-drawing select{min-width:5rem}
 .field-drawing button{cursor:pointer;line-height:1.2}
 .field-drawing button:hover,.field-drawing select:hover{border-color:#0b677c;background:#f2f8f9}
-.field-drawing button:disabled{opacity:.6;cursor:wait}
+.field-drawing button:disabled{opacity:.6;cursor:not-allowed}
 .field-drawing button[data-act="print"]{background:#19475b;color:#fff;border-color:#19475b}
 .field-drawing :is(select,button,input,summary):focus-visible{outline:3px solid #087c89;outline-offset:2px}
 .field-drawing .fd-details{border-block:1px solid #c6d3da;margin:.9rem 0;color:#243d50}
@@ -34,3 +34,10 @@
 .field-drawing .fd-sheet{overflow:auto;max-height:85vh}
 .field-drawing .fd-sheet svg{width:calc(100% * var(--fd-zoom,1));max-width:none}
 .field-drawing .fd-sheet:focus-visible{outline:3px solid #087c89}
+.field-drawing .fd-sheet svg+svg{margin-top:1rem}
+.field-drawing .fd-warn:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:.5rem .7rem}
+.field-drawing .fd-warn label{display:flex;align-items:center;gap:.35rem;min-height:2.75rem}
+.field-drawing .fd-print-guide,.field-drawing .fd-pending,.field-drawing .fd-draft{font-size:.875rem;line-height:1.45;margin:.75rem 0}
+.field-drawing .fd-print-guide{color:var(--slate,#41566c)}
+.field-drawing .fd-pending,.field-drawing .fd-draft{background:#fff5e4;color:#764709;padding:.65rem}
+.field-drawing .fd-pending button{display:block;margin-top:.5rem}
