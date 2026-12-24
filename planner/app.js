@@ -1,4 +1,5 @@
 import { defaultPlan, fromLiveGeometry, makeId, overlayInstrumentSetup, validatePlan } from './model.js';
+import { createStore, issueFor } from './storage.js';
 import { collisions, estimate } from './physics.js';
 import { clearanceEnvelope } from './clearance.js';
 import { createScene } from './scene.js';
@@ -9,7 +10,9 @@ import { createEvents } from './events.js';
 import { createLiveDisplay } from './live-display.js';
 
 const get = id => document.getElementById(id);
-const draftKey = 'scifi.planner.draft.v1';
+const store = createStore();
+let saveFailure = null;
+let instrumentEdited = false;
 const groups = ['panels','parts','zones','measurements'];
 const history = [];
 const notice = get('message');
@@ -36,16 +39,18 @@ document.querySelector('.skip-link').addEventListener('click', e => {
   get('workspace-content').focus();
 });
 function message(text, error = false) {
-  notice.textContent = text;
+  const last = history.at(-1);
+  notice.querySelector('span').textContent = text;
+  get('undo-last').hidden = !last || error;
+  get('undo-last').textContent = last ? 'Undo ' + last.action : '';
   notice.dataset.error = String(error);
   notice.hidden = !text;
 }
 function readDraft() {
   try {
-    const saved = localStorage.getItem(draftKey);
-    return saved ? validatePlan(JSON.parse(saved)) : null;
-  } catch {
-    message('The browser draft could not be opened. You can open a previously saved plan file.', true);
+    return store.load();
+  } catch (error) {
+    saveFailure = error;
     return null;
   }
 }
@@ -64,6 +69,8 @@ function getLivePlan() {
 const draft = readDraft();
 let livePlan = getLivePlan();
 let plan = draft || livePlan || defaultPlan();
+const initialWrite = !plan.issue;
+if (initialWrite) plan = {...plan,issue:issueFor()};
 if (livePlan && !draft) {
   message('Loaded the active slab and tracker geometry from the event display.');
   livePlan = null;
@@ -84,7 +91,6 @@ let pending = null;
 let inFlight = false;
 let worker;
 let editorPlan = null;
-let lastSaved = '';
 let eventFrame = {event:null,layers:{},pair:null};
 let preferredDisplay = 'instrument';
 let nativeVisible = false;
@@ -101,15 +107,62 @@ pendingText.className = 'notice';
 pendingText.textContent = 'Calculating geometric acceptance…';
 get('exposure').before(pendingText);
 
-function autosave() {
+function storageStatus(error) {
+  saveFailure = error;
+  const warning = get('storage-warning');
+  warning.hidden = !error;
+  warning.querySelector('span').textContent = error?.code === 'conflict'
+    ? 'This revision differs from the local survey. Save your work as a separate copy.'
+    : 'Local storage is unavailable or full. Download this survey before leaving.';
+  get('draft-state').textContent = error ? 'Local save pending' : 'Saved on this device';
+}
+function autosave(previousIssue = null) {
+  if (previousIssue && saveFailure) return;
   try {
-    const json = JSON.stringify(plan);
-    if (json !== lastSaved) localStorage.setItem(draftKey, json);
-    lastSaved = json;
-    get('draft-state').textContent = 'Saved on this device';
-  } catch {
-    get('draft-state').textContent = 'Use Save plan to keep changes';
+    store.write(plan,previousIssue);
+    storageStatus(null);
+  } catch (error) {
+    storageStatus(error);
   }
+}
+function asCopy(source) {
+  return {...source,issue:issueFor(null,{datum:source.issue.datum})};
+}
+function allowChange() {
+  if (!live.pending()) return true;
+  get('review-setup').focus();
+  return false;
+}
+function drawingBlock() {
+  if (instrumentEdited) return 'Apply or discard the edited instrument before exporting.';
+  if (saveFailure?.code === 'conflict') return 'Resolve the local revision conflict before exporting.';
+  return '';
+}
+function syncPending() {
+  const pending = drawing.sectionPending();
+  get('save-plan').disabled = get('download-plan').disabled = pending || instrumentEdited;
+  get('live-pair').disabled = instrumentEdited;
+  get('exposure').querySelectorAll('.exp-input,.exp-presets button').forEach(control=>{
+    control.disabled = instrumentEdited;
+  });
+  get('review-plan').disabled = pending || instrumentEdited || Boolean(saveFailure) || collisions(plan).length > 0;
+  get('edited-setup').hidden = !instrumentEdited;
+  get('edited-setup').querySelector('span').textContent =
+    'Edited instrument · Applied survey R' + plan.issue.revision + ' still supplies the forecast and drawing.';
+  get('save-plan').title = pending ? 'Apply or discard the section in Field drawing.' : drawingBlock();
+}
+function describeChange(next) {
+  if (next.name !== plan.name) return 'rename';
+  if (next.settings !== plan.settings) return 'forecast edit';
+  if (next.drawing !== plan.drawing) return 'drawing edit';
+  for (const group of groups) {
+    if (next[group] === plan[group]) continue;
+    const delta = next[group].length - plan[group].length;
+    if (delta > 0) return group === 'parts' ? 'structure import' : 'addition';
+    if (delta < 0) return 'removal';
+    return group === 'panels' ? 'detector edit' : 'geometry edit';
+  }
+  return 'edit';
 }
 function itemFor(id) {
   for (const group of groups) {
@@ -118,17 +171,21 @@ function itemFor(id) {
   }
   return null;
 }
-function apply(next, selection = selectedId) {
+function apply(next, selection = selectedId, options = {}) {
+  if (!options.instrument && !options.sheet && !allowChange()) return false;
   try {
-    const checked = validatePlan(next);
-    history.push({plan,selectedId});
+    const action = options.action ?? describeChange(next);
+    const previous = plan.issue;
+    const issue = options.replace ? next.issue ?? issueFor() : issueFor(previous,options.issue);
+    const checked = validatePlan({...next,issue});
+    history.push({plan,selectedId,action,replace:Boolean(options.replace)});
     if (history.length > 12) history.shift();
     plan = checked;
     selectedId = itemFor(selection) ? selection : null;
     pickMode = null;
     firstPoint = null;
-    message('');
-    autosave();
+    autosave(options.replace ? null : previous);
+    message('Applied survey R' + issue.revision + ' · ' + issue.state);
     render();
     return true;
   } catch (error) {
@@ -195,13 +252,16 @@ function picked({x,y,z}) {
 }
 const scene = createScene(get('scene'),{onSelect:select,onMove:move,onPick:picked});
 const editor = createEditor(get('editor'),{onChange:apply,onSelect:select,onPick:pick,onMessage:text=>message(text)});
-const drawing = createDrawing(get('drawing'),{onChange:patch=>apply({...plan,drawing:{...plan.drawing,...patch}}),onPick:pick});
+const drawing = createDrawing(get('drawing'),{
+  onChange:patch=>apply({...plan,drawing:{...plan.drawing,...patch}},selectedId,{sheet:true}),
+  onPick:pick, onPending:()=>syncPending()
+});
 const exposure = createExposure(get('exposure'),{
   onSettings:patch=>apply({...plan,settings:{...plan.settings,...patch}}),
   onInspectPair:(upperId,lowerId)=>openEvents({upperId,lowerId})
 });
 const events = createEvents(get('events'),{
-  transportHost:get('event-transport'),
+  transportHost:get('event-transport'), allowPairChange:allowChange,
   onFrame(event,layers,pair) {
     const old = eventFrame.pair;
     eventFrame = {event,layers,pair};
@@ -230,6 +290,7 @@ const events = createEvents(get('events'),{
   }
 });
 function openEvents(pair) {
+  if (pair && !allowChange()) return;
   if (pair) events.preparePair(pair.upperId,pair.lowerId);
   showPage('events');
   get('events-tab').focus();
@@ -237,13 +298,29 @@ function openEvents(pair) {
 const live = createLiveDisplay({
   host:get('live-display'), status:get('live-status'), applyButton:get('apply-live-setup'),
   describe:() => events.describeInstrument(),
+  onError:text=>message(text,true),
+  onPending(edited) {
+    instrumentEdited = edited;
+    syncPending();
+    if (page === 'drawing') drawing.render(plan,renderConflicts(),drawingBlock());
+  },
   onEvent:(event,pair) => events.adoptInstrumentEvent(event,pair),
   onApply(pair,origin,setup) {
     const updated = overlayInstrumentSetup(plan,pair.upperId,pair.lowerId,setup,origin);
-    if (!apply(updated,pair.upperId)) throw Error('Could not apply the instrument geometry.');
-    message('Applied the instrument settings to the survey. Undo edit is available in Layout.');
+    if (!apply(updated,pair.upperId,{action:'instrument setup',instrument:true})) throw Error('Could not apply the instrument geometry.');
+    message('Applied the instrument settings to survey R' + plan.issue.revision + '.');
   }
 });
+get('review-setup').onclick = () => {
+  preferredDisplay = 'instrument';
+  showPage('events');
+  get('live-frame')?.focus();
+};
+get('discard-setup').onclick = () => {
+  live.discard();
+  syncDisplay();
+  message('Restored the applied survey settings.');
+};
 function chooseDisplay(mode) {
   preferredDisplay = mode;
   syncDisplay();
@@ -251,6 +328,10 @@ function chooseDisplay(mode) {
 get('instrument-mode').onclick = () => chooseDisplay('instrument');
 get('survey-mode').onclick = () => chooseDisplay('survey');
 get('live-pair').onchange = e => {
+  if (!allowChange()) {
+    showPairSelector(events.currentPair);
+    return;
+  }
   events.preparePair(...JSON.parse(e.target.value));
   syncDisplay();
 };
@@ -287,7 +368,7 @@ function syncDisplay() {
     showPairSelector(context.pair);
     live.show(context);
   } else {
-    if (viewingEvents && !available) live.discard(); else live.hide();
+    if (viewingEvents && !available && !live.pending()) live.discard(); else live.hide();
     events.setActive(viewingEvents);
   }
 }
@@ -365,6 +446,7 @@ function rateUI() {
     pendingText.textContent = overlaps ? 'Resolve the detector overlap in Layout to calculate exposure.' : 'Calculating geometric acceptance…';
     get('exposure').hidden = !pairResult;
     if (pairResult) exposure.render(plan,pairResult);
+    syncPending();
   }
   renderScene();
 }
@@ -417,7 +499,12 @@ try {
 
 function render() {
   get('plan-name').value = plan.name;
-  get('survey-label').textContent = plan.name;
+  const {id,revision,datum,state,date} = plan.issue;
+  get('survey-label').textContent = plan.name + ' · R' + revision;
+  get('datum').value = datum;
+  get('issue-details').textContent = id + ' · R' + revision + ' · ' + state + ' · ' + date;
+  get('forecast-revision').textContent = 'Applied survey · ' + plan.name + ' · ' + id + ' · R' + revision;
+  get('review-plan').textContent = state === 'reviewed' ? 'Return to draft' : 'Mark reviewed';
   fileTrigger.setAttribute('aria-label','Survey file: '+plan.name);
   get('undo').disabled = !history.length;
   if (editorPlan !== plan || page === 'layout') {
@@ -425,7 +512,8 @@ function render() {
     editorPlan = plan;
   }
   const conflicts = renderConflicts();
-  if (page === 'drawing') drawing.render(plan,conflicts);
+  if (page === 'drawing') drawing.render(plan,conflicts,drawingBlock());
+  syncPending();
   updateRates();
 }
 function showPage(next, recordNavigation = true) {
@@ -485,15 +573,49 @@ get('plan-name').onkeydown = e => {
 get('plan-name').onchange = event => {
   if (event.target.value.trim() !== plan.name && !apply({...plan,name:event.target.value})) event.target.value = plan.name;
 };
-get('undo').onclick = () => {
-  if (!history.length) return;
-  ({plan,selectedId} = history.pop());
-  cancelPick(); message(''); autosave(); render();
+function undo() {
+  if (!history.length || !allowChange()) return;
+  const last = history.at(-1);
+  if (last.replace && !canReplace()) return;
+  const previous = plan.issue;
+  history.pop();
+  selectedId = last.selectedId;
+  // Edits always advance the local revision, including a reversal.
+  plan = last.replace ? last.plan : {...last.plan,issue:issueFor(previous,{datum:last.plan.issue.datum})};
+  autosave(last.replace ? null : previous);
+  cancelPick();
+  message('Restored ' + plan.name + ' · R' + plan.issue.revision + '.');
+  render();
+}
+get('undo').onclick = get('undo-last').onclick = undo;
+document.addEventListener('keydown',e=>{
+  if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'z') return;
+  if (e.target.isContentEditable || e.target.closest('input,textarea,select')) return;
+  e.preventDefault();
+  undo();
+});
+get('datum').onchange = e => {
+  const datum = e.target.value.trim();
+  if (datum === plan.issue.datum || !apply(plan,selectedId,{action:'datum change',issue:{datum}})) {
+    e.target.value = plan.issue.datum;
+  }
 };
-function replaceSurvey(next) {
-  if (drawing.sectionPending() && !confirm('Discard the unapplied section coordinates and replace the survey?')) return false;
-  if (!apply(next,next.panels[0]?.id ?? null)) return false;
+get('review-plan').onclick = () => {
+  const state = plan.issue.state === 'draft' ? 'reviewed' : 'draft';
+  if (state === 'reviewed' && !confirm('Mark the current geometry, assumptions and drawing as reviewed? Any further edit starts a new draft.')) return;
+  apply(plan,selectedId,{action:'review status',issue:{state}});
+};
+function canReplace() {
+  if (!allowChange()) return false;
+  if (saveFailure && !confirm('This survey has unsaved local changes. Continue without saving them?')) return false;
+  if (drawing.sectionPending() && !confirm('Discard unapplied section coordinates?')) return false;
   drawing.reset();
+  return true;
+}
+function replaceSurvey(next) {
+  if (!canReplace()) return false;
+  if (!apply(next,next.panels[0]?.id ?? null,{replace:true,action:'survey switch'})) return false;
+  live.discard();
   scene.reset();
   showPage('layout');
   events.reset();
@@ -522,11 +644,13 @@ get('plan-file').onchange = async event => {
     }
   } catch (error) { message('Could not open plan. '+error.message,true); }
 };
-get('save-plan').onclick = () => {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(plan,null,2)+'\n'],{type:'application/json'}));
+get('save-plan').onclick = get('download-plan').onclick = () => {
+  if (!allowChange() || drawing.sectionPending()) return;
+  const output = saveFailure?.code === 'conflict' ? asCopy(plan) : plan;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(output,null,2)+'\n'],{type:'application/json'}));
   const link = document.createElement('a');
   link.href = url;
-  link.download = (plan.name.replace(/[^\p{L}\p{N}._-]+/gu,'-').slice(0,90) || 'scifi')+'.plan.json';
+  link.download = (plan.name.replace(/[^\p{L}\p{N}._-]+/gu,'-').slice(0,90) || 'scifi')+'-'+output.issue.id+'-R'+output.issue.revision+'.plan.json';
   document.body.append(link); link.click(); link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),60000);
   closeFileMenu(true);
@@ -540,6 +664,58 @@ get('use-live').onclick = () => {
   }
 };
 get('dismiss-live').onclick = () => {livePlan=null;get('offered-setup').hidden=true;};
-if (!draft && notice.dataset.error !== 'true') autosave();
-else if (draft) get('draft-state').textContent = 'Saved on this device';
+function recentSurveys() {
+  const list = get('recover-list');
+  try {
+    const options = store.list().map(({key,name,issue}) =>
+      new Option(name + ' · R' + issue.revision + ' · ' + issue.id + ' · ' + issue.date,key));
+    list.replaceChildren(...options);
+  } catch (error) {
+    list.replaceChildren();
+    storageStatus(error);
+  }
+  get('recover-plan').disabled = list.disabled = !list.options.length;
+}
+fileMenu.addEventListener('toggle',()=>{ if (fileMenu.open) recentSurveys(); });
+get('recover-plan').onclick = () => {
+  try {
+    const source = store.read(get('recover-list').value);
+    if (replaceSurvey(asCopy(source))) message('Recovered ' + source.name + ' R' + source.issue.revision + ' as a separate survey.');
+  } catch (error) {
+    message('Could not recover that revision. ' + error.message,true);
+    recentSurveys();
+  }
+};
+get('copy-plan').onclick = () => {
+  if (!allowChange()) return;
+  const copy = asCopy(plan);
+  try {
+    store.write(copy);
+    plan = copy;
+    history.length = 0;
+    storageStatus(null);
+    message('Saved a separate local copy.');
+    render();
+  } catch (error) {
+    storageStatus(error);
+  }
+};
+window.addEventListener('storage',event=>{
+  if (saveFailure || (event.key && !event.key.startsWith('scifi.planner.survey.v2.'+plan.issue.id+'.'))) return;
+  try {
+    if (store.isCurrent(plan.issue)) return;
+    storageStatus({code:'conflict'});
+  } catch (error) {
+    storageStatus(error);
+  }
+  syncPending();
+  if (page === 'drawing') drawing.render(plan,renderConflicts(),drawingBlock());
+});
+window.addEventListener('beforeunload',event=>{
+  if (!saveFailure && !live.pending() && !drawing.sectionPending()) return;
+  event.preventDefault();
+  event.returnValue = true;
+});
+if (initialWrite && !saveFailure) autosave();
+else storageStatus(saveFailure);
 showPage(location.hash.slice(1) || 'layout',false);

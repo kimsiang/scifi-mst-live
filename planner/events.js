@@ -74,7 +74,7 @@ function hasFlux(plan) {
     (plan.settings.transmission ?? 1) > 0);
 }
 
-export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onDetail, onMarkROI, transportHost }) {
+export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onDetail, onMarkROI, transportHost, allowPairChange = () => true }) {
   let plan = null, pairs = [], selected = null, pendingPair = null, inspection = null, needsInspection = true;
   let history = [], cursor = -1, sequence = 0, timer = null, active = false;
   const layers = { truth: true, fits: true, hits: true, poca: true };
@@ -314,7 +314,13 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     resetHistory(); inspection = null; needsInspection = true;
     if (active) displayFirst();
   }
-  pairSelect.addEventListener('change', () => selectPair(pairs.find(p => keyOf(p) === pairSelect.value)));
+  pairSelect.addEventListener('change', () => {
+    if (!allowPairChange()) {
+      pairSelect.value = keyOf(selected);
+      return;
+    }
+    selectPair(pairs.find(p => keyOf(p) === pairSelect.value));
+  });
   sources.addEventListener('change', () => { resetHistory(); displayFirst(); });
   function update(nextPlan, nextPairs = []) {
     const oldPlan = plan, oldKey = keyOf(selected), oldRate = selected?.hz;

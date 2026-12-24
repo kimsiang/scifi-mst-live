@@ -209,3 +209,33 @@ footer { max-width: 1664px; margin: 0 auto; padding: 15px 24px; color: #526674; 
 @media print {
   .mast, .modes, .skip-link, footer, .intro, .file-panel { display: none !important; }
 }
+
+.file-panel { max-height: calc(100dvh - 88px); overflow-y: auto; }
+.file-panel > label:not(:first-child), #recover-plan { margin-top: 10px; }
+#datum, #recover-list {
+  width: 100%; min-width: 0; min-height: 40px; padding: 6px 8px;
+  border: 1px solid var(--control-edge); border-radius: 3px;
+  font: inherit; color: var(--ink); background: #fff;
+}
+.issue-controls {
+  margin-top: 15px; border-block: 1px solid var(--line); padding: 12px 0;
+  display: flex; align-items: center; gap: 10px; font-size: .85rem;
+}
+.issue-controls output { flex: 1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.issue-controls button, #recover-plan { font-size: .85rem; min-height: 36px; padding: 6px 9px; }
+#message:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+#message span { overflow-wrap: anywhere; }
+#undo-last {
+  color: var(--blue); font-size: .875rem; text-decoration: underline; background: none;
+  border: 0; padding: 0; min-height: 34px; text-align: left;
+}
+#workspace-content :is(#storage-warning, #edited-setup) {
+  color: #693a0b; background: #fff5df; border-color: #c99941;
+  line-height: 1.4; gap: 4px 10px;
+}
+#forecast-revision { margin: 0 0 12px; font-size: .875rem; color: var(--slate); overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  #workspace-content .offer span { flex-basis: 100%; }
+  #workspace-content .offer button { min-height: 40px; padding-inline: 7px; font-size: .82rem; }
+  #workspace-content .offer, #workspace-content #message { padding: 6px 10px; }
+}

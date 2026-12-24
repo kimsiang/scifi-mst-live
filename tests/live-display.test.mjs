@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLiveDisplay } from '../planner/live-display.js';
 
-function fixture(t) {
+function fixture(t, apply) {
   const window = new EventTarget();
   const location = new URL('https://example.test/muons/planner/#events');
-  const frames = [], messages = [], received = [];
+  const frames = [], messages = [], received = [], pendingStates = [];
   const document = {createElement() {
     return {remove() { this.removed = true; },contentWindow:{postMessage(data,origin) {
       assert.equal(origin,location.origin);
@@ -19,11 +19,16 @@ function fixture(t) {
     inspection:{supported:true,origin:[100,20,-40],parameters:{gap:160}},seed:2345,event:null};
   const live = createLiveDisplay({host:{append(frame) {frames.push(frame);}}, status, applyButton,
     describe:() => context,onEvent:(event,pair) => received.push([event,pair]),
-    onApply:(pair,origin,setup) => {context.inspection.parameters = setup;live.show(context);}});
+    onPending:state => pendingStates.push(state),
+    onApply:(pair,origin,setup) => {
+      if (apply) return apply(context,setup);
+      context.inspection.parameters = setup;
+      live.show(context);
+    }});
   function receive(data,{source=frames.at(-1).contentWindow,origin=location.origin}={}) {
     window.dispatchEvent(Object.assign(new Event('message'),{source,origin,data}));
   }
-  return {context,live,frames,messages,received,applyButton,receive};
+  return {context,live,frames,messages,received,applyButton,receive,status,pendingStates};
 }
 const event = {seed:2345,truth:[[0,0,0],[1,2,3]],hits:[[4,5,6]],
   fits:[[[1,2,3],[4,5,6]]],poca:[1,-1,2],tries:4};
@@ -95,4 +100,94 @@ test('take the final visible muon before the survey handles input', t => {
   live.show({...context,event:final,seed:final.seed});
   live.hide();
   assert.equal(received.length,2);
+});
+
+test('protect edits even before the dirty message and ignore queued changes after discard', t => {
+  const {context,live,frames,receive,received,messages,pendingStates} = fixture(t);
+  live.show(context);
+  const initial = frames[0];
+  receive({type:'scifi:instrument-ready'});
+  let edited = true;
+  initial.readSurveyPending = () => edited;
+  assert.equal(live.pending(),true);
+  receive({type:'scifi:live-dirty',dirty:false});
+  receive({type:'scifi:live-event',event,changed:false});
+  assert.equal(received.length,0);
+  live.hide();
+  live.show({...context,pair:{upperId:'c',lowerId:'b'}});
+  assert.equal(frames.length,1);
+  assert.equal(initial.removed,undefined);
+  live.show(context);
+  assert.equal(messages.some(m => m.type === 'scifi:live-seek'),false);
+  assert.deepEqual(pendingStates,[true]);
+  edited = false;
+  receive({type:'scifi:live-dirty',dirty:true});
+  assert.equal(live.pending(),false);
+  edited = true;
+  live.hide();
+  assert.deepEqual(pendingStates,[true,false,true]);
+  live.discard();
+  assert.equal(initial.removed,true);
+  live.show(context);
+  receive({type:'scifi:live-dirty',dirty:true},{source:initial.contentWindow});
+  assert.equal(live.pending(),false);
+  assert.deepEqual(pendingStates,[true,false,true,false]);
+});
+
+test('apply in a hidden frame, then seek the survey event using the new geometry', t => {
+  const {context,live,frames,receive,received,messages,applyButton,pendingStates} =
+    fixture(t,(context,setup) => {context.inspection.parameters = setup;});
+  live.show(context);
+  receive({type:'scifi:instrument-ready'});
+  receive({type:'scifi:live-dirty',dirty:true});
+  live.hide();
+  applyButton.dispatchEvent(new Event('click'));
+  assert.deepEqual(messages.at(-1),{type:'scifi:request-setup'});
+  receive({type:'scifi:apply-setup',setup:{gap:250}});
+  assert.equal(context.inspection.parameters.gap,250);
+  assert.deepEqual(messages.at(-1),{type:'scifi:live-applied'});
+  assert.equal(applyButton.disabled,true);
+  receive({type:'scifi:live-dirty',dirty:false,applied:true});
+  receive({type:'scifi:live-event',event,changed:false});
+  assert.equal(received.length,0);
+  assert.deepEqual(pendingStates,[true,false]);
+  live.show({...context,event});
+  assert.equal(frames.length,1);
+  assert.deepEqual(messages.slice(-2),[{type:'scifi:live-seek',seed:event.seed,tries:event.tries},
+    {type:'scifi:live-active',active:true}]);
+  receive({type:'scifi:live-event',event:{...event,tries:1},changed:false});
+  assert.equal(received.length,0);
+  receive({type:'scifi:live-event',event,changed:false});
+  assert.equal(received.length,1);
+});
+
+test('retain hidden settings on failed apply and allow retry with a newer edit still pending', t => {
+  let reject = true;
+  const {context,live,frames,receive,messages,applyButton,pendingStates,status} = fixture(t,(context,setup) => {
+    if (reject) throw Error('Setup rejected.');
+    context.inspection.parameters = setup;
+  });
+  live.show(context);
+  receive({type:'scifi:instrument-ready'});
+  receive({type:'scifi:live-dirty',dirty:true});
+  live.hide();
+  applyButton.dispatchEvent(new Event('click'));
+  receive({type:'scifi:apply-setup',setup:{gap:260}});
+  assert.equal(status.textContent,'Setup rejected.');
+  assert.equal(live.pending(),true);
+  assert.equal(applyButton.disabled,false);
+  assert.equal(messages.some(m => m.type === 'scifi:live-applied'),false);
+  assert.deepEqual(pendingStates,[true]);
+  reject = false;
+  applyButton.dispatchEvent(new Event('click'));
+  receive({type:'scifi:apply-setup',setup:{gap:260}});
+  receive({type:'scifi:live-dirty',dirty:false,applied:false});
+  assert.equal(applyButton.disabled,true);
+  receive({type:'scifi:live-dirty',dirty:true,applied:true});
+  assert.equal(live.pending(),true);
+  assert.equal(applyButton.disabled,false);
+  assert.deepEqual(pendingStates,[true]);
+  live.show(context);
+  assert.equal(frames.length,1);
+  assert.equal(context.inspection.parameters.gap,260);
 });

@@ -200,12 +200,12 @@ if (embedded && options.has('parameters')) {
 const physicalSnapshot = () => JSON.stringify(physicalParameters(P, {live:true}));
 let appliedPhysical = primary ? physicalSnapshot() : null;
 let requestedPhysical = null, changedSetup = false;
-function reportSetupChange(force = false) {
+function reportSetupChange(applied = false) {
   if (!primary) return;
   const changed = physicalSnapshot() !== appliedPhysical;
-  if (force || changed !== changedSetup) {
+  if (applied || changed !== changedSetup) {
     changedSetup = changed;
-    parent.postMessage({type:'scifi:live-dirty', dirty:changed}, location.origin);
+    parent.postMessage({type:'scifi:live-dirty', dirty:changed, applied}, location.origin);
   }
 }
 
@@ -718,8 +718,14 @@ if (embedded) {
     if (event.origin !== location.origin || event.source !== parent) return;
     const message = event.data;
     if (message?.type === 'scifi:request-setup') {
-      if (primary) requestedPhysical = physicalSnapshot();
-      parent.postMessage({type:'scifi:apply-setup', setup:currentSetup()}, location.origin);
+      try {
+        const setup = currentSetup();
+        if (primary) requestedPhysical = physicalSnapshot();
+        parent.postMessage({type:'scifi:apply-setup', setup}, location.origin);
+      } catch (error) {
+        requestedPhysical = null;
+        parent.postMessage({type:'scifi:apply-setup', error:error.message}, location.origin);
+      }
     } else if (primary && message?.type === 'scifi:live-applied' && requestedPhysical !== null) {
       appliedPhysical = requestedPhysical;
       requestedPhysical = null;
@@ -1668,7 +1674,7 @@ function syncActivity() {
     SFX.suspend(false);
     if (resize()) fitCamera(curCam, false);
   }
-  if (geometryPending && !geoTimer) rebuildAll();
+  if (geometryPending) rebuildAll();
   scheduleFrame();
 }
 function setPlaying(value) {
@@ -1682,6 +1688,7 @@ function setPlaying(value) {
 // Capture the last visible event synchronously when the same-origin workspace
 // switches to the survey, even if its normal postMessage is still queued.
 if (primary && window.frameElement) {
+  window.frameElement.readSurveyPending = () => changedSetup;
   window.frameElement.readSurveySelection = () =>
     !geometryPending && !changedSetup && lastProjection?.physical === appliedPhysical ? lastProjection.event : null;
 }

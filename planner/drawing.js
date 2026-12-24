@@ -268,15 +268,19 @@ function dimensionSchedule(svg,rows,x,y,width,spacing){
   });
 }
 
-function draftStamp(svg,W,H,conflicts,clipped){
-  if(!conflicts.length && !clipped.length)return;
-  const reasons=[];
-  if(clipped.length)reasons.push('Clipped '+clipped.join(' and '));
-  if(conflicts.length)reasons.push(conflicts.length+' unresolved · '+shortText(conflicts[0],62));
-  const style={fill:colors.cut,'font-weight':700};
-  label(svg,W/2,17,'DRAFT',5.8,{...style,'text-anchor':'middle'});
-  label(svg,8,H-5,reasons.join('  /  '),3.2,style);
-  svgNode('desc',{},svg,conflicts.join('\n'));
+function drawingFilename(name,issue,status){
+  const safe=value=>value.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').trim();
+  const suffix=`-set-out-${issue.id}-R${issue.revision}-${issue.date}-${safe(issue.datum)}-${status}`;
+  // Keep the issue fields intact even for long, multibyte survey names.
+  const encoder=new TextEncoder();
+  let remaining=250-encoder.encode(suffix).length;
+  let prefix='';
+  for(const ch of safe(name || 'SciFi')){
+    remaining-=encoder.encode(ch).length;
+    if(remaining<0)break;
+    prefix+=ch;
+  }
+  return prefix+suffix;
 }
 
 export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
@@ -285,12 +289,8 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
   const measurements=dimensionRows(plan,cfg,cut);
   const appendix=measurements.length>4;
   const scheduleHeight=appendix || !measurements.length ? 0 : 6*(measurements.length+1)+2;
-  const boxW=(W-2*m-gap)/2,header=31,footer=H-36, boxH=footer-header-3-scheduleHeight;
+  const boxW=(W-2*m-gap)/2,header=37,footer=H-36, boxH=footer-header-3-scheduleHeight;
   const boxes=[{x:m,y:header,w:boxW,h:boxH},{x:m+boxW+gap,y:header,w:boxW,h:boxH}];
-  const svg=svgNode('svg',{width:W+'mm',height:H+'mm',viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':'Field set-out drawing with plan and vertical section','font-family':'Arial, Helvetica, sans-serif'});
-  svgNode('title',{},svg,plan.name+' · field set-out drawing');
-  svgNode('rect',{width:W,height:H,fill:colors.paper},svg);
-  const defs=svgNode('defs',{},svg);
   const records=profiles(plan,cfg.layers);
   const section=records.map(r=>sectionOf(r,cut));
   const topPts=records.flatMap(({mesh,foot,o})=>mesh?o.vertices.map(p=>[p[0]+o.x,p[1]+o.y]):foot);
@@ -300,12 +300,40 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
   const inPlane=measurements.filter(m=>m.inSection);
   for(const {a,b} of inPlane)secPts.push([cut.station(a),a[2]],[cut.station(b),b[2]]);
   const views=[viewTransform(bounds(topPts),boxes[0],cfg.planScale),viewTransform(bounds(secPts),boxes[1],cfg.sectionScale)];
-  const marks=[appendDrawingMark(svg,m,6.5,15)];
-  label(svg,m+16,11,'Muon Technology Laboratory',3.8,{'font-weight':'700',fill:colors.upper});
-  label(svg,m+16,20.5,'Field set-out drawing',6.5,{'font-weight':'700'});
-  label(svg,W-m,11,'SciFi Muography',3.4,{'text-anchor':'end',fill:colors.muted});
-  label(svg,W-m,19,shortText(plan.name,37),cfg.paper==='A4'?3.3:4.2,{'text-anchor':'end'});
-  rule(svg,[m,24],[W-m,24],{stroke:colors.ink,'stroke-width':0.5});
+  const clipped=views.map((v,i)=>v.clipped?(i?'section':'plan'):null).filter(Boolean);
+  const warning=clipped.length?'Selected scale exceeds the '+clipped.join(' and ')+' frame. Choose Auto or a larger denominator.':'';
+  const issue=plan.issue ?? {id:'Unassigned',revision:'—',date:'Undated',datum:'Unspecified',state:'draft'};
+  const reasons=[];
+  if(clipped.length)reasons.push('Clipped '+clipped.join(' and '));
+  if(conflicts.length)reasons.push(conflicts.length+' unresolved · '+shortText(conflicts[0],62));
+  const draft=issue.state!=='reviewed' || reasons.length>0;
+  const status=draft?'DRAFT':'REVIEWED';
+  const filename=drawingFilename(plan.name,issue,status);
+  const issueText=[plan.name,'ID '+issue.id,'Rev '+issue.revision,issue.date,'Datum '+issue.datum,status].join(' · ');
+  const marks=[];
+  function newPage(title,page){
+    const description=title+' · '+issueText;
+    const svg=svgNode('svg',{width:W+'mm',height:H+'mm',viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':description,'font-family':'Arial, Helvetica, sans-serif'});
+    svgNode('title',{},svg,description);
+    svgNode('rect',{width:W,height:H,fill:colors.paper},svg);
+    marks.push(appendDrawingMark(svg,m,6.5,15));
+    label(svg,m+16,11,'Muon Technology Laboratory',3.8,{'font-weight':700,fill:colors.upper});
+    label(svg,m+16,20.5,title,6.5,{'font-weight':700});
+    label(svg,W/2,17,status,5.8,{fill:draft?colors.cut:colors.lower,'font-weight':700,'text-anchor':'middle'});
+    const folio=appendix?' · Sheet '+page+' of 2':'';
+    label(svg,W-m,11,'SciFi Muography'+folio,3.4,{'text-anchor':'end',fill:colors.muted});
+    label(svg,W-m,19,shortText(plan.name,cfg.paper==='A4'?32:40),cfg.paper==='A4'?3.3:4.2,{'text-anchor':'end'});
+    label(svg,m,27,'ID '+issue.id,3.2,{'font-weight':700});
+    label(svg,m+46,27,'Rev '+issue.revision,3.2,{'font-weight':700});
+    label(svg,m+86,27,issue.date);
+    label(svg,m+109,27,'Datum '+issue.datum);
+    rule(svg,[m,30],[W-m,30],{stroke:colors.ink,'stroke-width':0.5});
+    if(reasons.length)label(svg,m,H-5,reasons.join('  /  '),3.2,{fill:colors.cut,'font-weight':700});
+    if(conflicts.length)svgNode('desc',{},svg,conflicts.join('\n'));
+    return svg;
+  }
+  const svg=newPage('Field set-out drawing',1);
+  const defs=svgNode('defs',{},svg);
   views.forEach((view,i)=>{
     const {box}=view, {x,y,w,h}=box;
     label(svg,x,y-2.2,i?'Section A–A′':'Plan view',3.5,{'font-weight':700});
@@ -381,25 +409,16 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
   label(svg,m,y+22.1,cfg.section.map((p,i)=>(i?'A′':'A')+' ('+p.map(fmt).join(', ')+')').join('    /    '),2.9);
   label(svg,W-m,y+16.5,'North '+fmt(((cfg.northDeg%360)+360)%360)+'° from +Y toward +X',2.9,{'text-anchor':'end'});
   label(svg,W-m,y+22.1,cfg.paper+' landscape  ·  Print at 100%',2.9,{'text-anchor':'end'});
-  const clipped=views.map((v,i)=>v.clipped?(i?'section':'plan'):null).filter(Boolean);
-  const warning=clipped.length?'Selected scale exceeds the '+clipped.join(' and ')+' frame. Choose Auto or a larger denominator.':'';
   const pages=[svg];
   if(appendix){
-    const list=svgNode('svg',{width:W+'mm',height:H+'mm',viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':'Dimension schedule','font-family':'Arial, Helvetica, sans-serif'});
-    svgNode('rect',{width:W,height:H,fill:colors.paper},list);
-    marks.push(appendDrawingMark(list,m,6.5,15));
-    label(list,m+16,11,'Muon Technology Laboratory',3.8,{'font-weight':700,fill:colors.upper});
-    label(list,m+16,20.5,'Dimension schedule',6.5,{'font-weight':700});
-    label(list,W-m,11,'Sheet 2 of 2',3.5,{'text-anchor':'end'});
-    label(list,W-m,19,shortText(plan.name,37),3.5,{'text-anchor':'end'});
+    const list=newPage('Dimension schedule',2);
     const split=measurements.length>32;
-    const spacing=Math.min(7,(H-40)/(Math.min(32,measurements.length)+1));
-    dimensionSchedule(list,measurements.slice(0,32),m,27,split?boxW:W-2*m,spacing);
-    if(split)dimensionSchedule(list,measurements.slice(32),m+boxW+gap,27,boxW,spacing);
+    const spacing=Math.min(7,(H-46)/(Math.min(32,measurements.length)+1));
+    dimensionSchedule(list,measurements.slice(0,32),m,33,split?boxW:W-2*m,spacing);
+    if(split)dimensionSchedule(list,measurements.slice(32),m+boxW+gap,33,boxW,spacing);
     pages.push(list);
   }
-  for(const page of pages)draftStamp(page,W,H,conflicts,clipped);
-  return {svg,pages,warning,clipped,draft:Boolean(warning || conflicts.length),measurements,W,H,brandReady:Promise.all(marks)};
+  return {svg,pages,warning,clipped,draft,filename,issueText,measurements,W,H,brandReady:Promise.all(marks)};
 }
 
 function download(blob,filename) {
@@ -407,11 +426,12 @@ function download(blob,filename) {
   a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
-function serialize({pages,W,H}){
+function serialize({pages,W,H,issueText}){
   const serializer=new XMLSerializer();
   if(pages.length===1)return serializer.serializeToString(pages[0]);
   const height=H*pages.length;
   const stack=svgNode('svg',{width:W+'mm',height:height+'mm',viewBox:`0 0 ${W} ${height}`});
+  svgNode('title',{},stack,issueText);
   pages.forEach((page,i)=>{
     const copy=page.cloneNode(true);
     copy.setAttribute('width',W);
@@ -442,8 +462,9 @@ function printSheet(sheet){
   document.body.appendChild(frame);
   const doc=frame.contentDocument;
   doc.open();
-  doc.write('<!doctype html><html><head><meta charset="utf-8"><title>SciFi field drawing</title></head><body></body></html>');
+  doc.write('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
   doc.close();
+  doc.title=sheet.filename;
   const style=doc.createElement('style');
   style.textContent=`@page{size:${sheet.W}mm ${sheet.H}mm;margin:0}html,body{margin:0;padding:0}svg{display:block;width:${sheet.W}mm;height:${sheet.H}mm}svg+svg{break-before:page}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}`;
   doc.head.appendChild(style);
@@ -456,7 +477,7 @@ function printSheet(sheet){
   setTimeout(()=>frame.remove(),300000);
 }
 
-export function createDrawing(host,{onChange,onPick}){
+export function createDrawing(host,{onChange,onPick,onPending}){
   if(!document.querySelector('link[data-scifi-drawing]')){
     const css=document.createElement('link');
     css.rel='stylesheet';css.href=new URL('./drawing.css',import.meta.url).href;
@@ -505,6 +526,7 @@ export function createDrawing(host,{onChange,onPick}){
         <div class="fd-layer-list" aria-label="Drawing layers"></div>
       </details>
       <div class="fd-pending" role="status" hidden>Apply or discard the edited section before export. <button type="button" data-act="review">Review section</button></div>
+      <p class="fd-blocked" role="status" hidden></p>
       <p class="fd-draft" hidden>Unresolved clearance conflicts. Every export is marked DRAFT.</p>
       <p class="fd-print-guide">Print <strong data-paper></strong> landscape at 100% with zero margins and browser headers and footers off. Check the printed scale bar.</p>
       <div class="fd-actions fd-export" aria-label="Drawing exports">
@@ -527,7 +549,7 @@ export function createDrawing(host,{onChange,onPick}){
     const select=$( `[data-key="${key}"]`);
     for(const val of scales)select.add(new Option(val==='auto'?'Auto fit':'1 : '+val,String(val)));
   }
-  let current, cfg, sheet, preparing=false;
+  let cfg, sheet, preparing=false, wasPending=false, exportBlock='';
   const inputs=Array.from(root.querySelectorAll('[data-xy]'));
   const draft=$('[data-draft]');
   function report(s){$('.fd-status').textContent=s;}
@@ -536,13 +558,17 @@ export function createDrawing(host,{onChange,onPick}){
     const applied=cfg.section.flat();
     return inputs.some((field,i)=>field.valueAsNumber!==applied[i]);
   }
-  function blocked(){return sectionPending() || (sheet.warning && !draft.checked);}
+  function blocked(){return exportBlock || sectionPending() || (sheet.warning && !draft.checked);}
   function refreshActions(){
     const pending=sectionPending();
     $('.fd-pending').hidden=!pending;
     $('[data-act="pick-section"]').disabled=pending;
     $('[data-act="discard"]').disabled=!pending;
     for(const button of root.querySelectorAll('.fd-export button'))button.disabled=Boolean(preparing || blocked());
+    if(wasPending!==pending){
+      wasPending=pending;
+      onPending?.(pending);
+    }
   }
   function reset(){
     draft.checked=false;
@@ -568,9 +594,8 @@ export function createDrawing(host,{onChange,onPick}){
   });
   root.addEventListener('click',async e=>{
     const action=e.target.closest('[data-act]')?.dataset.act;
-    if(!action || !current)return;
-    const file=(current.name || 'SciFi').normalize('NFKC').replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').slice(0,80)+'-set-out';
-    const output=sheet, base=file+(output.draft?'-DRAFT':'');
+    if(!action || !sheet)return;
+    const output=sheet, base=output.filename;
     const exporting=['svg','png','print'].includes(action);
     try{
       if(action==='discard'){reset();inputs[0].focus();return;}
@@ -606,9 +631,12 @@ export function createDrawing(host,{onChange,onPick}){
     }catch(error){report(error?.message || 'The export could not be completed on this device.');}
     finally{if(exporting){preparing=false;refreshActions();}}
   });
-  return {reset,sectionPending,render(plan,conflictMessages=[]){
+  return {reset,sectionPending,render(plan,conflictMessages=[],blockedReason=''){
     const pending=sectionPending();
-    current=plan;cfg=defaults(plan);sheet=drawSheet(plan,cfg,conflictMessages);
+    cfg=defaults(plan);sheet=drawSheet(plan,cfg,conflictMessages);
+    exportBlock=blockedReason;
+    $('.fd-blocked').textContent=exportBlock;
+    $('.fd-blocked').hidden=!exportBlock;
     draft.checked=false;
     report('');
     for(const key of keys){

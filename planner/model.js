@@ -106,6 +106,21 @@ function isLegacyArmSpacing(m) {
     m.b[0] === -250 && m.b[1] === -250 && m.b[2] === -377;
 }
 
+export function validateIssue(value) {
+  const {id, revision, date, datum, state} = record(value, 'Survey issue');
+  if (typeof id !== 'string' || !/^[A-F0-9]{12,16}$/.test(id)) {
+    fail('Survey ID needs 12–16 uppercase hexadecimal characters.');
+  }
+  if (!Number.isSafeInteger(revision) || revision < 1) fail('Survey revision must be a positive integer.');
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
+    fail('Issue date must be a valid calendar date in YYYY-MM-DD format.');
+  }
+  const label = text(datum, 'Coordinate datum');
+  if (label.length > 48) fail('Coordinate datum can have up to 48 characters.');
+  return {id, revision, date, datum:label, state:oneOf(state, ['draft', 'reviewed'], 'Issue state')};
+}
+
 export function validatePlan(raw) {
   record(raw, 'Plan');
   if (raw.version !== 1) fail('Unsupported plan version. Open a version 1 SciFi field plan.');
@@ -191,6 +206,7 @@ export function validatePlan(raw) {
   }
   const plan = {
     ...(instrument ? { instrument } : {}),
+    ...('issue' in raw ? {issue:validateIssue(raw.issue)} : {}),
     version: 1, name: text(raw.name, 'Plan name'), panels, parts, zones, measurements,
     settings: { intensity: number(s.intensity, 'Vertical intensity', 0, 100000),
       efficiency: number(s.efficiency, 'Efficiency', 0, 1),

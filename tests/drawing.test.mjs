@@ -19,8 +19,14 @@ test.after(() => { delete globalThis.document; });
 const nodes = element => [element, ...element.children.flatMap(nodes)];
 const labels = page => nodes(page).filter(node => node.tag === 'text').map(node => node.textContent);
 
-test('field dimensions distinguish true length, XY projection and off-section verticals', () => {
+function reviewedPlan(){
   const plan = defaultPlan();
+  plan.issue = {id:'B7085D08A903173E',revision:3,date:'2026-12-24',datum:'Bench A',state:'reviewed'};
+  return plan;
+}
+
+test('field dimensions distinguish true length, XY projection and off-section verticals', () => {
+  const plan = reviewedPlan();
   plan.drawing.section = [[-500, 0], [500, 0]];
   plan.measurements = [
     {name:'Diagonal', axis:'free', a:[0,0,0], b:[300,0,400]},
@@ -41,7 +47,7 @@ test('field dimensions distinguish true length, XY projection and off-section ve
 });
 
 test('maximum schedule fits A4 and conflict stamp appears on each page', () => {
-  const plan = defaultPlan();
+  const plan = reviewedPlan();
   plan.drawing.paper = 'A4';
   plan.measurements = Array.from({length:64}, (_, i) => ({
     name:'Vertical '+(i+1), axis:'z', a:[0,0,0], b:[0,0,i+1]
@@ -50,9 +56,14 @@ test('maximum schedule fits A4 and conflict stamp appears on each page', () => {
   assert.equal(sheet.pages.length,2);
   assert.equal(sheet.draft,true);
   for (const page of sheet.pages) {
-    assert.ok(labels(page).includes('DRAFT'));
+    const title = page.children.find(node => node.tag === 'title').textContent;
+    for (const value of ['ID B7085D08A903173E','Rev 3','2026-12-24','Datum Bench A','DRAFT']) {
+      assert.ok(labels(page).includes(value));
+      assert.ok(title.includes(value));
+    }
     assert.ok(labels(page).some(text => text.includes('Upper touches structure')));
   }
+  assert.ok(sheet.filename.endsWith('-B7085D08A903173E-R3-2026-12-24-Bench A-DRAFT'));
   const schedule = sheet.pages[1];
   const contents = labels(schedule);
   for (const m of sheet.measurements) {
@@ -68,15 +79,32 @@ test('maximum schedule fits A4 and conflict stamp appears on each page', () => {
 });
 
 test('clipping is marked on the sheet and auto fit resolves only the affected view', () => {
-  const plan = defaultPlan();
+  const plan = reviewedPlan();
   plan.drawing.planScale = 1;
   plan.drawing.sectionScale = 25;
   const sheet = drawSheet(plan);
   assert.deepEqual(sheet.clipped,['plan']);
   assert.ok(labels(sheet.svg).includes('DRAFT'));
+  assert.ok(sheet.filename.endsWith('-DRAFT'));
   plan.drawing.planScale = 'auto';
   const fitted = drawSheet(plan);
   assert.equal(fitted.warning,'');
   assert.equal(fitted.draft,false);
   assert.ok(labels(fitted.svg).includes('1 : 25'));
+  assert.ok(labels(fitted.svg).includes('REVIEWED'));
+  assert.ok(fitted.filename.endsWith('-B7085D08A903173E-R3-2026-12-24-Bench A-REVIEWED'));
+});
+
+test('unreviewed issues stay in draft, preserving the datum in a safe export name', () => {
+  const plan = reviewedPlan();
+  plan.issue.state = 'draft';
+  plan.name = '測線'.repeat(40);
+  plan.issue.datum = '原点'.repeat(23)+'/A';
+  const sheet = drawSheet(plan);
+  assert.ok(labels(sheet.svg).includes('DRAFT'));
+  assert.ok(labels(sheet.svg).includes('Datum '+plan.issue.datum));
+  assert.ok(sheet.filename.endsWith(plan.issue.datum.replace('/','-')+'-DRAFT'));
+  assert.ok(Buffer.byteLength(sheet.filename+'.svg') <= 255);
+  delete plan.issue;
+  assert.ok(drawSheet(plan).draft);
 });

@@ -10,18 +10,38 @@ function setupKey({pair,inspection}) {
   return JSON.stringify([pair.upperId,pair.lowerId,inspection.origin,inspection.parameters]);
 }
 
-export function createLiveDisplay({host, status, applyButton, onEvent, onApply, describe}) {
+export function createLiveDisplay({host, status, applyButton, onEvent, onApply, onPending, onError, describe}) {
   let current = null;
   let active = false;
+  let notified = false;
 
   function send(type, fields = {}) {
     current?.frame.contentWindow?.postMessage({type,...fields},location.origin);
   }
   function updateControls() {
-    applyButton.hidden = !current?.dirty;
-    applyButton.disabled = !current?.ready || current.applying;
+    const dirty = Boolean(current?.dirty);
+    applyButton.hidden = !dirty;
+    applyButton.disabled = !current?.ready || Boolean(current.applyStage);
     status.textContent = current?.error || (current && !current.ready ? 'Loading instrument…'
-      : current?.dirty ? 'Instrument settings differ from the survey.' : '');
+      : dirty ? 'Instrument settings differ from the survey.' : '');
+    if (dirty !== notified) {
+      notified = dirty;
+      onPending?.(dirty);
+    }
+  }
+  function refreshDirty(fallback) {
+    // Read through the same-origin frame before a queued change message can
+    // be overtaken by navigation, or overwrite a more recent edit.
+    if (!current || current.applyStage) return;
+    const dirty = current.frame.readSurveyPending?.() ?? fallback;
+    if (dirty === current.dirty) return;
+    current.dirty = dirty;
+    current.error = '';
+    updateControls();
+  }
+  function pending() {
+    refreshDirty(current?.dirty);
+    return Boolean(current?.dirty);
   }
   function discard() {
     current?.frame.remove();
@@ -30,14 +50,13 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
     updateControls();
   }
   function show(context) {
+    // A synchronous survey redraw can occur inside onApply. Rekey only once
+    // that call succeeds, whether or not the instrument is currently visible.
+    if (current?.applyStage === 'saving') return;
     const key = setupKey(context);
-    if (current?.confirming) {
-      // Applying the settings already on screen makes this iframe authoritative
-      // for the new survey geometry. Keep its camera and reconstructed volume.
-      Object.assign(current,{key,pair:context.pair,origin:context.inspection.origin,accepted:null});
-      return;
-    }
+    const edited = pending();
     if (current?.key !== key) {
+      if (edited) return;
       discard();
       const frame = document.createElement('iframe');
       frame.id = 'live-frame';
@@ -46,7 +65,7 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
       url.search = new URLSearchParams({embedded:'1',primary:'1',seed:context.seed,
         parameters:JSON.stringify(context.inspection.parameters)}).toString();
       current = {frame,key,pair:context.pair,origin:context.inspection.origin,ready:false,
-        dirty:false,applying:false,error:'',seed:context.seed,tries:context.event?.tries};
+        dirty:false,applyStage:null,error:'',seed:context.seed,tries:context.event?.tries};
       if (Number.isInteger(context.event?.tries)) url.searchParams.set('tries',context.event.tries);
       active = true;
       frame.src = url.href;
@@ -55,7 +74,7 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
     } else if (!active) {
       active = true;
       const tries = context.event?.tries;
-      if (!current.dirty && (!context.event || context.seed !== current.seed || tries !== current.tries)) {
+      if (!edited && (!context.event || context.seed !== current.seed || tries !== current.tries)) {
         current.accepted = null;
         current.seek = {seed:context.seed,tries};
         if (current.ready) send('scifi:live-seek',current.seek);
@@ -66,8 +85,9 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
     }
   }
   function acceptVisibleEvent(event) {
-    if (!event || !Number.isInteger(event.seed) || current.dirty) return;
-    if (current.seek && event.seed !== current.seek.seed) return;
+    if (pending() || !event || !Number.isInteger(event.seed)) return;
+    if (current.seek && (event.seed !== current.seek.seed ||
+        (current.seek.tries !== undefined && event.tries !== current.seek.tries))) return;
     current.seek = null;
     if (current.accepted?.seed === event.seed && current.accepted.tries === event.tries) return;
     current.seed = event.seed;
@@ -85,8 +105,9 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
   }
 
   applyButton.addEventListener('click',() => {
-    if (!active || !current?.ready || !current.dirty || current.applying) return;
-    current.applying = true;
+    if (!current?.ready || current.applyStage || !pending()) return;
+    current.applyStage = 'requesting';
+    current.error = '';
     updateControls();
     send('scifi:request-setup');
   });
@@ -99,29 +120,38 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
       send('scifi:live-active',{active});
       updateControls();
     } else if (data?.type === 'scifi:live-dirty') {
-      current.dirty = Boolean(data.dirty);
-      current.error = '';
+      if (current.applyStage === 'committed' && (data.applied ?? !data.dirty)) {
+        current.applyStage = null;
+      }
+      refreshDirty(Boolean(data.dirty));
       updateControls();
     } else if (data?.type === 'scifi:live-event' && active && !data.changed) {
       acceptVisibleEvent(data.event);
-    } else if (data?.type === 'scifi:apply-setup' && current.applying) {
+    } else if (data?.type === 'scifi:apply-setup' && current.applyStage === 'requesting') {
       const entry = current;
       try {
+        if (data.error) throw Error(data.error);
         const context = describe();
-        if (!active || !context?.inspection.supported || setupKey(context) !== entry.key) {
+        if (!context?.inspection.supported || setupKey(context) !== entry.key) {
           throw Error('The selected survey geometry changed. Reopen the instrument for this pair.');
         }
-        entry.confirming = true;
+        entry.applyStage = 'saving';
         onApply(entry.pair,entry.origin,data.setup);
-        if (current === entry) send('scifi:live-applied');
+        if (current !== entry) return;
+        const next = describe();
+        if (next?.inspection.supported) {
+          Object.assign(entry,{key:setupKey(next),pair:next.pair,origin:next.inspection.origin,
+            accepted:null,seek:null,seed:null,tries:null});
+        }
+        entry.applyStage = 'committed';
+        send('scifi:live-applied');
       } catch (error) {
+        entry.applyStage = null;
         entry.error = error.message;
-      } finally {
-        entry.confirming = false;
-        entry.applying = false;
-        updateControls();
+        onError?.(entry.error);
       }
+      updateControls();
     }
   });
-  return {show,hide,discard};
+  return {show,hide,pending,discard};
 }
