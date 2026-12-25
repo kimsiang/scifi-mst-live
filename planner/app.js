@@ -538,7 +538,10 @@ function rateUI() {
   syncDisplay();
   get('panel-count').textContent = String(plan.panels.length);
   get('pair-count').textContent = String(candidatePairs().length);
-  get('rate-value').textContent = overlaps ? 'On hold' : pairResult ? formatRate.format(pairResult.summedHz)+' Hz' : '…';
+  const rate = get('rate-value');
+  if (overlaps) rate.textContent = 'On hold';
+  else if (!pairResult) rate.textContent = '…';
+  else rate.textContent = pairResult.summedHz === null ? 'Unresolved' : formatRate.format(pairResult.summedHz)+' Hz';
   if (page === 'exposure') {
     pendingText.hidden = Boolean(pairResult);
     pendingText.textContent = overlaps ? 'Resolve the detector overlap in Layout to calculate exposure.' : 'Calculating geometric acceptance…';

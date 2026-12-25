@@ -12,6 +12,12 @@ function formatCount(value) {
   return value >= 100 ? integer.format(value) : format(value);
 }
 
+function countError(error, count) {
+  if (!error) return '';
+  if (count >= 1 && error < 0.01) return ' (error < 0.01)';
+  return ' ± ' + format(error);
+}
+
 function element(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -108,7 +114,7 @@ export function createExposure(host, { onSettings, onInspectPair, onPending }) {
   breakdown.append(pairHeading, pairSummary, tableArea);
   const through = element('section', 'exp-block');
   const throughHeading = element('h2', '', 'Counts through each ROI');
-  const chartNote = element('p', 'exp-note', 'Bars show the fraction of pair coincidences crossing each region of interest (ROI). Overlapping ROIs can include the same coincidence. ± indicates estimated numerical sampling error.');
+  const chartNote = element('p', 'exp-note', 'Bars show the fraction of pair coincidences crossing each region of interest (ROI). Overlapping ROIs can include the same coincidence. ± indicates estimated numerical integration error.');
   const chart = element('div', 'exp-chart');
   through.append(throughHeading, chartNote, chart);
   results.append(breakdown, through);
@@ -121,7 +127,8 @@ export function createExposure(host, { onSettings, onInspectPair, onPending }) {
     element('p', '', 'The layout represents each tracker arm by a horizontal effective plane. For each pair, the geometric integral accounts for both panel areas, their projected areas along the ray, and their separation. Independent panel efficiencies multiply. Exposure in seconds times the pair rate gives its expected count.'),
     element('p', '', 'Straight rays crossing both panels contribute to a pair. A ray contributes to the combined ROI count once per pair if its segment intersects any ROI. One muon can trigger several pairs, so summed counts describe coincidences.'),
     element('p', '', 'Site transmission is the fraction of incident muons assumed to reach the detector layout. Enter a measured or assumed fraction for the site. This single factor scales each pair and ROI rate once, uniformly across directions and energies. The default 100% represents open sky.'),
-    element('p', '', 'The estimator omits material transport, scattering, dead time and reconstruction cuts. Adaptive integration refines small ROIs. Insufficient sampling means the integral could not be resolved within the sampling budget. The error estimate covers numerical sampling only. Fractional counts describe expectations over repeated deployments.')
+    element('p', '', 'The planner compares successive integration results for each detector pair. An estimated numerical error above 1% leaves the pair and its total unresolved. The individual error estimates add for the total. Regions covering the full ray bundle inherit the pair error. Partial regions use adaptive sampling. Insufficient sampling means the ROI has too few reliable samples.'),
+    element('p', '', 'Numerical errors exclude uncertainty in the site and detector parameters. This estimate omits material transport, scattering, dead time and reconstruction cuts. Fractional counts describe expectations over repeated deployments.')
   );
   const reference = element('a', '', 'Particle Data Group · Cosmic Rays, §30.3.1');
   reference.href = 'https://pdg.lbl.gov/2022/reviews/rpp2022-rev-cosmic-rays.pdf';
@@ -190,20 +197,29 @@ export function createExposure(host, { onSettings, onInspectPair, onPending }) {
     const rois = plan.zones.filter(zone => zone.kind === 'roi');
     const panelNames = new Map(plan.panels.map(panel => [panel.id,
       panel.controlUnitId ? `${panel.name} · Control unit ${panel.controlUnitId}` : panel.name]));
-    const count = result.summedHz * seconds;
-    expected.value.textContent = formatCount(count);
-    expected.unit.textContent = 'over ' + duration;
-    const unresolved = result.summedRoiHz === null;
-    inRoi.value.textContent = rois.length && !unresolved ? formatCount(result.summedRoiHz * seconds) : '—';
-    inRoi.unit.textContent = unresolved ? 'Insufficient sampling' : rois.length ? 'over ' + duration : 'Add an ROI';
+    const unresolved = result.summedHz === null;
+    expected.value.textContent = unresolved ? '—' : formatCount(result.summedHz * seconds);
+    expected.unit.textContent = unresolved ? 'Estimate unresolved' : 'over ' + duration;
+    inRoi.value.textContent = rois.length && result.summedRoiHz !== null ? formatCount(result.summedRoiHz * seconds) : '—';
+    inRoi.unit.textContent = rois.length ? 'over ' + duration : 'Add an ROI';
+    if (result.summedRoiHz === null) inRoi.unit.textContent = unresolved ? 'Estimate unresolved' : 'Insufficient sampling';
     rate.value.textContent = format(result.summedHz);
-    rate.unit.textContent = 'coincidences per second';
+    rate.unit.textContent = unresolved ? 'Estimate unresolved' : 'coincidences per second';
 
     pairSummary.textContent = result.pairs.length
       ? result.pairs.length + (result.pairs.length === 1 ? ' pair.' : ' pairs. One muon can trigger multiple pairs.') + ' Counts cover ' + duration + '.'
       : 'Place a lower-arm panel below an upper-arm panel to estimate coincidences.';
     tableArea.replaceChildren();
     if (result.pairs.length) {
+      if (unresolved) {
+        pairSummary.textContent += ' At least one pair could not meet the 1% numerical tolerance. Check its separation and offset.';
+      } else {
+        const error = result.pairs.reduce((sum, pair) => sum + pair.errorHz, 0) * seconds;
+        if (error > 0) {
+          const amount = error < 0.01 ? '< 0.01' : '≈ ' + format(error);
+          pairSummary.textContent += ' Estimated numerical error ' + amount + ' counts in total.';
+        }
+      }
       const table = element('table', 'exp-pairs');
       const caption = element('caption', 'exp-sr-only', 'Coincidence estimates by detector pair');
       const head = table.createTHead().insertRow();
@@ -229,10 +245,14 @@ export function createExposure(host, { onSettings, onInspectPair, onPending }) {
           pairName.append(inspect);
         }
         row.append(pairName);
-        const roiCount = pair.roiHz === null ? 'Insufficient sampling' : formatCount(pair.roiHz * seconds);
-        for (const text of [format(pair.hz), formatCount(pair.hz * seconds), rois.length ? roiCount : '—']) {
-          row.append(element('td', '', text));
+        row.append(element('td', '', format(pair.hz)));
+        const count = element('td', '', pair.hz === null ? 'Unresolved' : formatCount(pair.hz * seconds));
+        if (result.pairs.length > 1 && pair.errorHz > 0) {
+          const error = countError(pair.errorHz * seconds, pair.hz * seconds);
+          count.append(element('br'), element('small', 'exp-share', error));
         }
+        const roiCount = pair.roiHz === null ? 'Unresolved' : formatCount(pair.roiHz * seconds);
+        row.append(count, element('td', '', rois.length ? roiCount : '—'));
       }
       table.prepend(caption);
       tableArea.append(table);
@@ -248,7 +268,7 @@ export function createExposure(host, { onSettings, onInspectPair, onPending }) {
       const top = element('div', 'exp-roi-title');
       top.append(element('strong', '', roi.name));
       if (result.pairs.some(pair => pair.roiRates[roi.id] === null)) {
-        top.append(element('span', 'exp-roi-count', 'Insufficient sampling'));
+        top.append(element('span', 'exp-roi-count', unresolved ? 'Estimate unresolved' : 'Insufficient sampling'));
         bar.append(top);
         chart.append(bar);
         continue;
@@ -256,8 +276,13 @@ export function createExposure(host, { onSettings, onInspectPair, onPending }) {
       const hz = result.pairs.reduce((sum, pair) => sum + pair.roiRates[roi.id], 0);
       const error = result.pairs.reduce((sum, pair) => sum + pair.roiErrorsHz[roi.id], 0);
       const share = result.summedHz > 0 ? hz / result.summedHz : 0;
-      const uncertainty = error > 0 ? ' ± ' + format(error * seconds) : '';
+      const uncertainty = countError(error * seconds, hz * seconds);
       top.append(element('span', 'exp-roi-count', formatCount(hz * seconds) + uncertainty + ' counts'));
+      if (unresolved) {
+        bar.append(top, element('span', 'exp-share', 'Share unavailable until all pair rates are resolved'));
+        chart.append(bar);
+        continue;
+      }
       const track = element('div', 'exp-track');
       track.setAttribute('aria-hidden', 'true');
       const fill = element('div', 'exp-fill');
