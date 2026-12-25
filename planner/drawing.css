@@ -29,8 +29,13 @@
 @media(max-width:680px){.field-drawing .fd-detail-grid{grid-template-columns:1fr}.field-drawing .fd-controls{align-items:start}.field-drawing .fd-actions,.field-drawing .fd-fields{gap:.4rem}.field-drawing button{padding-inline:.5rem}}
 .field-drawing .fd-worktable{container-type:inline-size}
 .field-drawing .fd-preview-controls{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;margin:.4rem 0}
-.field-drawing .fd-preview-controls label{display:flex;align-items:center;gap:.5rem;font-size:.875rem}
-.field-drawing .fd-preview-controls select{min-height:2.75rem;padding-block:.2rem}
+.field-drawing .fd-preview-zoom { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem; }
+.field-drawing .fd-preview-zoom label { display:flex; align-items:center; gap:.5rem; font-size:.875rem; flex:auto; }
+.field-drawing .fd-preview-zoom select { flex:auto; min-height:2.75rem; padding-block:.2rem; font-size:1rem; }
+.field-drawing .fd-preview-zoom button {
+  flex:1 0 7.25rem; min-height:2.75rem; font-size:1rem;
+  color:var(--teal-strong); border-color:currentColor;
+}
 .field-drawing .fd-preview-views{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
 .field-drawing .fd-preview-views button{min-height:2.75rem;padding-inline:.55rem}
 #drawing .field-drawing .fd-preview-views [aria-pressed=true]{background:var(--teal);color:var(--surface);border-color:var(--teal)}
@@ -62,13 +67,18 @@
 .field-drawing .fd-issue strong{color:var(--teal-strong)}
 .field-drawing .fd-issue[data-state=draft] strong{color:var(--amber)}
 .field-drawing .fd-issue span:last-child{color:var(--slate);font-size:.875rem}
+@container (max-width:45rem){
+  .field-drawing .fd-preview-controls h2{width:100%}
+}
 @container (max-width:36rem){
-  .field-drawing .fd-preview-views{order:1;width:100%}
+  .field-drawing .fd-preview-views,.field-drawing .fd-preview-zoom{width:100%}
   .field-drawing .fd-dimension-list li{grid-template-columns:auto 1fr}
   .field-drawing .fd-length{grid-column:2;text-align:left}
 }
+@container (max-width:22rem){
+  .field-drawing .fd-preview-zoom label span{position:absolute;clip-path:inset(50%)}
+}
 @container (max-width:20rem){
-  .field-drawing .fd-preview-controls h2{flex:1 1 5rem}
   .field-drawing .fd-preview-views button{padding-inline:.2rem}
   .field-drawing .fd-dimension-list li{column-gap:.5rem;padding-inline:.6rem}
 }

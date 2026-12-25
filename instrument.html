@@ -33,6 +33,7 @@
             <button type="button" data-cam="top" aria-pressed="false" title="Top view (4 with detector focused)">Top</button>
           </div>
         </div>
+        <div class="config-warning" id="renderer-status" role="status" hidden></div>
         <div class="stagebox">
           <div id="portable-stage" hidden></div>
           <canvas id="stage" tabindex="0" aria-label="Orbitable 3D detector, reinforced-concrete structure and current simulated muon"></canvas>
@@ -57,16 +58,16 @@
           <div class="slices">
             <div class="slice">
               <div class="sh"><b>Plan · X–Y</b><span id="zLab">Z = —</span></div>
-              <canvas id="cxy" aria-label="Horizontal scattering-density slice"></canvas>
+              <canvas id="cxy" aria-label="Horizontal scattering-density slice" aria-describedby="cLo cHi"></canvas>
               <input type="range" id="zSl" min="0" max="10" value="5" aria-label="Plan slice height">
             </div>
             <div class="slice">
               <div class="sh"><b>Section · X–Z</b><span id="yLab">Y = —</span></div>
-              <canvas id="cxz" aria-label="Vertical scattering-density slice"></canvas>
+              <canvas id="cxz" aria-label="Vertical scattering-density slice" aria-describedby="cLo cHi"></canvas>
               <input type="range" id="ySl" min="0" max="10" value="5" aria-label="Section position">
             </div>
           </div>
-          <div class="cbar"><span id="cLo">Low</span><i></i><span id="cHi">High</span></div>
+          <div class="cbar"><span id="cLo">Colour scale</span><i id="slice-scale" aria-hidden="true"></i><span id="cHi"></span></div>
         </div>
       </section>
     </div>
@@ -520,13 +521,35 @@ function imgRange() {
   vals.sort((a, b) => a - b); IMG.lo = vals[Math.floor(0.02 * (vals.length - 1))]; IMG.hi = vals[Math.floor(0.995 * (vals.length - 1))];
   if (IMG.hi <= IMG.lo) IMG.hi = IMG.lo + 1e-6; IMG.nvalid = vals.length; return vals;
 }
-const CMAP = (() => { const st = [[0, [6, 20, 42]], [0.22, [11, 46, 138]], [0.45, [34, 81, 255]], [0.68, [0, 169, 244]], [0.86, [230, 240, 250]], [1, [255, 181, 71]]];
-  const lut = new Uint8Array(256 * 3);
-  for (let i = 0; i < 256; i++) { const t = i / 255; let j = 0; while (j < st.length - 2 && t > st[j + 1][0]) j++;
-    const [t0, c0] = st[j], [t1, c1] = st[j + 1], f = (t - t0) / (t1 - t0);
-    for (let c = 0; c < 3; c++) lut[i * 3 + c] = Math.round(c0[c] + (c1[c] - c0[c]) * f); }
-  return lut; })();
-const cm = (t) => { const i = clamp(Math.round(t * 255), 0, 255) * 3; return [CMAP[i], CMAP[i + 1], CMAP[i + 2]]; };
+const COLOUR_STOPS = [
+  [0,    [6, 20, 42]],
+  [0.22, [11, 46, 138]],
+  [0.45, [34, 81, 255]],
+  [0.68, [0, 169, 244]],
+  [0.86, [230, 240, 250]],
+  [1,    [255, 181, 71]]
+];
+// The lookup grid includes every legend stop exactly. Both interpolate in sRGB.
+const COLOUR_STEPS = 1000;
+const CMAP = new Uint8Array((COLOUR_STEPS + 1) * 3);
+for (let stop = 1; stop < COLOUR_STOPS.length; stop++) {
+  const [from, low] = COLOUR_STOPS[stop - 1];
+  const [to, high] = COLOUR_STOPS[stop];
+  const start = Math.round(from * COLOUR_STEPS);
+  const end = Math.round(to * COLOUR_STEPS);
+  for (let i = start; i <= end; i++) {
+    const fraction = (i - start) / (end - start);
+    for (let channel = 0; channel < 3; channel++) {
+      CMAP[i * 3 + channel] = Math.round(low[channel] + (high[channel] - low[channel]) * fraction);
+    }
+  }
+}
+const legendStops = COLOUR_STOPS.map(([position, rgb]) => `rgb(${rgb.join(', ')}) ${position * 100}%`);
+$('slice-scale').style.backgroundImage = `linear-gradient(90deg, ${legendStops.join(', ')})`;
+function cm(t) {
+  const i = clamp(Math.round(t * COLOUR_STEPS), 0, COLOUR_STEPS) * 3;
+  return [CMAP[i], CMAP[i + 1], CMAP[i + 2]];
+}
 
 function drawSlice(cv, mode, sc) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -607,7 +630,8 @@ function drawImages() {
   const ra = sliceRange(a); drawSlice($('cxy'), 'xy', a);
   const rb = sliceRange(b); drawSlice($('cxz'), 'xz', b);
   const u = P.est === 'count' ? 'PoCA/voxel' : P.est === 'path' ? 'mrad²/cm' : 'mrad²';
-  $('cLo').textContent = 'Colour scale'; $('cHi').textContent = `Plan ${ra} · Section ${rb} ${u}`;
+  $('cLo').textContent = P.logScale ? 'Log colour scale' : 'Colour scale';
+  $('cHi').textContent = `Plan ${ra} ${u} · Section ${rb} ${u}`;
   $('imgTag').textContent = `${nf(IMG.n)} PoCA ${IMG.n === 1 ? 'point' : 'points'} · ${IMG.nx} × ${IMG.ny} × ${IMG.nz} grid · ${P.vox} mm voxels · ${P.slab * P.vox} mm slice`;
   if (S.directionOnly) $('imgTag').textContent += ` · Parallel fits excluded: ${nf(S.directionOnly)}`;
 }
@@ -723,8 +747,14 @@ function renderTab() {
   host.replaceChildren();
   host.setAttribute('aria-labelledby','tab-'+tab);
   for (const c of SCHEMA[tab]) {
-    if (fallbackScene && (c.g === 'Display' || ['pts','vox'].includes(KIND[c.k]))) continue;
-    if (c.g) { const d = document.createElement('div'); d.className = 'grp'; d.textContent = c.g; host.appendChild(d); continue; }
+    if (c.g) {
+      const heading = document.createElement('div');
+      heading.className = 'grp';
+      if (c.g === 'Display') heading.classList.add('webgl-only');
+      heading.textContent = c.g;
+      host.appendChild(heading);
+      continue;
+    }
     if (c.note) { const d = document.createElement('div'); d.className = 'note'; d.textContent = c.note; host.appendChild(d); continue; }
     if (c.presets) { const d = document.createElement('div'); d.className = 'presets';
       for (const [name, over] of c.presets) { const b = document.createElement('button'); b.type = 'button'; b.textContent = name;
@@ -734,7 +764,10 @@ function renderTab() {
     if (c.mats) { const d = document.createElement('div'); d.className = 'note';
       d.textContent = 'Materials: concrete X₀ = 115.5 mm (ρ 2.30), steel X₀ = 17.6 mm (ρ 7.87), void = air. Multiple scattering by the Highland formula in 2 mm steps, with continuous energy loss.';
       host.appendChild(d); continue; }
-    const row = document.createElement('div'); row.className = 'ctl'; const id = 'p_' + c.k;
+    const row = document.createElement('div');
+    row.className = 'ctl';
+    if (['pts','vox'].includes(KIND[c.k])) row.classList.add('webgl-only');
+    const id = 'p_' + c.k;
     const lab = document.createElement('label'); lab.htmlFor = id; lab.textContent = c.l; row.appendChild(lab);
     if (c.opts) { const s = document.createElement('select'); s.id = id;
       for (const [v, t] of c.opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o); }
@@ -1032,12 +1065,13 @@ function drawFallback(raw) {
     layers:{hits:$('sh_fib').checked, poca:$('sh_poca').checked}});
 }
 
-function startFallback() {
+function startFallback(onFirstPaint) {
   ready3d = false;
   const host = $('portable-stage'), stage = $('stage');
   stage.hidden = true; host.hidden = false;
   $('app').classList.add('canvas-mode');
-  fallbackScene = createScene(host);
+  $('labels').hidden = true;
+  fallbackScene = createScene(host, {onFirstPaint});
   const legend = document.querySelector('.legend');
   legend.removeAttribute('aria-hidden');
   legend.innerHTML = '<span><i class="truth"></i>Simulated path</span><span><i class="fit"></i>Track fit</span><span><i class="hit"></i>Fibre clusters</span><span><i class="poca"></i>PoCA</span>';
@@ -1052,7 +1086,35 @@ function startFallback() {
   const partsTab = document.querySelector('[data-tab="parts"]');
   partsTab.hidden = true; partsTab.disabled = true;
   if (tab === 'parts') tab = 'det';
-  drawFallback();
+  drawFallback(lastShown);
+}
+
+// Keep the selected fit and run statistics. A restored GPU context can have
+// stale resources, so this session continues on the verified portable canvas.
+function recoverDetector(event) {
+  event.preventDefault();
+  if (!ready3d) return;
+  const focused = document.activeElement === $('stage');
+  const status = $('renderer-status');
+  status.hidden = false;
+  status.textContent = 'Graphics interrupted. Playback paused while the detector is redrawn.';
+  const transport = [$('play'), $('step'), $('burst')];
+  for (const button of transport) button.disabled = true;
+  warmupTrials = 0;
+  if (burst) finishBurst('Graphics interrupted. Batch stopped and tracks kept.');
+  else setPlaying(false);
+  anim = camAnim = null;
+  const leavingParts = tab === 'parts';
+  startFallback(() => {
+    status.textContent = 'WebGL interrupted. Portable view active. Use Play to resume.';
+    for (const button of transport) button.disabled = false;
+    if (focused) shortcutCanvas.focus({preventScroll:true});
+  });
+  bindShortcuts();
+  fitCamera(curCam, false);
+  if (leavingParts) renderTab();
+  controls.dispose();
+  renderer.dispose();
 }
 
 function init3d() {
@@ -1072,7 +1134,7 @@ function init3d() {
   controls.dampingFactor = 0.08;
   controls.autoRotateSpeed = 0.6;
   controls.addEventListener('change', scheduleFrame);
-  cv.addEventListener('webglcontextrestored', scheduleFrame);
+  cv.addEventListener('webglcontextlost', recoverDetector, {once:true});
   try { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new THREE.RoomEnvironment(), 0.04).texture; pm.dispose(); } catch (e) {}
   scene.add(new THREE.HemisphereLight(new THREE.Color(0xbcd6ff).convertSRGBToLinear(), new THREE.Color(0x08182a).convertSRGBToLinear(), 0.25));
   const key = new THREE.DirectionalLight(0xfff4e6, 1.7); key.position.set(1100, 2600, 1500); key.castShadow = true;
@@ -1868,6 +1930,7 @@ function syncActivity() {
 }
 function setPlaying(value) {
   playing = value;
+  if (playing && !$('renderer-status').hidden) $('renderer-status').textContent = 'Portable view active after a WebGL interruption.';
   scheduleFrame();
   $('play').classList.toggle('on', playing);
   $('play').firstChild.textContent = playing ? 'Pause' : 'Play';
@@ -2096,9 +2159,12 @@ $('focus-detector').onclick = () => {
   const canvas = $('portable-stage').querySelector('canvas') || $('stage');
   canvas.focus();
 };
-// The portable canvas is created during boot. Bind only the selected renderer.
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', bindShortcuts, {once:true});
+let shortcutCanvas;
+function bindShortcuts() {
   const canvas = document.querySelector('#portable-stage canvas') || $('stage');
+  if (canvas === shortcutCanvas) return;
+  shortcutCanvas = canvas;
   const commands = new Map([
     [' ', $('play')], ['n', $('step')], ['b', $('burst')], ['r', $('reset')], ['m', $('sound')]
   ]);
@@ -2120,11 +2186,12 @@ document.addEventListener('DOMContentLoaded', () => {
     control.click();
     scheduleFrame();
   });
-}, {once:true});
+}
 
 function loop(now) {
   frame = 0;
-  if (!canRun()) return;
+  // Loss can be observed one animation frame before the browser sends its event.
+  if (!canRun() || (ready3d && renderer.getContext().isContextLost())) return;
   if (primary && (!lastShown || pendingSeek)) nextEvent(false);
   else if (playing && now - lastEv > Math.max(rateMs, burst ? 700 : 0)) { lastEv = now; nextEvent(true); }
   advanceSimulation();

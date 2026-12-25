@@ -367,6 +367,19 @@ class Workspace(unittest.TestCase):
                 self.assertGreaterEqual(inspect.bounding_box()["height"], 44)
                 page.tap("#drawing-tab")
                 expect(page.locator(".fd-issue")).to_contain_text("DRAFT")
+                toggle = page.locator("[data-toggle-zoom]")
+                expect(toggle).to_have_text("Read labels")
+                toggle.tap()
+                expect(toggle).to_have_text("Fit width")
+                minimum = page.locator(".fd-sheet svg text").evaluate_all("""labels => Math.min(
+                    ...labels.map(label => {
+                        const transform = label.getScreenCTM();
+                        return parseFloat(getComputedStyle(label).fontSize) * Math.hypot(transform.a, transform.b);
+                    })
+                )""")
+                self.assertGreaterEqual(minimum, 15.99)
+                toggle.tap()
+                expect(page.locator("[data-zoom]")).to_have_value("1")
                 page.locator(".fd-dimension-list button").first.press("Enter")
                 expect(page.locator(".fd-sheet")).to_be_focused()
                 expect(page.locator(".fd-locator")).to_be_visible()

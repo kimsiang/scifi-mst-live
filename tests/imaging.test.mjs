@@ -140,3 +140,39 @@ test('direction-only fits contribute to tracking and stay out of the voxel and p
   tracker.resetStats();
   assert.equal(tracker.S.directionOnly, 0);
 });
+
+test('the slice lookup table and legend align at all six calibrated colour stops', () => {
+  const ramp = {style:{}};
+  const cm = runInNewContext(section('const COLOUR_STOPS =', 'function drawSlice(') + '\ncm', {
+    $:id => id === 'slice-scale' && ramp,
+    clamp:(value, min, max) => Math.max(min, Math.min(value, max))
+  });
+  const reference = [
+    [0, [6, 20, 42]], [22, [11, 46, 138]], [45, [34, 81, 255]],
+    [68, [0, 169, 244]], [86, [230, 240, 250]], [100, [255, 181, 71]]
+  ];
+  for (const [percent, rgb] of reference) {
+    assert.deepEqual(Array.from(cm(percent / 100)), rgb);
+    assert.ok(ramp.style.backgroundImage.includes(`rgb(${rgb.join(', ')}) ${percent}%`));
+  }
+});
+
+test('plan and section ranges report the selected estimator units and log scale', () => {
+  const P = {...DEF};
+  const fields = {imgp:{classList:{contains:()=>false}}, cLo:{}, cHi:{}, imgTag:{}};
+  const drawImages = runInNewContext(section('function drawImages()', '/* ---------------- UI: tuning drawer') +
+    '\ndrawImages', {
+    P, S:{directionOnly:0}, IMG:{n:2, nx:20, ny:20, nz:10}, rebinTimer:null,
+    $:id => fields[id], nf:String, drawSlice(){},
+    sliceScores:mode => mode, sliceRange:mode => mode === 'xy' ? '1–7' : '3–9'
+  });
+  for (const [est, unit] of [['mean', 'mrad²'], ['count', 'PoCA/voxel'], ['path', 'mrad²/cm']]) {
+    P.est = est;
+    for (const logScale of [0, 1]) {
+      P.logScale = logScale;
+      drawImages();
+      assert.equal(fields.cLo.textContent, P.logScale ? 'Log colour scale' : 'Colour scale');
+      assert.equal(fields.cHi.textContent, `Plan 1–7 ${unit} · Section 3–9 ${unit}`);
+    }
+  }
+});

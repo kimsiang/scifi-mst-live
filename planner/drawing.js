@@ -722,14 +722,17 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
           <button type="button" data-view="plan" aria-pressed="false">Plan</button>
           <button type="button" data-view="section" aria-pressed="false">Section</button>
         </div>
-        <label>Zoom<select data-zoom>
-          <option value="1">Fit width</option>
-          <option value="labels">Read labels</option>
-          <option value="1.5">150%</option>
-          <option value="2">200%</option>
-          <option value="3">300%</option>
-          <option value="4">400%</option>
-        </select></label>
+        <div class="fd-preview-zoom">
+          <label><span>Zoom</span><select data-zoom>
+            <option value="1">Fit width</option>
+            <option value="labels">Read labels</option>
+            <option value="1.5">150%</option>
+            <option value="2">200%</option>
+            <option value="3">300%</option>
+            <option value="4">400%</option>
+          </select></label>
+          <button type="button" data-toggle-zoom>Read labels</button>
+        </div>
       </div>
       <p class="fd-pan" hidden>Drag the scrollbars or swipe to read the full drawing.</p>
       <p class="fd-location" id="fd-location" role="status"></p>
@@ -829,14 +832,28 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
   const inputs=Array.from(root.querySelectorAll('[data-xy]'));
   const draft=$('[data-draft]');
   const preview=$('.fd-sheet'), zoom=$('[data-zoom]');
+  const toggleZoom=$('[data-toggle-zoom]');
   let view='sheet';
   function setZoom(){
     const readable=zoom.value==='labels';
+    toggleZoom.textContent=readable?'Fit width':'Read labels';
     $('.fd-pan').hidden = zoom.value === '1';
     const width=sheet.frames[view]?sheet.frames[view].w+2:sheet.W;
     preview.style.setProperty('--fd-zoom',readable?'1':zoom.value);
     preview.style.setProperty('--fd-label-width',readable?width*16/printLabelMm+'px':'0px');
   }
+  function zoomAtCentre(){
+    const x=(preview.scrollLeft+preview.clientWidth/2)/preview.scrollWidth;
+    const y=(preview.scrollTop+preview.clientHeight/2)/preview.scrollHeight;
+    setZoom();
+    preview.scrollLeft=x*preview.scrollWidth-preview.clientWidth/2;
+    preview.scrollTop=y*preview.scrollHeight-preview.clientHeight/2;
+  }
+  zoom.onchange=zoomAtCentre;
+  toggleZoom.onclick=()=>{
+    zoom.value=zoom.value==='labels'?'1':'labels';
+    zoomAtCentre();
+  };
   function showView(){
     $('.fd-location').textContent = '';
     const frame=sheet.frames[view];
@@ -939,14 +956,6 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
   root.addEventListener('change',e=>{
     const key=e.target.dataset.key, val=e.target.value;
     if(e.target===draft || e.target.hasAttribute('data-xy')){refreshActions();return;}
-    if(e.target===zoom){
-      const x=(preview.scrollLeft+preview.clientWidth/2)/preview.scrollWidth;
-      const y=(preview.scrollTop+preview.clientHeight/2)/preview.scrollHeight;
-      setZoom();
-      preview.scrollLeft=x*preview.scrollWidth-preview.clientWidth/2;
-      preview.scrollTop=y*preview.scrollHeight-preview.clientHeight/2;
-      return;
-    }
     if(e.target.dataset.layer){
       onChange({layers:{...cfg.layers,[e.target.dataset.layer]:e.target.checked}});
     }else if(key){
