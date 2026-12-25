@@ -5,6 +5,24 @@ import { DEF, SIM } from '../planner/instrument-core.js';
 const narrow = {...DEF, detX:300, detY:300, gap:600, lever:50, objZ:800, step:5};
 const ganged = {...DEF, lpsl:2, gang:4, pitch:1, shape:'square', noise:0};
 
+test('an upward turn cannot generate lower-arm hits by travelling backwards', () => {
+  const geometry = SIM.build({...DEF, detX:1200, detY:1200, gap:10, lever:50, objZ:400, step:5});
+  const trial = display => SIM.withSeed(31943, () => SIM.simulate(geometry, display));
+  const event = trial(true);
+  assert.equal(event.ok, false);
+  assert.ok(!event.trig);
+  assert.equal(event.why, 'no forward intersection');
+  assert.ok(event.path.flat().every(Number.isFinite));
+  const atExit = event.path.at(-1);
+  assert.ok(Math.abs(atExit[2] + 32.26067735) < 1e-7);
+  assert.ok(atExit[2] > event.path.at(-2)[2]);
+  for (const layer of geometry.layers.filter(layer => layer.trk === 1)) {
+    assert.equal(event.cross[layer.id], undefined);
+    assert.equal(event.clu[layer.id], undefined);
+  }
+  assert.deepEqual(trial(false), {...event, path:null});
+});
+
 test('scattering back inside the lower arm reconstructs identically in batch and display', () => {
   for (const [setup, seed] of [[DEF, 864], [narrow, 7783]]) {
     const geometry = SIM.build(setup);

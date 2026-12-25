@@ -282,16 +282,31 @@ export const SIM = (() => {
     // between display and batch so both consume the same random sequence.
     const ev = { E0: E, p0: p, cosT: mu.c, phi, ok: false, why: '', cross: new Array(G.layers.length), fired: [],
       clu: new Array(G.layers.length), path: keepDisplay ? [pos.slice()] : null, len: [0, 0, 0], dE: 0, pObj: p };
-    const moveZ = (z) => { const t = (z - pos[2]) / d[2]; pos[0] += t * d[0]; pos[1] += t * d[1]; pos[2] = z; };
+    function moveZ(z) {
+      const t = (z - pos[2]) / d[2];
+      // A scattered muon can turn upwards. A plane behind the current ray
+      // cannot produce a hit, even if its back-projection falls in the aperture.
+      if (!Number.isFinite(t) || t <= 0) return false;
+      pos[0] += t * d[0];
+      pos[1] += t * d[1];
+      pos[2] = z;
+      return true;
+    }
     let dirIn = null, dirOut = null, inArea = true, cw = 0, cx = 0, cy = 0, cz = 0, stopped = false;
-    for (const el of G.order) {
+    transport: for (const el of G.order) {
       if (stopped) break;
       if (el.sl) {
         const sl = el.sl, half = sl.layers.length / 2;
         if (sl.trk === 1 && !dirOut) dirOut = d.slice();
-        sl.layers.forEach((L, j) => {
-          if (j === half) kick(d, highland(p, E, sl.t, sl.t));
-          moveZ(L.z);
+        for (const L of sl.layers) {
+          if (L.j === half) {
+            if (keepDisplay) ev.path.push(pos.slice());
+            kick(d, highland(p, E, sl.t, sl.t));
+          }
+          if (!moveZ(L.z)) {
+            ev.why = 'no forward intersection';
+            break transport;
+          }
           const u = L.proj === 0 ? pos[0] : pos[1], v = L.proj === 0 ? pos[1] : pos[0];
           const tu = (L.proj === 0 ? d[0] : d[1]) / d[2], tv = (L.proj === 0 ? d[1] : d[0]) / d[2];
           const inside = Math.abs(pos[0]) <= G.det.HX && Math.abs(pos[1]) <= G.det.HY;
@@ -302,7 +317,7 @@ export const SIM = (() => {
           for (let k = 0; k < nn; k++) { const i = Math.floor(rnd() * L.n); f.set(i, (f.get(i) || 0) + Math.ceil(P.thr) + (rnd() < 0.25 ? 1 : 0)); }
           ev.fired.push([L.id, f]);
           ev.clu[L.id] = clusterize(G, L, f);
-        });
+        }
         if (keepDisplay) ev.path.push(pos.slice());
         if (sl.trk === 0) dirIn = d.slice();
       } else {
@@ -326,15 +341,17 @@ export const SIM = (() => {
           p = Math.sqrt(E * E - MMU * MMU);
           pos[0] += step * d[0]; pos[1] += step * d[1]; pos[2] += step * d[2];
           if (m > 0) { const t2 = kick(d, highland(p, E, step / M.X0, tTot)); cw += t2; cx += t2 * mx; cy += t2 * my; cz += t2 * mz; }
-          if (keepDisplay && k % 6 === 0) ev.path.push(pos.slice());
+          // This is the truth path for ROI intersections. Only the renderer
+          // can simplify it. Batches never allocate a path.
+          if (keepDisplay) ev.path.push(pos.slice());
         }
-        if (keepDisplay && !stopped) ev.path.push(pos.slice());
       }
     }
-    if (keepDisplay && !stopped) { moveZ(G.zBot - 1); ev.path.push(pos.slice()); }
     ev.pOut = p;
     ev.trueC = cw > 0 ? [cx / cw, cy / cw, cz / cw] : null;
+    if (ev.why) return ev;
     if (stopped) { ev.why = 'stopped in slab'; return ev; }
+    if (keepDisplay && moveZ(G.zBot - 1)) ev.path.push(pos.slice());
     if (!inArea) { ev.why = 'outside acceptance'; return ev; }
     ev.trig = true;
     // truth angles

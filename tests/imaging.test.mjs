@@ -18,7 +18,7 @@ const controller = [
   section('function syncVoxelControl(', 'function renderBudget('),
   section('function controlParams(', 'function numericControl('),
   section('function setParam(', 'function applyPreset('),
-  '({IMG, setParam, imgReset, imgAdd, gridSize, showGridBudget})'
+  '({IMG, setParam, imgReset, imgAdd, addPath, gridSize, showGridBudget})'
 ].join('\n');
 
 function fixture(tracks = 0) {
@@ -176,5 +176,56 @@ test('plan and section ranges report the selected estimator units and log scale'
       assert.equal(fields.cLo.textContent, P.logScale ? 'Log colour scale' : 'Colour scale');
       assert.equal(fields.cHi.textContent, `Plan 1–7 ${unit} · Section 3–9 ${unit}`);
     }
+  }
+});
+
+test('path scoring recovers the short oblique chord in occupied voxel 4111', () => {
+  const P = {...DEF, est:'path', minCnt:1, slab:1};
+  const G = SIM.build(P);
+  const probe = runInNewContext([
+    section('const CAP =', 'function imgRange('),
+    '({IMG, account, imgReset, score})'
+  ].join('\n'), {
+    P, G, performance, clearTimeout, $:() => ({}),
+    clamp:(v,low,high) => Math.max(low,Math.min(high,v)),
+    syncVoxelControl(){}, scheduleFrame(){}, ptsAdd(){}
+  });
+  probe.imgReset();
+  probe.account(SIM.withSeed(175, () => SIM.simulate(G, true)));
+  const k = 4111;
+  assert.equal(probe.IMG.cnt[k], 1);
+  // Independent segment/box clipping gives 3.59824 + 7.11919 mm.
+  assert.ok(Math.abs(probe.IMG.len[k] - 10.71742764) < 0.00002);
+  assert.ok(Math.abs(probe.score(k) - 2332.64929) < 0.005);
+});
+
+test('voxel lengths conserve the clipped track including face, corner and reverse crossings', () => {
+  const {IMG, addPath} = fixture();
+  Object.assign(IMG, {x0:-2, y0:-2, z0:-2, nx:4, ny:4, nz:4, v:1, len:new Float64Array(64)});
+  for (const [ax,bx,ay,by] of [
+    [0,0,0,0], [-2,0,1,0], [2,0,1,0], [0,1,0,1], [0,-1,0,-1], [0,1,0,-1],
+    [3,-1.2,-0.2,0.7], [1.8,7,0.1,-5], [5,0.25,-3,1]
+  ]) {
+    IMG.len.fill(0);
+    addPath(ax,bx,ay,by,-2,-0.013);
+    addPath(ax,bx,ay,by,-0.013,2);
+    let expected = 0;
+    for (let k = 0; k < 64; k++) {
+      let low = Math.floor(k / 16) - 2;
+      let high = low + 1;
+      for (const [a,b,start] of [[ax,bx,k % 4 - 2],[ay,by,Math.floor(k / 4) % 4 - 2]]) {
+        if (b === 0) {
+          if (a < start || a >= start + 1) high = low;
+          continue;
+        }
+        const faces = [(start - a) / b, (start + 1 - a) / b];
+        low = Math.max(low,Math.min(...faces));
+        high = Math.min(high,Math.max(...faces));
+      }
+      const chord = Math.max(0,high-low) * Math.hypot(1,bx,by);
+      assert.ok(Math.abs(IMG.len[k] - chord) < 1e-10);
+      expected += chord;
+    }
+    assert.ok(Math.abs(IMG.len.reduce((sum,n) => sum + n,0) - expected) < 1e-10);
   }
 });

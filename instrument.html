@@ -200,7 +200,7 @@ import { SIM, DEF, slabGeometryError } from './planner/instrument-core.js';
 import { physicalParameters } from './planner/instrument-parameters.js';
 import { formatMm, fromLiveGeometry } from './planner/model.js';
 import { createScene } from './planner/scene.js';
-import { projectEvent } from './planner/instrument-events.js';
+import { displayPath, projectEvent } from './planner/instrument-events.js';
 import { DEFAULT_PAIR, displayEventId, FIRST_SEED, SEED_STEP } from './planner/event-id.js';
 /* =====================================================================================================
    APP — parameters, accumulators, image reconstruction, UI, and the three.js scene.
@@ -508,15 +508,45 @@ function imgAdd(i) {
   IMG.sum[k] += P.est === 'count' ? 1 : t * t;
   IMG.cnt[k]++; IMG.n++; IMG.dirty = true;
   if (P.est !== 'path') return;
-  // path length of the reconstructed in/out lines through every voxel (incoming above the PoCA, outgoing below)
-  const v = IMG.v, h = v / 2, pz = ST.pz[i], nx = IMG.nx, ny = IMG.ny;
-  const g1 = h * Math.sqrt(1 + ST.b1x[i] ** 2 + ST.b1y[i] ** 2), g2 = h * Math.sqrt(1 + ST.b2x[i] ** 2 + ST.b2y[i] ** 2);
-  for (let j = 0, nj = 2 * IMG.nz; j < nj; j++) {
-    const zz = IMG.z0 + (j + 0.5) * h, up = zz >= pz;
-    const x = up ? ST.a1x[i] + ST.b1x[i] * zz : ST.a2x[i] + ST.b2x[i] * zz, y = up ? ST.a1y[i] + ST.b1y[i] * zz : ST.a2y[i] + ST.b2y[i] * zz;
-    const jx = Math.floor((x - IMG.x0) / v), jy = Math.floor((y - IMG.y0) / v);
-    if (jx < 0 || jy < 0 || jx >= nx || jy >= ny) continue;
-    IMG.len[((j >> 1) * ny + jy) * nx + jx] += up ? g1 : g2; }
+  // The two fits meet the PoCA plane at different transverse coordinates.
+  addPath(ST.a1x[i], ST.b1x[i], ST.a1y[i], ST.b1y[i], ST.pz[i], IMG.z0 + IMG.nz * IMG.v);
+  addPath(ST.a2x[i], ST.b2x[i], ST.a2y[i], ST.b2y[i], IMG.z0, ST.pz[i]);
+}
+
+// Clip x(z) and y(z) to the grid, then walk voxel faces in increasing z.
+// Advancing all tied axes keeps a corner crossing in a single cell at a time.
+function addPath(ax, bx, ay, by, start, end) {
+  const {x0, y0, z0, v, nx, ny, nz, len} = IMG;
+  function clip(offset, slope, low, high) {
+    if (slope === 0) return offset >= low && offset < high;
+    const first = (low - offset) / slope;
+    const last = (high - offset) / slope;
+    start = Math.max(start, Math.min(first, last));
+    end = Math.min(end, Math.max(first, last));
+    return start < end;
+  }
+  if (!clip(ax, bx, x0, x0 + nx * v) || !clip(ay, by, y0, y0 + ny * v) || end <= start) return;
+
+  function entryCell(value, origin, count) {
+    return Math.max(0, Math.min(count - 1, Math.floor((value - origin) / v)));
+  }
+  let x = entryCell(ax + bx * start, x0, nx);
+  let y = entryCell(ay + by * start, y0, ny);
+  let z = entryCell(start, z0, nz);
+  const lengthPerZ = Math.hypot(1, bx, by);
+  while (x >= 0 && x < nx && y >= 0 && y < ny && z < nz && start < end) {
+    const faceX = bx === 0 ? Infinity : (x0 + (bx > 0 ? x + 1 : x) * v - ax) / bx;
+    const faceY = by === 0 ? Infinity : (y0 + (by > 0 ? y + 1 : y) * v - ay) / by;
+    const faceZ = z0 + (z + 1) * v;
+    const next = Math.min(end, faceX, faceY, faceZ);
+    if (next > start) {
+      len[(z * ny + y) * nx + x] += (next - start) * lengthPerZ;
+      start = next;
+    }
+    if (next === faceX) x += Math.sign(bx);
+    if (next === faceY) y += Math.sign(by);
+    if (next === faceZ) z++;
+  }
 }
 function scoreSC(sm, c, nv, L) { if (c < P.minCnt) return NaN; const s = P.est === 'count' ? c / nv : P.est === 'path' ? (L > 0 ? 10 * sm / L : NaN) : sm / c; return P.logScale ? Math.log10(Math.max(s, 1e-3)) : s; }
 function score(k) { return scoreSC(IMG.sum[k], IMG.cnt[k], 1, IMG.len[k]); }
@@ -1556,7 +1586,7 @@ function drawEvent(ev, animate) {
   if (fallbackScene) { drawFallback(ev); return; }
   if (!ready3d) return;
   clearGroup(grp.evt);
-  const path = ev.path, segs = [];
+  const path = displayPath(ev.path), segs = [];
   for (let i = 0; i + 1 < path.length; i++) { const a = V3(...path[i]), b = V3(...path[i + 1]); segs.push(a.x, a.y, a.z, b.x, b.y, b.z); }
   const truth = fatLines(segs, 0x7FE3FF, 1.6, 1); truth.material.depthTest = false; truth.renderOrder = 7; grp.evt.add(truth);
   const halo = fatLines(segs, 0x00A9F4, 9, 0.22); halo.material.depthTest = false; halo.material.blending = THREE.AdditiveBlending; halo.renderOrder = 6; truth.add(halo);
@@ -1609,7 +1639,7 @@ function drawEvent(ev, animate) {
   }
   const zTop = G.zGen, zBot = G.zBot;
   // fly-through takes at most 45% of the event interval, so the full reconstruction is always held on screen
-  anim = { t0: performance.now(), dur: animate ? clamp(0.45 * rateMs, 150, 650) : 0, ev, truth, fib, hits, reco, segs, zTop, zBot, sfx: animate, slDone: new Set(), slabDone: false };
+  anim = { t0: performance.now(), dur: animate ? clamp(0.45 * rateMs, 150, 650) : 0, ev, path, truth, fib, hits, reco, segs, zTop, zBot, sfx: animate, slDone: new Set(), slabDone: false };
   if (animate) SFX.arrive(panOf(ev.path[0][0]), ev.pObj);
   if (!animate) finishAnim();
   else { truth.geometry.instanceCount = 0; if (fib) fib.geometry.instanceCount = 0; if (hits) hits.geometry.setDrawRange(0, 0); if (reco) reco.visible = false; }
@@ -1623,7 +1653,7 @@ function stepAnim(now) {
   if (!anim) return;
   if (!anim.done) {
     const f = clamp((now - anim.t0) / anim.dur, 0, 1), zHead = anim.zTop - f * (anim.zTop - anim.zBot);
-    const path = anim.ev.path; let k = 0; while (k + 1 < path.length && path[k + 1][2] >= zHead) k++;
+    const path = anim.path; let k = 0; while (k + 1 < path.length && path[k + 1][2] >= zHead) k++;
     anim.truth.geometry.instanceCount = Math.max(0, k);
     const upto = (zs) => { let n = 0; while (n < zs.length && zs[n] >= zHead) n++; return n; };
     if (anim.sfx) {

@@ -2,10 +2,33 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SIM } from '../planner/instrument-core.js';
 import { defaultPlan } from '../planner/model.js';
-import { inspectInstrument, nextInstrumentEvent, captureFit, replayFit } from '../planner/instrument-events.js';
+import { inspectInstrument, nextInstrumentEvent, captureFit, replayFit, displayPath } from '../planner/instrument-events.js';
+import { crossedRegions } from '../planner/event-geometry.js';
 
 const inspect = plan => inspectInstrument(plan, 'upper-arm', 'lower-arm');
 const shift = (p, origin) => p.map((v,i) => v + origin[i]);
+
+test('survey ROI classification retains a sub-step grazing crossing after drawing', () => {
+  const plan = defaultPlan();
+  plan.zones = [{id:'edge',kind:'roi',x:150,y:30,z:-75,w:50,d:50,h:50}];
+  const event = nextInstrumentEvent(inspect(plan),415);
+  assert.equal(event.tries,1);
+  assert.ok(Math.abs(event.thetaMrad - 116.06050654) < 1e-8);
+  const path = displayPath(event.truth);
+  assert.ok(path.length < event.truth.length);
+  assert.deepEqual([path[0],path.at(-1)], [event.truth[0],event.truth.at(-1)]);
+  const hits = points => crossedRegions(plan,points,'upper-arm','lower-arm');
+  assert.deepEqual(hits(event.truth), ['edge']);
+
+  // The 2 mm segment enters at x = 125 and leaves at z = -100.
+  const index = event.truth.findIndex((point,i) => i > 0 && hits([event.truth[i-1],point]).length);
+  assert.ok(index > 0);
+  const a = event.truth[index-1], b = event.truth[index];
+  const enter = (125 - a[0]) / (b[0] - a[0]);
+  const leave = (-100 - a[2]) / (b[2] - a[2]);
+  const length = Math.hypot(...b.map((value,i) => value - a[i]));
+  assert.ok(Math.abs((leave - enter) * length - 0.718895749) < 1e-8);
+});
 
 test('planner and original instrument return identical generated tracks, fits, cluster positions and PoCA', () => {
   const plan = defaultPlan();
