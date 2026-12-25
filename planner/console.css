@@ -25,12 +25,12 @@ footer { color: var(--slate); }
 .edi-list { scrollbar-color: var(--control-edge) var(--surface); }
 .edi-object:hover { background: var(--raised); }
 .edi-object[aria-pressed=true] { background: var(--selected); border-color: var(--control-edge); }
-.edi-upper svg { color: #83b2ff; }
-.edi-lower svg { color: #65dbca; }
+.edi-upper svg { color: var(--layer-upper); }
+.edi-lower svg { color: var(--layer-lower); }
 .edi-roi svg { color: var(--amber); }
-.edi-exclusion svg, .edi-delete { color: #ff9da8; }
+.edi-exclusion svg, .edi-delete { color: var(--layer-alert); }
 .edi-parts svg { color: var(--slate); }
-.edi-measurements svg, .edi-distance { color: #c8baff; }
+.edi-measurements svg, .edi-distance { color: var(--layer-fit); }
 .edi-btn, .evt-inspector button, .evt-player button {
   color: var(--ink); background: var(--raised); border-color: var(--control-edge); border-radius: 4px;
 }
@@ -40,9 +40,9 @@ footer { color: var(--slate); }
 .edi-menu .edi-choice { background: transparent; }
 .edi-menu .edi-choice:hover { background: var(--selected); }
 .edi-import .edi-solid, .evt-transport button.evt-play {
-  background: #b2e8ff; color: #052034; border-color: var(--blue);
+  background: var(--layer-upper); color: var(--viewport); border-color: var(--blue);
 }
-.edi-import .edi-solid:hover, .evt-transport button.evt-play:hover:not(:disabled) { color: #052034; background: #d2f2ff; }
+.edi-import .edi-solid:hover, .evt-transport button.evt-play:hover:not(:disabled) { color: var(--viewport); background: var(--viewport-text); }
 .edi-field :is(select, input), .evt-field select {
   color: var(--ink); background-color: var(--paper); border-color: var(--control-edge);
 }
@@ -51,7 +51,7 @@ footer { color: var(--slate); }
 }
 .edi-field input[readonly], .evt-field select:disabled { color: var(--slate); background-color: var(--raised); }
 .edi-actions, .evt-actions, .evt-locations, .evt-row { border-color: var(--line); }
-.edi-actions .edi-delete { color: #ff9da8; }
+.edi-actions .edi-delete { color: var(--layer-alert); }
 .evt-field, .evt-note, .evt-row dt, .evt-layer:has(input:disabled) { color: var(--slate); }
 .evt-number, .evt-mobile-player .evt-mobile-number { color: var(--blue); }
 .evt-status, .evt-inspector .evt-mark { color: var(--teal); }
@@ -74,7 +74,7 @@ footer { color: var(--slate); }
 .exp-value { color: var(--ink); font-family: var(--mono); font-weight: 600; }
 .exp-input-line { background: var(--paper); border-color: var(--control-edge); }
 .exp-presets .exp-preset { color: var(--ink); background: var(--raised); border-color: var(--control-edge); }
-.exp-presets .exp-preset[aria-pressed=true] { background: var(--teal); color: #052034; border-color: var(--teal); }
+.exp-presets .exp-preset[aria-pressed=true] { background: var(--teal); color: var(--surface); border-color: var(--teal); }
 .exp-pairs :is(th, td) { border-color: var(--line); }
 .exp-pairs thead th { color: var(--ink); background: var(--selected); }
 .exp-pairs tbody tr:nth-child(even) { background: var(--navy); }
@@ -82,7 +82,7 @@ footer { color: var(--slate); }
 .exp-track { background: var(--selected); }
 .exp-method summary { color: var(--blue); }
 
-/* Scope overrides to field controls so the editable SVG and exports keep the white paper. */
+/* Scope overrides to field controls so the editable SVG and exports keep the var(--surface) paper. */
 #drawing .field-drawing, #drawing .fd-details, #drawing legend { color: var(--ink); }
 #drawing .fd-details { border-color: var(--line); }
 #drawing fieldset { background: var(--surface); border-color: var(--line); }
@@ -90,13 +90,13 @@ footer { color: var(--slate); }
   color: var(--ink); background-color: var(--raised); border-color: var(--control-edge);
 }
 #drawing .field-drawing :is(button, select):hover { color: var(--ink); background: var(--selected); border-color: var(--blue); }
-#drawing .field-drawing [data-act=print] { color: #052034; background: #b2e8ff; border-color: var(--blue); }
+#drawing .field-drawing [data-act=print] { color: var(--viewport); background: var(--layer-upper); border-color: var(--blue); }
 #drawing .fd-status { color: var(--slate); }
-#drawing .fd-warn { background: #31251a; color: var(--amber); border-color: var(--amber); }
+#drawing .fd-warn { background: var(--warning-bg); color: var(--amber); border-color: var(--amber); }
 
 body :is(a, button, input, select, summary, textarea, [tabindex]):focus-visible,
 .edi-root :is(button, input, select):focus-visible,
 .evt-inspector :is(button, select, input, summary):focus-visible,
 #drawing .field-drawing :focus-visible, .exp-input-line:focus-within {
-  outline: 2px solid #9ddfff; outline-offset: 2px;
+  outline: 2px solid var(--layer-upper); outline-offset: 2px;
 }

@@ -2,18 +2,6 @@
    are defined by drawing.js and are independent of the on-screen paper surround. */
 :is(#scene-page, #exposure-page, #drawing-page) {
   color-scheme: light;
-  --paper: #fff;
-  --surface: #fff;
-  --raised: #f0f4f7;
-  --selected: #e3f2f0;
-  --navy: #172d43;
-  --ink: #172d43;
-  --slate: #475b6c;
-  --teal: #006b67;
-  --blue: #125176;
-  --amber: #824900;
-  --line: #c8d3da;
-  --control-edge: #7e8f9b;
   --hud: var(--sans, Inter, Arial, sans-serif);
   --panel-radius: 5px;
   --panel-padding: clamp(14px, 1.4vw, 22px);
@@ -23,11 +11,11 @@
 }
 :is(#scene-page, #exposure-page, #drawing-page) :is(button, input, select, summary, a, [tabindex]):focus-visible,
 #exposure-page .exp-input-line:focus-within {
-  outline: 2px solid #006b67;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 #scene-page .viewport-card :is(button, canvas):focus-visible {
-  outline-color: #9be8d8;
+  outline-color: var(--focus-light);
 }
 
 /* Reserve a control rail above the canvas so a target or track can never be
@@ -36,9 +24,9 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  background: #142b3b;
-  color: #f1f6fa;
-  border-color: #273f50;
+  background: var(--navy);
+  color: var(--raised);
+  border-color: var(--ink);
   border-radius: var(--panel-radius);
 }
 .viewport-card :is(.viewport-top, .viewport-tools) {
@@ -50,40 +38,43 @@
 .viewport-top h2 { font: 650 1.05rem/1.3 var(--sans); letter-spacing: -.015em; }
 .viewport-top .unit-tag {
   font: 500 .8rem/1.3 var(--sans);
-  color: #cbd9e2;
-  border-left: 1px solid #67808f;
+  color: var(--line);
+  border-left: 1px solid var(--control-edge);
   padding-left: 10px;
   white-space: nowrap;
 }
 .viewport-tools { margin: 0; gap: 7px; padding: 7px 12px; }
 .viewport-tools :is(.camera-group, .zoom-group) {
-  background: #1b3547;
-  border: 1px solid #6a8292;
+  background: var(--ink);
+  border: 1px solid var(--control-edge);
   border-radius: 3px;
   padding: 1px;
 }
 .viewport-tools button {
-  color: #e2edf4;
+  color: var(--divider);
   border-radius: 2px;
   padding: 5px 8px;
   min-height: 30px;
   font-size: .875rem;
 }
-.viewport-tools button:is(:hover, [aria-pressed=true]) { color: #fff; background: #3e5a6c; }
+.viewport-tools button:is(:hover, [aria-pressed=true]) { color: var(--surface); background: var(--slate); }
 .viewport-card > :is(#scene, #pick-instruction, .scene-key, .event-key) { flex: 0 0 100%; }
-#scene { height: clamp(350px, 52vh, 660px); border-top: 1px solid #304957; }
+#scene { height: clamp(350px, 52vh, 660px); border-top: 1px solid var(--heading); }
 .scene-key, .event-key {
-  background: #193244;
-  color: #e5eff5;
-  border-top: 1px solid #3b5362;
+  background: var(--ink);
+  color: var(--divider);
+  border-top: 1px solid var(--slate);
   padding: 11px 14px;
   font-size: .825rem;
 }
-#pick-instruction { color: #fff; background: #2a4453; border-color: #536d7c; }
-#pick-instruction button { color: var(--ink); background: white; border-color: white; }
+#pick-instruction { color: var(--surface); background: var(--heading); border-color: var(--muted); }
+#pick-instruction button { color: var(--ink); background: var(--surface); border-color: var(--surface); }
 .scene-controls { padding: 7px 1px; font-size: .875rem; }
 .scene-controls label { min-height: 32px; }
-#conflicts { background: #fff5e4; border-color: #b87b28; color: #764709; }
+#conflicts { background: var(--warning-bg); border-color: var(--warning-line); color: var(--amber); }
+#workspace-content #conflicts { margin: 10px 0 0; overflow-wrap: anywhere; max-height: 24vh; overflow: auto; }
+#workspace-content #conflicts button { font-weight: 650; min-height: 34px; }
+.scene-controls { flex-wrap: wrap; }
 .scene-summary {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
@@ -125,7 +116,7 @@
   gap: 7px;
   min-height: 34px;
   padding: 6px var(--panel-padding);
-  color: #364d5e;
+  color: var(--slate);
   font-size: .875rem;
   list-style: none;
   user-select: none;
@@ -148,16 +139,16 @@
   border-left: 3px solid transparent;
   border-radius: 0;
 }
-.edi-group .edi-object[aria-pressed=true] { color: #134b4c; border-left-color: var(--teal); background: var(--selected); }
-.edi-upper svg { color: #345c8d; }
-.edi-lower svg, .edi-distance { color: #006b67; }
-.edi-roi svg { color: #83530c; }
-.edi-exclusion svg, .edi-actions .edi-delete { color: #9a3844; }
+.edi-group .edi-object[aria-pressed=true] { color: var(--teal-strong); border-left-color: var(--teal); background: var(--selected); }
+.edi-upper svg { color: var(--blue); }
+.edi-lower svg, .edi-distance { color: var(--teal); }
+.edi-roi svg { color: var(--amber); }
+.edi-exclusion svg, .edi-actions .edi-delete { color: var(--danger); }
 .edi-parts svg, .edi-measurements svg { color: var(--slate); }
 .edi-properties { padding: 16px var(--panel-padding); gap: 11px; }
 .edi-selection { margin-bottom: 2px; }
 .edi-field, .edi-coords legend, .evt-field { font-size: .875rem; }
-.edi-menu, .edi-import { border-block: 1px solid var(--line); background: #f3f7f8; }
+.edi-menu, .edi-import { border-block: 1px solid var(--line); background: var(--paper); }
 .edi-field :is(input, select), .evt-field select {
   min-height: 38px;
   border-radius: 3px;
@@ -172,24 +163,24 @@
   padding-right: 28px;
 }
 .edi-btn, .evt-inspector button, .evt-player button {
-  background-color: #fff;
+  background-color: var(--surface);
   border-color: var(--control-edge);
   border-radius: 3px;
 }
 .edi-actions .edi-btn { background-color: transparent; }
 .edi-import .edi-solid, .edi-toolbar .edi-btn:first-child, .evt-transport button.evt-play,
-#drawing .fd-setup > .fd-actions [data-act=print] { color: white; background: var(--teal); border-color: var(--teal); }
+#drawing .fd-setup > .fd-actions [data-act=print] { color: var(--surface); background: var(--teal); border-color: var(--teal); }
 .edi-import .edi-solid:hover, .edi-toolbar .edi-btn:first-child:hover, .evt-transport button.evt-play:hover:not(:disabled),
-#drawing .fd-setup > .fd-actions [data-act=print]:hover { color: white; background: #004f4e; border-color: #004f4e; }
+#drawing .fd-setup > .fd-actions [data-act=print]:hover { color: var(--surface); background: var(--teal-strong); border-color: var(--teal-strong); }
 
 /* Keep sample provenance and fit parameters together. */
 .evt-controls { padding-top: 16px; }
-.evt-display { background: #f2f7f7; border-color: var(--line); }
+.evt-display { background: var(--paper); border-color: var(--line); }
 .evt-row { padding: 7px 0; }
 .evt-row dd { font: 600 .89rem/1.45 var(--sans); font-variant-numeric: tabular-nums; }
 .evt-note { font-size: .875rem; }
 .evt-number { font-family: var(--sans); font-weight: 650; }
-.evt-status { color: #095a57; }
+.evt-status { color: var(--teal-strong); }
 .evt-actions button { background: transparent; }
 .evt-layer input, .scene-controls input, #drawing .fd-layer-list input { accent-color: var(--teal); }
 .evt-mobile-player { background: transparent; }
@@ -205,7 +196,7 @@
   display: grid;
   grid-template-columns: repeat(3,minmax(0,1fr));
   gap: 0;
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--panel-radius);
   overflow: hidden;
@@ -220,33 +211,33 @@
 }
 .exp-metrics .exp-metric + .exp-metric { border-left: 1px solid var(--line); }
 .exp-metrics .exp-metric:first-child {
-  border: none; border-top: 3px solid var(--teal); color: var(--ink); background: #eaf4f2;
+  border: none; border-top: 3px solid var(--teal); color: var(--ink); background: var(--selected);
   padding-top: calc(clamp(14px,1.55vw,25px) - 3px);
 }
-.exp-metric-label { color: #345060; }
+.exp-metric-label { color: var(--slate); }
 .exp-value {
   font: 650 clamp(25px, 2.7vw, 42px)/1.1 var(--sans);
   font-variant-numeric: tabular-nums;
   letter-spacing: -.035em;
 }
-.exp-metric:first-child .exp-value { color: #0c5355; }
-.exp-metric:first-child .exp-metric-unit { color: #425a65; }
+.exp-metric:first-child .exp-value { color: var(--teal-strong); }
+.exp-metric:first-child .exp-metric-unit { color: var(--slate); }
 .exp-settings-heading, .exp-block h2, #drawing .field-drawing h2 {
   margin: 0; color: var(--ink); font: 650 1.09rem/1.3 var(--sans); letter-spacing: -.015em;
 }
 .exp-settings-heading { grid-column: 1/-1; }
-.exp-settings, .exp-block, .exp-method { background: #fff; border-color: var(--line); border-radius: var(--panel-radius); }
+.exp-settings, .exp-block, .exp-method { background: var(--surface); border-color: var(--line); border-radius: var(--panel-radius); }
 .exp-settings { padding: var(--panel-padding); gap: 13px 17px; }
 .exp-block { padding: var(--panel-padding); }
-.exp-field-label { color: #354d5d; }
-.exp-input-line { background: #fff; border-radius: 3px; }
-.exp-presets .exp-preset { border-radius: 3px; padding: 4px 8px; background: #fff; }
-.exp-presets .exp-preset[aria-pressed=true] { color: #fff; background: var(--teal); }
+.exp-field-label { color: var(--slate); }
+.exp-input-line { background: var(--surface); border-radius: 3px; }
+.exp-presets .exp-preset { border-radius: 3px; padding: 4px 8px; background: var(--surface); }
+.exp-presets .exp-preset[aria-pressed=true] { color: var(--surface); background: var(--teal); }
 .exp-pairs :is(th, td) { padding: 11px 10px; border-color: var(--line); }
-.exp-pairs thead th { background: #e8eef2; color: #254157; font-size: .875rem; }
-.exp-pairs tbody tr:nth-child(even) { background: #f5f8fa; }
+.exp-pairs thead th { background: var(--divider); color: var(--heading); font-size: .875rem; }
+.exp-pairs tbody tr:nth-child(even) { background: var(--subtle); }
 .exp-inspect { display: block; }
-.exp-track { background: #e0e9eb; height: .45rem; border-radius: 1px; }
+.exp-track { background: var(--divider); height: .45rem; border-radius: 1px; }
 .exp-method-body a { color: var(--blue); text-underline-offset: 3px; }
 
 /* Screen-only drafting bench. Printing uses an isolated, dimensioned SVG. */
@@ -259,7 +250,7 @@
 #drawing :is(.fd-setup, .fd-worktable) {
   border: 1px solid var(--line);
   border-radius: var(--panel-radius);
-  background: #fff; min-width: 0;
+  background: var(--surface); min-width: 0;
 }
 #drawing .fd-setup { padding: var(--panel-padding); }
 #drawing .fd-setup > .fd-fields {
@@ -267,13 +258,13 @@
   margin-top: 15px; gap: 10px;
 }
 #drawing .fd-setup > .fd-fields > label:first-child { grid-column: 1/-1; }
-#drawing .field-drawing :is(button,select,input:not([type=checkbox])) { background-color: #fff; border-radius: 3px; }
+#drawing .field-drawing :is(button,select,input:not([type=checkbox])) { background-color: var(--surface); border-radius: 3px; }
 #drawing .field-drawing :is(select,button):hover { background-color: var(--raised); }
 #drawing .field-drawing select:hover { background-image: var(--select-arrow); }
 #drawing .fd-details { margin: 15px 0; }
-#drawing .fd-details summary { padding: 11px 2px; color: #284b5a; }
+#drawing .fd-details summary { padding: 11px 2px; color: var(--heading); }
 #drawing .fd-detail-grid { grid-template-columns: minmax(0,1fr); gap: 10px; }
-#drawing fieldset { margin: 0; border-radius: 3px; background: #f5f8f9; }
+#drawing fieldset { margin: 0; border-radius: 3px; background: var(--subtle); }
 #drawing .fd-layer-list { gap: 3px 11px; padding: 10px 0; }
 #drawing .fd-layer-list label { min-height: 31px; }
 #drawing .fd-setup > .fd-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
@@ -285,10 +276,10 @@
 #drawing .fd-sheet {
   padding: clamp(8px,1.6vw,24px);
   border: none; border-radius: 0 0 var(--panel-radius) var(--panel-radius);
-  background: #e1e7eb; overflow: auto;
+  background: var(--divider); overflow: auto;
 }
-#drawing .fd-sheet svg { box-shadow: 0 1px 4px #172f4338; }
-#drawing .fd-warn { border-radius: 0; background: #fff5e4; color: #764709; border-color: #b87b28; margin: 0; }
+#drawing .fd-sheet svg { box-shadow: 0 1px 4px var(--shadow); }
+#drawing .fd-warn { border-radius: 0; background: var(--warning-bg); color: var(--amber); border-color: var(--warning-line); margin: 0; }
 #drawing .fd-status { color: var(--slate); }
 
 @media (max-width: 1180px) {
@@ -320,6 +311,8 @@
   .scene-summary > div { padding: 11px 9px; }
   .scene-summary div span { font-size: .825rem; }
   .scene-summary b { font-size: 1.1rem; overflow-wrap: anywhere; }
+  #drawing .fd-setup > .fd-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #drawing .fd-setup > .fd-fields > label:first-child { grid-column: 1 / -1; }
   #drawing .fd-setup > .fd-fields select { width: 100%; min-width: 0; }
   .exp-table-wrap { margin-inline: -9px; }
   .exp-pairs :is(th,td) { padding-inline: 7px; }

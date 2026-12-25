@@ -82,7 +82,7 @@ export function sampleGeometricEvent(plan, upperId, lowerId, seed) {
       b = [x, y, receiver.z];
     }
     const truth = anchor === upper ? [a, b] : [b, a];
-    return { truth, fits: [], hits: truth.map(point => [...point]), poca: null,
+    return { seed: seed >>> 0, tries: trial + 1, truth, fits: [], hits: truth.map(point => [...point]), poca: null,
       thetaMrad: null, momentumGeV: null, reconstructed: false, status: 'Geometric panel crossings' };
   }
   return null;

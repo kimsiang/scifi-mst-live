@@ -8,6 +8,7 @@
 <title>SciFi Muography · Muon Technology Laboratory</title>
 <link rel="icon" href="../assets/brand/mtl-icon.png" type="image/png">
 <link rel="apple-touch-icon" href="../assets/brand/mtl-icon.png">
+<link rel="stylesheet" href="../assets/styles/tokens.css">
 <link rel="stylesheet" href="planner.css">
 <link rel="stylesheet" href="editor.css">
 <link rel="stylesheet" href="exposure.css">
@@ -31,6 +32,8 @@
       <div class="file-panel">
         <label for="plan-name">Survey name</label>
         <input id="plan-name" value="SciFi slab survey" maxlength="96" required autocomplete="off">
+        <label for="datum">Coordinate datum</label>
+        <input id="datum" maxlength="48" required autocomplete="off">
         <div class="file-status"><span id="draft-state">Local draft</span><button type="button" id="undo" disabled>Undo edit</button></div>
         <div class="project-actions">
           <button id="new-plan" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3.5 3h8l5 5v9h-13zM11 3v5h5M7 12h6M10 9v6"/></svg>New plan</button>
@@ -38,6 +41,13 @@
           <button id="save-plan" class="primary" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2.5v9m-3.7-3.7L10 11.5l3.7-3.7M3 12.5v4h14v-4"/></svg>Save plan</button>
           <input id="plan-file" type="file" hidden accept=".json,application/json">
         </div>
+        <div class="issue-controls">
+          <output id="issue-details"></output>
+          <button id="review-plan" type="button">Mark reviewed</button>
+        </div>
+        <label for="recover-list">Recent local revisions</label>
+        <select id="recover-list"></select>
+        <button id="recover-plan" type="button">Recover as a copy</button>
       </div>
     </details>
   </div>
@@ -54,15 +64,25 @@
 </nav>
 <main id="workspace-content" tabindex="-1">
   <div id="offered-setup" class="offer" hidden><span>Your saved draft is open. A detector layout is also available from the event display.</span><button id="use-live" type="button">Use live geometry</button><button id="dismiss-live" type="button">Dismiss</button></div>
-  <div class="notice" id="message" role="status" hidden></div>
-  <section class="intro" aria-labelledby="title">
+  <div class="offer" id="storage-warning" role="alert" hidden>
+    <span></span><button id="copy-plan" type="button">Save as local copy</button>
+    <button id="download-plan" type="button">Download JSON</button>
+  </div>
+  <div class="offer" id="edited-setup" hidden>
+    <span role="status"></span>
+    <button id="review-setup" type="button">Review</button>
+    <button id="apply-live-setup" type="button" hidden>Apply setup to survey</button>
+    <button id="discard-setup" type="button">Discard</button>
+  </div>
+  <div class="notice" id="message" role="status" hidden><span></span><button type="button" id="undo-last" hidden></button></div>
+  <div id="conflicts" role="status" hidden></div>
+  <div class="intro">
     <div><h1 id="title">Deployment layout</h1><p id="view-description">Position detector arms, structures and inspection regions in survey coordinates.</p></div>
-  </section>
+  </div>
   <section id="live-display" aria-label="SciFi-MST Live instrument" hidden>
     <div id="live-panel-actions">
       <label id="live-pair-label" hidden>Detector pair <select id="live-pair"></select></label>
       <span id="live-status" role="status"></span>
-      <button id="apply-live-setup" type="button" hidden>Apply setup to survey</button>
     </div>
   </section>
   <section id="scene-page" aria-labelledby="layout-tab">
@@ -71,17 +91,21 @@
         <section class="viewport-card" aria-label="Deployment geometry">
           <div class="viewport-top"><h2 id="scene-title">Survey volume</h2><span class="unit-tag">mm <span> / </span> Z up</span></div>
           <div class="viewport-tools">
-            <div class="camera-group" aria-label="Camera view"><button data-camera="orbit" aria-pressed="true">Orbit</button><button data-camera="top" aria-pressed="false">Plan</button><button data-camera="front" aria-pressed="false">Front</button></div>
+            <div class="camera-group" role="group" aria-label="Camera view"><button data-camera="orbit" aria-pressed="true">Orbit</button><button data-camera="top" aria-pressed="false">Plan</button><button data-camera="front" aria-pressed="false">Front</button></div>
             <div class="zoom-group"><button id="minus" title="Zoom out" aria-label="Zoom out">−</button><button id="plus" title="Zoom in" aria-label="Zoom in">+</button><button id="fit">Fit</button></div>
           </div>
-          <div id="scene" aria-label="Three-dimensional deployment scene"></div>
+          <div id="scene" role="group" aria-label="Three-dimensional deployment scene"></div>
           <div id="pick-instruction" role="status" hidden><span></span><button type="button" id="cancel-pick">Cancel</button></div>
           <div class="event-key" id="event-key" hidden><span data-layer="truth"><i class="truth"></i>Simulated path</span><span data-layer="fits"><i class="fits"></i>Track fit</span><span data-layer="hits"><i class="hits"></i><span data-key-label>Fibre clusters</span></span><span data-layer="poca"><i class="poca"></i>PoCA</span></div>
-          <div class="scene-key" id="layout-key"><span><i class="upper"></i>Upper panel</span><span><i class="lower"></i>Lower panel</span><span><i class="roi"></i>Region of interest</span><span><i class="exclusion"></i>Exclusion</span></div>
+          <div class="scene-key" id="layout-key"><span><i class="upper"></i>Upper panel</span><span><i class="lower"></i>Lower panel</span><span><i class="roi"></i>Region of interest (ROI)</span><span><i class="exclusion"></i>Exclusion</span></div>
         </section>
-        <div id="event-transport" class="mobile-event-transport" hidden aria-label="Event playback"></div>
-        <div class="scene-controls"><label><input type="checkbox" id="coverage" checked> Show pair coverage</label><span>Drag the background to orbit.</span></div>
-        <div id="conflicts" role="status" hidden></div>
+        <div id="selection-strip" hidden></div>
+        <div id="event-transport" class="mobile-event-transport" role="group" hidden aria-label="Event playback"></div>
+        <div class="scene-controls">
+          <label><input type="checkbox" id="coverage" checked> Pair coverage</label>
+          <label><input type="checkbox" id="clearance" checked> Clearance envelopes</label>
+          <span>Drag to orbit.</span>
+        </div>
         <section id="summary" class="scene-summary" aria-label="Layout estimates">
           <div><span>Detector panels</span><b id="panel-count">–</b></div>
           <div><span>Upper–lower pairs</span><b id="pair-count">–</b></div>
@@ -89,10 +113,10 @@
           <div class="summary-actions"><button type="button" id="see-events">Inspect events</button><button type="button" id="see-rates">View exposure</button></div>
         </section>
       </div>
-      <aside class="inspector" id="workspace-inspector" aria-label="Layout editor"><div id="editor"></div><div id="events" hidden></div></aside>
+      <section class="inspector" id="workspace-inspector" aria-label="Layout editor"><div id="editor"></div><div id="events" hidden></div></section>
     </div>
   </section>
-  <section id="exposure-page" aria-labelledby="exposure-tab" hidden><div id="exposure"></div></section>
+  <section id="exposure-page" aria-labelledby="exposure-tab" hidden><p id="forecast-revision"></p><div id="exposure"></div></section>
   <section id="drawing-page" aria-labelledby="drawing-tab" hidden><div id="drawing"></div></section>
   <noscript>Enable JavaScript to edit a survey or inspect simulated events.</noscript>
 </main>

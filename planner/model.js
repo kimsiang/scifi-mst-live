@@ -85,6 +85,42 @@ function drawingSettings(raw) {
   return out;
 }
 
+// Use the same local corner as the original arm-spacing annotation. The Z
+// coordinate is always the effective plane, even when hardware is displayed.
+function panelDatum(panel) {
+  const angle = panel.yaw * Math.PI / 180;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [
+    coord(panel.x - c * panel.w / 2 + s * panel.d / 2, 'Panel datum X'),
+    coord(panel.y - s * panel.w / 2 - c * panel.d / 2, 'Panel datum Y'),
+    panel.z
+  ];
+}
+
+function isLegacyArmSpacing(m) {
+  // Only migrate the original, unedited template. An explicit null means
+  // the operator deliberately detached the dimension at these coordinates.
+  return !Object.hasOwn(m, 'panelIds') && m.id === 'arm-spacing' &&
+    m.name === 'Arm separation' && m.axis === 'z' &&
+    m.a[0] === -250 && m.a[1] === -250 && m.a[2] === 377 &&
+    m.b[0] === -250 && m.b[1] === -250 && m.b[2] === -377;
+}
+
+export function validateIssue(value) {
+  const {id, revision, date, datum, state} = record(value, 'Survey issue');
+  if (typeof id !== 'string' || !/^[A-F0-9]{12,16}$/.test(id)) {
+    fail('Survey ID needs 12–16 uppercase hexadecimal characters.');
+  }
+  if (!Number.isSafeInteger(revision) || revision < 1) fail('Survey revision must be a positive integer.');
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
+    fail('Issue date must be a valid calendar date in YYYY-MM-DD format.');
+  }
+  const label = text(datum, 'Coordinate datum');
+  if (label.length > 48) fail('Coordinate datum can have up to 48 characters.');
+  return {id, revision, date, datum:label, state:oneOf(state, ['draft', 'reviewed'], 'Issue state')};
+}
+
 export function validatePlan(raw) {
   record(raw, 'Plan');
   if (raw.version !== 1) fail('Unsupported plan version. Open a version 1 SciFi field plan.');
@@ -107,6 +143,8 @@ export function validatePlan(raw) {
   const panels = list(raw.panels, LIMITS.panels, 'Detectors').map(p => {
     const panel = { ...box(p, 't'), role: oneOf(p.role, ['upper', 'lower'], 'Detector arm'), yaw: angle(p.yaw, 'Detector yaw') };
     if ('controlUnitId' in p && p.controlUnitId !== '') panel.controlUnitId = text(p.controlUnitId, 'Control unit ID');
+    if ('margin' in p) panel.margin = size(p.margin, 'Detector clearance margin', true);
+    if ('stackSpan' in p) panel.stackSpan = size(p.stackSpan, 'Superlayer centre span', true);
     return panel;
   });
   const parts = list(raw.parts, LIMITS.parts, 'Structural parts').map(p => {
@@ -135,18 +173,40 @@ export function validatePlan(raw) {
   const zones = list(raw.zones, LIMITS.zones, 'Zones').map(z => ({
     ...box(z), kind: oneOf(z.kind, ['roi', 'exclusion'], 'Zone type')
   }));
-  const measurements = list(raw.measurements, LIMITS.measurements, 'Measurements').map(m => ({
-    ...identity(m), a: point(m.a, 3, 'First point'), b: point(m.b, 3, 'Second point'),
-    axis: oneOf(m.axis, ['free', 'x', 'y', 'z'], 'Measurement axis')
-  }));
+  const measurements = [];
+  for (const m of list(raw.measurements, LIMITS.measurements, 'Measurements')) {
+    const dimension = {
+      ...identity(m), a: point(m.a, 3, 'First point'), b: point(m.b, 3, 'Second point'),
+      axis: oneOf(m.axis, ['free', 'x', 'y', 'z'], 'Measurement axis')
+    };
+    const links = isLegacyArmSpacing(m) ? ['upper-arm', 'lower-arm'] : m.panelIds;
+    if (links === null) {
+      dimension.panelIds = null;
+    } else if (links !== undefined) {
+      if (!Array.isArray(links) || links.length !== 2 || links[0] === links[1] ||
+          links.some(id => typeof id !== 'string' || !id)) {
+        fail('A linked dimension needs two distinct detector IDs.');
+      }
+      const [a, b] = links.map(id => panels.find(panel => panel.id === id));
+      // Removing a detector also removes dimensions that depend on it.
+      if (!a || !b) continue;
+      dimension.panelIds = [...links];
+      dimension.a = panelDatum(a);
+      dimension.b = panelDatum(b);
+    }
+    measurements.push(dimension);
+  }
   const s = record(raw.settings, 'Exposure settings');
   let instrument;
   if ('instrument' in raw) {
     const saved = record(raw.instrument, 'Instrument');
-    instrument = { parameters: physicalParameters(saved.parameters) };
+    // Let older surveys reopen for geometric inspection even if their mats
+    // do not fit. resolveInstrument applies strict validation before transport.
+    instrument = { parameters: physicalParameters(saved.parameters, {allowLegacySlab:true}) };
   }
-  return {
+  const plan = {
     ...(instrument ? { instrument } : {}),
+    ...('issue' in raw ? {issue:validateIssue(raw.issue)} : {}),
     version: 1, name: text(raw.name, 'Plan name'), panels, parts, zones, measurements,
     settings: { intensity: number(s.intensity, 'Vertical intensity', 0, 100000),
       efficiency: number(s.efficiency, 'Efficiency', 0, 1),
@@ -154,6 +214,17 @@ export function validatePlan(raw) {
       days: number(s.days, 'Exposure days', 0, 36525, true) },
     drawing: drawingSettings(raw.drawing)
   };
+  // Older surveys without instrument metadata can use the default stack
+  // only when the saved structure matches the laboratory reference model.
+  const missingSpan = panels.filter(p => p.stackSpan === undefined &&
+    (p.id === 'upper-arm' || p.id === 'lower-arm'));
+  if (missingSpan.length) {
+    const { parameters } = instrument ?? instrumentCompatibility(plan);
+    if (parameters) {
+      for (const panel of missingSpan) panel.stackSpan = (parameters.nsl - 1) * parameters.lever;
+    }
+  }
+  return plan;
 }
 
 function centredMesh(name, material, vertices, faces) {
@@ -172,6 +243,10 @@ function rebarMats(bars, g) {
     const mat = oneOf(bar.mesh, [-1,1], 'Bar mat');
     const r = size(bar.r, 'Bar radius');
     const offset = coord(bar.a, 'Bar offset'), z = coord(bar.z, 'Bar elevation');
+    const transverseSpan = axis === 0 ? g.objY : g.objX;
+    if (Math.abs(z) + r > g.objZ / 2 || Math.abs(offset) + r > transverseSpan / 2) {
+      fail('Reinforcement extends outside the concrete slab. Check the bar positions and diameter.');
+    }
     if (!mats.has(mat)) mats.set(mat, {vertices: [], faces: []});
     const {vertices,faces} = mats.get(mat);
     const span = (axis === 0 ? g.objX : g.objY) / 2;
@@ -241,13 +316,16 @@ export function fromLiveGeometry(g) {
     x:0, y:0, z:role === 'upper' ? g.upperZ : g.lowerZ, w:g.detX, d:g.detY, t:g.panelThickness, yaw:0
   }));
   const parameters = 'parameters' in g ? physicalParameters(g.parameters, {live:true}) : null;
+  if (parameters && ['objX','objY','objZ'].some(key => !near(g[key], parameters[key]))) {
+    fail('Slab dimensions differ from the instrument setup.');
+  }
   // The compact URL handoff omits bulky bar meshes. Rebuild those from the
   // exact transferred parameters. Older payloads without metadata remain geometric.
   if (parameters && (g.bars === undefined || g.void === undefined)) {
     const canonical = canonicalSetup(parameters);
     g = {...g, bars:g.bars ?? canonical.bars, void:g.void === undefined ? canonical.void : g.void};
   }
-  const roi = {id:'scan-volume',name:'Inspection volume',kind:'roi',x:0,y:0,z:0,
+  const roi = {id:'scan-volume',name:'Inspection ROI',kind:'roi',x:0,y:0,z:0,
     w:Math.min(g.objX,g.detX)*0.4,d:Math.min(g.objY,g.detY)*0.4,h:g.objZ*0.5};
   const plan = {
     version:1,name:'SciFi slab survey',panels:planes,parts:structuralParts(g),zones:[roi],measurements:[],
@@ -260,11 +338,11 @@ export function fromLiveGeometry(g) {
 
 export function defaultPlan() {
   const p = fromLiveGeometry(canonicalSetup(DEF));
-  Object.assign(p.zones[0],{name:'Rebar inspection volume',x:110,y:-150,z:-82,w:200,d:80,h:70});
+  Object.assign(p.zones[0],{name:'Rebar ROI',x:110,y:-150,z:-82,w:200,d:80,h:70});
   p.zones.push({id:'keep-clear',name:'Bench access strip',kind:'exclusion',x:0,y:365,z:180,w:1000,d:70,h:400});
   p.measurements.push({id:'arm-spacing',name:'Arm separation',
-    a:[-p.panels[0].w/2,-p.panels[0].d/2,p.panels[0].z],
-    b:[-p.panels[1].w/2,-p.panels[1].d/2,p.panels[1].z],axis:'z'});
+    panelIds:p.panels.map(panel => panel.id),
+    a:panelDatum(p.panels[0]), b:panelDatum(p.panels[1]), axis:'z'});
   p.drawing.section = [[-500,-150],[500,-150]];
   return p;
 }
@@ -388,7 +466,8 @@ export function overlayInstrumentSetup(plan, upperId, lowerId, setup, origin) {
     const selectedRole = roles.get(p.id);
     if (!selectedRole) return p;
     const update = inWorld(incoming.panels.find(q => q.role === selectedRole));
-    return {...p, x:update.x, y:update.y, z:update.z, w:update.w, d:update.d, t:update.t, yaw:update.yaw};
+    return {...p, x:update.x, y:update.y, z:update.z, w:update.w, d:update.d, t:update.t,
+      yaw:update.yaw, stackSpan:update.stackSpan};
   });
   old.instrument = incoming.instrument;
   return validatePlan(old);

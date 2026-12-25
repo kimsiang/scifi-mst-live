@@ -1,7 +1,8 @@
 import { importMeshes, makeId, LIMITS } from './model.js';
+import { clearanceEnvelope, placeNewPanel } from './clearance.js';
 
 const GROUPS = [
-  ['panels', 'Detectors'], ['zones', 'Scan volumes'],
+  ['panels', 'Detectors'], ['zones', 'ROI and exclusions'],
   ['parts', 'Structure'], ['measurements', 'Dimensions'],
 ];
 const AXES = ['x', 'y', 'z'];
@@ -41,8 +42,8 @@ function button(label, handler, glyph, className = '') {
 }
 function typeOf(group, obj) {
   if (group === 'panels') return [obj.role, obj.role === 'upper' ? 'Upper detector' : 'Lower detector'];
-  if (group === 'zones') return [obj.kind, obj.kind === 'roi' ? 'Region of interest' : 'Exclusion zone'];
-  if (group === 'parts') return ['parts', obj.vertices ? 'Imported mesh' : 'Structure block'];
+  if (group === 'zones') return [obj.kind, obj.kind === 'roi' ? 'Region of interest (ROI)' : 'Exclusion zone'];
+  if (group === 'parts') return ['parts', obj.vertices ? 'Imported structure' : 'Structure'];
   return ['measurements', 'Dimension'];
 }
 function lengthOf(m) {
@@ -66,6 +67,11 @@ function distinctName(objects, base) {
   return `${base} ${n}`;
 }
 
+export function focusInView(control) {
+  control.focus({ preventScroll: true });
+  control.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
 export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
   let plan, selection, formKey, listKey, bindings = [], importPending = false;
   const objectButtons = new Map();
@@ -85,20 +91,78 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
   root.append(top, commands, addMenu, importer, library, form);
   host.replaceChildren(root);
 
-  const addButton = button('Add object', () => setPanel(addMenu.hidden ? 'add' : null), 'add');
-  const importButton = button('Import CAD', () => setPanel(importer.hidden ? 'import' : null), 'import');
+  const strip = document.getElementById('selection-strip');
+  const phone = window.matchMedia('(max-width: 800px)');
+  const bar = el('div', 'edi-quick-bar');
+  const summary = el('div', 'edi-quick-summary');
+  const selectedName = el('strong');
+  const position = el('span');
+  summary.setAttribute('role', 'status');
+  summary.append(selectedName, position);
+  const edit = button('Edit', () => openPanel('edit'), null, 'edi-quick-edit');
+  const add = button('Add', () => openPanel('add'), 'add', 'edi-quick-add');
+  const back = button('Back to scene', returnToScene, null, 'edi-back');
+  form.id = 'object-properties';
+  addMenu.id = 'object-choices';
+  edit.setAttribute('aria-controls', form.id);
+  add.setAttribute('aria-controls', addMenu.id);
+  bar.append(summary, edit, add, back);
+  strip.classList.add('edi-root');
+  strip.append(bar);
+
+  const addButton = button('Add object', () => openPanel(addMenu.hidden ? 'add' : null), 'add');
+  const importButton = button('Import CAD', () => openPanel(importer.hidden ? 'import' : null), 'import');
+  addButton.setAttribute('aria-controls', addMenu.id);
   commands.append(addButton, importButton);
   function setPanel(mode) {
     addMenu.hidden = mode !== 'add';
     importer.hidden = mode !== 'import';
+    form.hidden = phone.matches && mode !== 'edit';
+    edit.hidden = add.hidden = !!mode;
+    back.hidden = !mode;
     addButton.setAttribute('aria-expanded', String(!addMenu.hidden));
     importButton.setAttribute('aria-expanded', String(!importer.hidden));
   }
-  setPanel(null);
+  function openPanel(mode, target) {
+    setPanel(mode);
+    if (phone.matches) strip.scrollIntoView({ block: 'start' });
+    if (target) focusInView(target);
+    else if (mode === 'add') focusInView(addMenu.querySelector('button'));
+    else if (mode === 'import') focusInView(importer.querySelector('select'));
+    else if (mode === 'edit') focusInView(form.querySelector('input'));
+  }
+  function returnToScene() {
+    setPanel(null);
+    const scene = document.querySelector('#scene canvas');
+    scene.focus({ preventScroll: true });
+    scene.scrollIntoView({ block: 'center' });
+  }
+  function startPick(mode, trigger) {
+    setPanel(null);
+    onPick(mode, trigger);
+  }
+  function restorePick(trigger) {
+    openPanel(addMenu.contains(trigger) ? 'add' : 'edit', trigger);
+  }
+  function enterCoordinates(mode, firstPoint) {
+    if (mode === 'measure' && !addObject('measurements', firstPoint)) return;
+    const fields = form.querySelectorAll('.edi-coords input');
+    openPanel('edit', fields[firstPoint ? 3 : 0]);
+  }
+  strip.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || back.hidden) return;
+    event.preventDefault();
+    if (!importer.hidden) openPanel('add', importButton);
+    else {
+      const trigger = addMenu.hidden ? edit : add;
+      setPanel(null);
+      focusInView(trigger);
+    }
+  });
   root.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
     const trigger = !addMenu.hidden ? addButton : !importer.hidden ? importButton : null;
-    if (trigger) { setPanel(null); trigger.focus(); }
+    if (trigger) { event.preventDefault(); setPanel(null); focusInView(trigger); }
   });
 
   function locate(id = selection) {
@@ -118,42 +182,70 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
     const [group, selected] = locate();
     if (selected) change(group, plan[group].map(obj => obj.id === selected.id ? { ...obj, ...update } : obj), selected.id);
   }
-  function addObject(type) {
+  function appendObject(group, item) {
+    if (group === 'panels') {
+      delete item.controlUnitId;
+      item = placeNewPanel(item, plan, LIMITS.coordinate);
+      if (!item) {
+        onMessage('No free detector position found at this elevation. Move a detector or review the exclusions.');
+        return false;
+      }
+    }
+    return change(group, [...plan[group], item], item.id);
+  }
+  function addObject(type, firstPoint) {
     const part = plan.parts[0];
     const center = { x: part?.x ?? 0, y: part?.y ?? 0, z: part?.z ?? 0 };
     let group, obj;
     if (['upper', 'lower'].includes(type)) {
       group = 'panels';
       const prior = plan.panels.find(p => p.role === type);
-      const size = prior || plan.panels[0];
-      const z = center.z + (type === 'upper' ? 1 : -1) * ((part?.h ?? 250) / 2 + 100);
-      obj = { x: prior ? prior.x + prior.w + 20 : center.x, y: prior?.y ?? center.y, z: prior?.z ?? z,
-        w: size?.w ?? 500, d: size?.d ?? 500, t: size?.t ?? 4, yaw: prior?.yaw ?? 0, role: type,
+      const template = prior || plan.panels[0] || {w: 500, d: 500, t: 4, yaw: 0};
+      const halfDepth = clearanceEnvelope(template, plan).t / 2;
+      const z = center.z + (type === 'upper' ? 1 : -1) * ((part?.h ?? 250) / 2 + 100 + halfDepth);
+      obj = { ...template, x: prior?.x ?? center.x, y: prior?.y ?? center.y, z: prior?.z ?? z, role: type,
         name: distinctName(plan.panels, type === 'upper' ? 'Upper detector' : 'Lower detector') };
     } else if (['roi', 'exclusion'].includes(type)) {
       group = 'zones';
       obj = { ...center, w: 200, d: 200, h: 100, kind: type,
-        name: distinctName(plan.zones, type === 'roi' ? 'Scan volume' : 'Exclusion zone') };
+        name: distinctName(plan.zones, type === 'roi' ? 'ROI' : 'Exclusion zone') };
     } else if (type === 'parts') {
       group = 'parts';
-      obj = { ...center, w: 400, d: 400, h: 200, material: 'Concrete', name: distinctName(plan.parts, 'Structure block') };
+      obj = { ...center, w: 400, d: 400, h: 200, material: 'Concrete', name: distinctName(plan.parts, 'Structure') };
     } else {
       group = 'measurements';
-      const a = [center.x, center.y, center.z];
-      obj = { a, b: [a[0] + 100, a[1], a[2]], axis: 'free', name: distinctName(plan.measurements, 'Dimension') };
+      const a = firstPoint ?? [center.x, center.y, center.z];
+      const dx = a[0] + 100 <= LIMITS.coordinate ? 100 : -100;
+      obj = { a, b: [a[0] + dx, a[1], a[2]], axis: 'free', name: distinctName(plan.measurements, 'Dimension') };
     }
     obj.id = makeId(group);
-    if (change(group, [...plan[group], obj], obj.id)) {
-      setPanel(null);
-      form.querySelector('input')?.focus({ preventScroll: true });
-    }
+    return appendObject(group, obj);
   }
-  for (const [type, label] of [['upper', 'Upper detector'], ['lower', 'Lower detector'], ['roi', 'Region of interest'],
-    ['exclusion', 'Exclusion zone'], ['parts', 'Structure block'], ['measurements', 'Manual dimension']]) {
-    addMenu.append(button(label, () => addObject(type), type, `edi-choice edi-${type}`));
+  for (const [type, label] of [['upper', 'Upper detector'], ['lower', 'Lower detector'], ['roi', 'Region of interest (ROI)'],
+    ['exclusion', 'Exclusion zone'], ['parts', 'Structure'], ['measurements', 'Manual dimension']]) {
+    addMenu.append(button(label, () => {
+      if (addObject(type)) openPanel('edit');
+    }, type, `edi-choice edi-${type}`));
   }
 
-  addMenu.append(button('Pick dimension', () => { setPanel(null); onPick('measure'); }, 'measurements', 'edi-choice edi-measurements'));
+  addMenu.append(button('Pick dimension', event => startPick('measure', event.currentTarget), 'measurements', 'edi-choice edi-measurements'));
+
+  // Reuse the same form and event handlers when the inspector moves below the scene.
+  function arrangeInspector() {
+    commands.hidden = phone.matches;
+    importButton.classList.toggle('edi-choice', phone.matches);
+    if (phone.matches) {
+      addMenu.append(importButton);
+      strip.append(addMenu, importer, form);
+    } else {
+      commands.append(importButton);
+      library.before(addMenu, importer);
+      library.after(form);
+    }
+    setPanel(null);
+  }
+  arrangeInspector();
+  phone.addEventListener('change', arrangeInspector);
 
   const units = el('select');
   for (const [value, label] of [['mm', 'Millimetres (mm)'], ['cm', 'Centimetres (cm)'], ['m', 'Metres (m)']]) units.append(option(value, label));
@@ -171,7 +263,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
       const parts = await importMeshes(files, units.value);
       if (target !== plan) throw new Error('The layout changed during import. Choose the files again to add them to the current layout.');
       if (change('parts', [...plan.parts, ...parts], parts[0].id)) {
-        setPanel(null);
+        openPanel('edit');
         onMessage(`Imported ${parts.length} structure ${parts.length === 1 ? 'part' : 'parts'}.`);
       }
     } catch (err) { onMessage(err.message); }
@@ -200,7 +292,10 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
           const row = el('button', `edi-object edi-${key}`);
           row.type = 'button'; row.setAttribute('aria-label', `${obj.name}, ${label}`);
           row.append(icon(key), el('span', '', obj.name));
-          row.addEventListener('click', () => { setPanel(null); onSelect(obj.id); });
+          row.addEventListener('click', () => {
+            onSelect(obj.id);
+            openPanel(phone.matches ? 'edit' : null);
+          });
           objectButtons.set(obj.id, row);
           section.append(row);
         }
@@ -234,7 +329,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
       if (opts.options) for (const [k, v] of opts.options) field.append(option(k, v));
       else if (opts.number) {
         field.type = 'number'; field.step = 'any'; field.required = true;
-        field.min = opts.positive ? '0' : String(-LIMITS.coordinate);
+        field.min = opts.positive || opts.nonnegative ? '0' : String(-LIMITS.coordinate);
         field.max = String(LIMITS.coordinate);
         if (opts.angle) { field.removeAttribute('min'); field.removeAttribute('max'); }
       } else { field.type = 'text'; field.maxLength = LIMITS.text; field.required = !opts.optional; }
@@ -268,26 +363,40 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
       form.append(prop('role', 'Pairing bank', { options: [['upper', 'Upper'], ['lower', 'Lower']] }),
         input('Control unit ID (optional)', item => item.controlUnitId ?? '', value => ({ controlUnitId: value }), { optional: true }));
     }
-    if (group === 'zones') form.append(prop('kind', 'Volume purpose', { options: [['roi', 'Region of interest'], ['exclusion', 'Exclusion zone']] }));
+    if (group === 'zones') form.append(prop('kind', 'Zone type', { options: [['roi', 'Region of interest (ROI)'], ['exclusion', 'Exclusion zone']] }));
     if (group === 'parts') form.append(prop('material', 'Material label'));
     if (group === 'measurements') {
+      if (obj.panelIds) {
+        form.append(el('p','edi-hint','Linked to detector positions. Detach to edit the endpoints independently.'),
+          button('Detach dimension', () => patchSelected({panelIds:null}), 'measurements'));
+      }
       form.append(prop('axis', 'Measure along', { options: [['free', '3D distance'], ['x', 'X axis'], ['y', 'Y axis'], ['z', 'Z axis']] }));
       for (const key of ['a', 'b']) {
         const point = key.toUpperCase();
         line(`Point ${point} (mm)`, AXES.map((axis, i) => input(axis.toUpperCase(), item => item[key][i],
-          (value, cur) => ({ [key]: cur[key].map((old, n) => n === i ? value : old) }), { number: true, fullLabel: `Point ${point}, ${axis.toUpperCase()} (mm)` })));
+          (value, cur) => ({ [key]: cur[key].map((old, n) => n === i ? value : old) }), { number: true, readOnly: !!obj.panelIds, fullLabel: `Point ${point}, ${axis.toUpperCase()} (mm)` })));
       }
       const value = el('output', 'edi-distance');
       bindings.push(item => { value.textContent = `Distance  ${lengthOf(item).toLocaleString(undefined, { maximumFractionDigits: 2 })} mm`; });
-      form.append(value, button('Pick a new dimension', () => onPick('measure'), 'measurements'));
+      form.append(value, button('Pick a new dimension', event => startPick('measure', event.currentTarget), 'measurements'));
     } else {
       line('Centre position (mm)', AXES.map(axis => prop(axis, axis.toUpperCase(), { number: true, fullLabel: `Centre ${axis.toUpperCase()} (mm)` })));
       const thickness = group === 'panels' ? 't' : 'h';
       line(obj.vertices ? 'Mesh bounds (mm)' : group === 'panels' ? 'Panel dimensions (mm)' : 'Dimensions (mm)',
         [['w', 'Width'], ['d', 'Depth'], [thickness, group === 'panels' ? 'Thickness' : 'Height']].map(([key, label]) =>
           prop(key, label, { number: true, positive: true, readOnly: !!obj.vertices, fullLabel: `${label} (mm)` })));
-      if (group === 'panels') form.append(prop('yaw', 'Rotation about Z (°)', { number: true, angle: true }));
-      form.append(button('Place in scene', () => onPick('place'), 'place'));
+      if (group === 'panels') {
+        const envelope = el('output', 'edi-distance');
+        bindings.push(item => {
+          const box = clearanceEnvelope(item, plan);
+          const size = [box.w, box.d, box.t].map(n => +n.toFixed(3));
+          envelope.textContent = 'Clearance envelope  ' + size.join(' × ') + ' mm';
+        });
+        form.append(prop('yaw', 'Rotation about Z (°)', { number: true, angle: true }),
+          input('Clearance margin per face (mm)', item => item.margin ?? 0, margin => ({margin}), {number:true, nonnegative:true}),
+          envelope, el('p', 'edi-hint', 'Dashed outlines include the detector stack. Enter measured allowances for frames, electronics and cables.'));
+      }
+      form.append(button('Place in scene', event => startPick('place', event.currentTarget), 'place'));
     }
     const actions = el('div', 'edi-actions');
     actions.append(button('Duplicate', duplicate, 'copy'), button('Remove', remove, 'remove', 'edi-delete'));
@@ -297,25 +406,41 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
     const [group, obj] = locate();
     if (!obj) return;
     const copy = { ...obj, id: makeId(group), name: distinctName(plan[group], `${obj.name.slice(0, 87)} copy`) };
-    if (group === 'panels') delete copy.controlUnitId;
     if (group === 'measurements') {
+      copy.panelIds = null;
       copy.a = obj.a.map((v, i) => i === 0 ? v + 20 : v);
       copy.b = obj.b.map((v, i) => i === 0 ? v + 20 : v);
-    } else copy.x += Math.max(10, Math.round(obj.w * .15));
-    change(group, [...plan[group], copy], copy.id);
+    } else if (group !== 'panels') copy.x += Math.max(10, Math.round(obj.w * .15));
+    if (appendObject(group, copy)) openPanel('edit');
   }
   function remove() {
     const [group, obj] = locate();
     if (!obj) return;
     const remaining = plan[group].filter(item => item.id !== obj.id);
-    const next = remaining[0] || GROUPS.flatMap(([key]) => key === group ? [] : plan[key])[0];
-    change(group, remaining, next?.id ?? null);
+    const linked = plan.measurements.filter(m => m.panelIds?.includes(obj.id));
+    const index = plan[group].indexOf(obj);
+    const next = remaining[index] ?? remaining[index - 1] ??
+      GROUPS.flatMap(([key]) => key === group ? [] : plan[key]).find(item => !linked.includes(item));
+    if (!change(group, remaining, next?.id ?? null)) return;
+    setPanel(null);
+    focusInView(objectButtons.get(selection) ?? (phone.matches ? add : addButton));
+    if (linked.length) onMessage('Removed ' + obj.name + ' and linked dimensions (' + linked.length + ').');
   }
   function render(nextPlan, id) {
     plan = nextPlan; selection = id;
     listObjects();
     const [group, selected] = locate();
-    const key = selected ? `${group}:${selected.id}:${typeOf(group, selected)[0]}` : '';
+    edit.disabled = !selected;
+    selectedName.textContent = selected?.name ?? 'No object selected';
+    if (!selected) {
+      position.textContent = objectButtons.size ? 'Select in scene or list' : 'Add an object to start';
+      if (!form.hidden && phone.matches) setPanel(null);
+    } else if (group === 'measurements') {
+      position.textContent = `Distance ${+lengthOf(selected).toFixed(2)} mm`;
+    } else {
+      position.textContent = AXES.map(axis => `${axis.toUpperCase()} ${+selected[axis].toFixed(3)}`).join('   ') + ' mm';
+    }
+    const key = selected ? `${group}:${selected.id}:${typeOf(group, selected)[0]}:${!!selected.panelIds}` : '';
     if (key !== formKey) {
       formKey = key; bindings = []; form.replaceChildren();
       if (selected) inspector(group, selected);
@@ -323,5 +448,5 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
     }
     if (selected) bindings.forEach(sync => sync(selected));
   }
-  return { render };
+  return { render, restorePick, enterCoordinates, focusSelection: () => openPanel('edit') };
 }

@@ -26,6 +26,8 @@ test('seeded output is reproducible, downward and contains only physical plane c
   const plan = { panels, settings, zones: [] };
   for (let seed = 0; seed < 35; seed++) {
     const e = sampleGeometricEvent(plan, 'u', 'l', seed);
+    assert.equal(e.seed,seed);
+    assert.ok(Number.isInteger(e.tries) && e.tries > 0 && e.tries <= 4096);
     assert.deepEqual(e, sampleGeometricEvent(plan, 'u', 'l', seed));
     assert.ok(inside(panels[0],e.truth[0]));
     assert.ok(inside(panels[1],e.truth[1]));

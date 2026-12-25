@@ -57,11 +57,13 @@ test('reclassify a selected event after survey edits and reset it after transpor
   const stopped = validatePlan({...plan,settings:{...plan.settings,transmission:0}});
   update(stopped); assert.equal(frame(),null);
   update(plan); assert.notEqual(frame(),selected);
-  assert.ok(host.find(n=>n.className==='evt-number' && n.textContent==='#0001'));
+  const firstId = host.find(n=>n.className==='evt-number').textContent;
+  assert.match(firstId,/^U\/L · S20261001 · T[1-9]\d*$/);
   press(host,'Next'); events.reset();
-  assert.ok(host.find(n=>n.className==='evt-number' && n.textContent==='#0001'));
+  assert.equal(host.find(n=>n.className==='evt-number').textContent,firstId);
   const moved=validatePlan({...plan,panels:plan.panels.map((p,i)=>({...p,x:i===0?20:p.x}))});
   update(moved); assert.equal(frame().source,'geometry');
+  assert.equal(host.find(n=>n.className==='evt-number').textContent,'U/L · G20261001 · T'+frame().tries);
 });
 
 test('phone transport moves the same controls below the viewport and returns them on resize', t => {
@@ -71,11 +73,14 @@ test('phone transport moves the same controls below the viewport and returns the
   media.matches=true; media.dispatchEvent(new Event('change'));
   assert.equal(dock.find(n=>n.textContent==='Next'),next);
   assert.equal(host.find(n=>n.textContent==='Next'),undefined);
-  press(dock,'Next'); assert.ok(dock.find(n=>n.textContent==='Event #0002'));
+  press(dock,'Next');
+  const selected = events.describeInstrument().event;
+  const id = 'U/L · S' + selected.seed + ' · T' + selected.tries;
+  assert.equal(dock.find(n=>n.className==='evt-mobile-number').textContent,id);
   media.matches=false; media.dispatchEvent(new Event('change'));
   assert.equal(host.find(n=>n.textContent==='Next'),next);
   assert.equal(dock.children.length,0);
-  assert.ok(host.find(n=>n.className==='evt-number' && n.textContent==='#0002'));
+  assert.equal(host.find(n=>n.className==='evt-number').textContent,id);
 });
 
 test('cold instrument inspection is independent of overlay source and does not sample', t => {
@@ -126,21 +131,41 @@ test('native misses and fitted tracks are replayed and deduplicated by seed and 
   assert.ok(events.adoptInstrumentEvent(structuredClone(miss), pair));
   events.setActive(true);
   assert.ok(host.find(n => n.textContent === miss.status));
-  assert.ok(host.find(n => n.className === 'evt-number' && n.textContent === '#0001'));
+  const number = host.find(n => n.className === 'evt-number');
+  assert.equal(number.textContent,'U/L · S20261001 · T1');
   const selectedMiss = frame();
   events.setActive(false);
   events.adoptInstrumentEvent(fitted,pair);
   events.setActive(true);
-  assert.ok(host.find(n => n.className === 'evt-number' && n.textContent === '#0002'));
+  assert.equal(number.textContent,'U/L · S20261001 · T' + fitted.tries);
   assert.ok(frame().reconstructed);
   press(host,'Previous');
   assert.equal(frame(), selectedMiss);
+  assert.equal(number.textContent,'U/L · S20261001 · T1');
   events.setActive(false);
   events.adoptInstrumentEvent(miss,pair);
   events.setActive(true);
   assert.equal(frame(), selectedMiss);
   press(host,'Next');
   assert.deepEqual(frame(), {...fitted,source:'instrument'});
+  assert.equal(number.textContent,'U/L · S20261001 · T' + fitted.tries);
+});
+
+test('the visible event key and its accessible details follow the actual detector IDs', t => {
+  const {events,update,host,frame} = fixture(t);
+  const plan = defaultPlan();
+  plan.panels[0].id = 'X5';
+  plan.panels[1].id = 'Y7';
+  update(plan);
+  events.setActive(true);
+  const number = host.find(n => n.className === 'evt-number');
+  assert.equal(number.textContent,'X5/Y7 · S20261001 · T' + frame().tries);
+  assert.match(number.title,/upper X5, lower Y7/);
+  const longId = 'panel-' + 'a'.repeat(90);
+  update({...plan,panels:plan.panels.map((row,i) => i ? row : {...row,id:longId})});
+  assert.ok(number.title.includes(longId));
+  assert.match(number.textContent,/^P[A-Z0-9]+ · S20261001 · T/);
+  assert.equal(number.dataset.eventId,number.textContent);
 });
 
 test('unrelated pairs, incompatible layouts and unavailable exposure reject native handoffs', t => {

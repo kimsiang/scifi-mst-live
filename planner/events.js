@@ -1,12 +1,11 @@
 import { crossedRegions, sampleGeometricEvent } from './event-geometry.js';
+import { displayEventId, FIRST_SEED, SEED_STEP } from './event-id.js';
 import { inspectInstrument, nextInstrumentEvent } from './instrument-events.js';
 import { insidePanel, panelGeometry } from './physics.js';
 import { LIMITS } from './model.js';
 
 const MEMORY = 64;
 const INTERVAL_MS = 1200;
-const FIRST_SEED = 20261001;
-const SEED_STEP = 0x9e3779b1;
 const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const momentum = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const coords = value => value.map(v => number.format(v)).join(', ');
@@ -74,9 +73,9 @@ function hasFlux(plan) {
     (plan.settings.transmission ?? 1) > 0);
 }
 
-export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onDetail, onMarkROI, transportHost }) {
+export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onDetail, onMarkROI, transportHost, allowPairChange = () => true }) {
   let plan = null, pairs = [], selected = null, pendingPair = null, inspection = null, needsInspection = true;
-  let history = [], cursor = -1, sequence = 0, timer = null, active = false;
+  let history = [], cursor = -1, timer = null, active = false;
   const layers = { truth: true, fits: true, hits: true, poca: true };
   const root = element('section', 'evt-inspector');
   const controls = element('div', 'evt-controls');
@@ -92,7 +91,8 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
 
   const box = element('div', 'evt-display');
   const heading = element('div', 'evt-display-heading');
-  const eventNumber = element('span', 'evt-number', '—');
+  const eventNumber = element('output', 'evt-number', '—');
+  eventNumber.setAttribute('aria-live','off');
   heading.append(element('h3', '', 'Event readout'), eventNumber);
   const status = element('p', 'evt-status');
   const values = element('dl', 'evt-values');
@@ -125,6 +125,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     const event = history[cursor]?.event;
     if (canMark(event)) onMarkROI(event, selection());
   }, 'evt-mark');
+  mark.title = 'Add a region of interest (ROI) at the fitted point of closest approach';
   const detail = button('Instrument view', () => {
     const entry = eventSource() === 'instrument' ? history[cursor] : null;
     onDetail?.(selection(), entry?.event ?? null, entry?.seed ?? null);
@@ -132,7 +133,8 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   actions.append(button('Edit layout', () => onEdit?.(selection())), button('Exposure', () => onExposure?.(selection())),
     button('Field drawing', () => onDrawing?.(selection())), detail);
   const player = element('div', 'evt-player');
-  const mobileNumber = element('span', 'evt-mobile-number');
+  const mobileNumber = element('output', 'evt-mobile-number');
+  mobileNumber.setAttribute('aria-live','off');
   player.append(mobileNumber, transport, cadence);
   box.append(heading, status, values, mark, player);
   const narrow = transportHost && window.matchMedia?.('(max-width: 800px)');
@@ -169,9 +171,9 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     else if (active && !history.length) displayFirst();
   });
   window.addEventListener('pagehide', pause);
-  function resetHistory() { pause(); history = []; cursor = -1; sequence = 0; }
+  function resetHistory() { pause(); history = []; cursor = -1; }
   function appendEntry(event, seed, message = '') {
-    history.push({ no: ++sequence, event, seed, message });
+    history.push({ event, seed, message });
     if (history.length > MEMORY) history.shift();
     cursor = history.length - 1;
   }
@@ -214,8 +216,8 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     if (!simple && !plan.instrument && inspection?.reason) sourceInfo.textContent += ' ' + inspection.reason;
     previous.disabled = cursor <= 0 || Boolean(blocked);
     next.disabled = play.disabled = Boolean(blocked);
-    eventNumber.textContent = entry ? '#' + String(entry.no).padStart(4, '0') : '—';
-    mobileNumber.textContent = entry ? 'Event ' + eventNumber.textContent : 'Event playback';
+    displayEventId(eventNumber, selected, event);
+    displayEventId(mobileNumber, selected, event);
     status.textContent = blocked || entry?.message || event?.status || 'Ready to sample';
     status.dataset.kind = blocked || entry?.message ? 'empty' : 'event';
     values.replaceChildren(); points.replaceChildren();
@@ -253,7 +255,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
         readout(values, event.hitLabel || 'Fibre hit positions', String(event.hits.length));
         readout(values, 'Source trials', String(event.tries));
       }
-      readout(values, 'Target volumes crossed', names.join(', ') || 'None');
+      readout(values, 'ROIs crossed', names.join(', ') || 'None');
     }
     emitFrame();
   }
@@ -314,7 +316,13 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     resetHistory(); inspection = null; needsInspection = true;
     if (active) displayFirst();
   }
-  pairSelect.addEventListener('change', () => selectPair(pairs.find(p => keyOf(p) === pairSelect.value)));
+  pairSelect.addEventListener('change', () => {
+    if (!allowPairChange()) {
+      pairSelect.value = keyOf(selected);
+      return;
+    }
+    selectPair(pairs.find(p => keyOf(p) === pairSelect.value));
+  });
   sources.addEventListener('change', () => { resetHistory(); displayFirst(); });
   function update(nextPlan, nextPairs = []) {
     const oldPlan = plan, oldKey = keyOf(selected), oldRate = selected?.hz;

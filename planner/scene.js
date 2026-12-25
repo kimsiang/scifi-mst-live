@@ -1,6 +1,7 @@
 // Orthographic, Z-up survey viewer. Model coordinates are in millimetres.
 // The same projection drives rendering, hit testing, placement and dragging.
 import { buildHardwareView } from './hardware-render.js';
+import { clearanceEnvelope } from './clearance.js';
 
 const PI = Math.PI, RAD = PI / 180;
 const ISO = { az: -57 * RAD, el: 25 * RAD };
@@ -30,7 +31,8 @@ const mono = 'ui-monospace, SFMono-Regular, Consolas, monospace';
 const numberFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const fmt = n => numberFormat.format(n);
 const navigationHelp = 'Arrow keys orbit, plus and minus zoom, Home fits the scene.';
-const surveyHelp = 'Survey geometry, orbitable three-dimensional view. ' + navigationHelp + ' Use the equipment list for precise placement.';
+const surveyHelp = 'Survey geometry, orbitable three-dimensional view. ' + navigationHelp + ' Use Scene objects for precise placement.';
+const pickHelp = 'Survey geometry. Press Tab for numeric entry or Escape to cancel. ' + navigationHelp;
 const eventHelp = 'Event tracks over the deployment geometry. Drag anywhere to orbit. ' + navigationHelp;
 const validPoint = p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
 
@@ -114,7 +116,7 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
   // Reuse the CAD layer between events; its projection changes only with the
   // plan, camera, viewport or coverage guides. This matters for imported meshes.
   let sceneCache = null, sceneKey = null, eventBounds, hardware;
-  let drag = null, pinch = null, firstPick = null, queued = false;
+  let drag = null, pinch = null, queued = false;
   const pointers = new Map();
 
   function buildGeometry() {
@@ -128,7 +130,10 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
       objectGeometry.push({ obj, kind, vertices, faces: mesh ? obj.faces : FACES, mesh: !!mesh });
     }
     for (const obj of plan.parts) add(obj, 'part');
-    for (const obj of plan.panels) add(obj, obj.role);
+    for (const obj of plan.panels) {
+      add(obj, obj.role);
+      if (view.showClearance) boxVertices(clearanceEnvelope(obj, plan)).forEach(extend);
+    }
     for (const obj of plan.zones) add(obj, obj.kind);
     for (const measure of plan.measurements) { extend(measure.a); extend(measure.b); }
     if (!Number.isFinite(low[0])) { low.fill(-250); high.fill(250); }
@@ -252,16 +257,23 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
           selected ? '#f0f6ff' : '#8ba5b7c9', selected ? 1.9 : 1);
       }
     }
-    // Keep the boundaries of an ROI legible inside a semi-transparent slab.
-    // Each edge is drawn once, including the rear edges of its volume.
-    for (const shape of objectGeometry.filter(s => s.kind === 'roi')) {
-      const v = shape.vertices.map(frame.project);
-      const color = !view.readOnly && shape.obj.id === view.selectedId ? '#ffe6a5' : '#f8bb67';
+    function outline(vertices, color) {
+      const v = vertices.map(frame.project);
       for (let i = 0; i < 4; i++) {
         line(v[i], v[(i + 1) % 4], color, 1, [3, 3]);
         line(v[4 + i], v[4 + (i + 1) % 4], color, 1, [3, 3]);
         line(v[i], v[4 + i], color, 1, [3, 3]);
       }
+    }
+    if (view.showClearance) {
+      for (const {obj} of detectorLabels) {
+        const box = clearanceEnvelope(obj, plan);
+        if (box.t > obj.t || box.w > obj.w) outline(boxVertices(box), PALETTE[obj.role][2] + '99');
+      }
+    }
+    for (const shape of objectGeometry.filter(s => s.kind === 'roi')) {
+      const selected = !view.readOnly && shape.obj.id === view.selectedId;
+      outline(shape.vertices, selected ? '#ffe6a5' : '#f8bb67');
     }
     pickFaces = faces;
     return detectorLabels;
@@ -393,7 +405,7 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineJoin = 'round';
     frame = makeFrame(camera, center, boundsCorners, width, height, zoomLevel, hardware);
     const key = view.readOnly ? [width, height, dpr, camera.az, camera.el, zoomLevel,
-      view.selectedId, view.showCoverage && (view.pairs || []).map(p => p.upperId + '/' + p.lowerId).join(',')].join('|') : null;
+      view.selectedId, view.showClearance, view.showCoverage && (view.pairs || []).map(p => p.upperId + '/' + p.lowerId).join(',')].join('|') : null;
     if (sceneCache && key !== null && key === sceneKey) {
       ctx.drawImage(sceneCache, 0, 0, width, height);
     } else {
@@ -416,8 +428,8 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
     }
     drawEvent();
     drawScaleAndAxes();
-    if (firstPick) {
-      const mark = frame.project(firstPick);
+    if (view.firstPoint) {
+      const mark = frame.project(view.firstPoint);
       ctx.beginPath(); ctx.arc(mark[0], mark[1], 5, 0, 2 * PI);
       ctx.strokeStyle = '#fff3b6'; ctx.lineWidth = 2; ctx.stroke();
       line([mark[0] - 8, mark[1]], [mark[0] + 8, mark[1]], '#fff3b6');
@@ -458,7 +470,6 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
   function pickAt(x, y) {
     const hit = hitAt(x, y, false), axis = workingAxis();
     const xyz = hit?.world ?? frame.plane(x, y, axis, 0);
-    firstPick = !firstPick && ['section', 'north', 'measure'].includes(view.pickMode) ? xyz : null;
     onPick?.({ x: xyz[0], y: xyz[1], z: xyz[2] });
   }
   function zoom(factor) {
@@ -545,13 +556,15 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
   const observer = new ResizeObserver(requestPaint); observer.observe(host);
   return {
     render(next, options = {}) {
-      if (options.pickMode !== view.pickMode || options.readOnly) firstPick = null;
-      if (Boolean(options.readOnly) !== Boolean(view.readOnly)) {
+      if (options.pickMode !== view.pickMode || Boolean(options.readOnly) !== Boolean(view.readOnly)) {
         drag = null; pinch = null; pointers.clear();
-        canvas.setAttribute('aria-label', options.readOnly ? eventHelp : surveyHelp);
+        canvas.setAttribute('aria-label', options.readOnly ? eventHelp : options.pickMode ? pickHelp : surveyHelp);
+        if (options.pickMode) canvas.setAttribute('aria-describedby', 'pick-instruction');
+        else canvas.removeAttribute('aria-describedby');
       }
       const rebuild = !options.readOnly || plan !== next || !boundsCorners ||
-        options.hardware !== view.hardware || options.readOnly !== view.readOnly || options.slabMode !== view.slabMode;
+        options.hardware !== view.hardware || options.readOnly !== view.readOnly || options.slabMode !== view.slabMode ||
+        options.showClearance !== view.showClearance;
       plan = next; view = options;
       if (rebuild) buildGeometry();
       requestPaint();
