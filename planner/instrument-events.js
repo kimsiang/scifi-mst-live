@@ -99,12 +99,16 @@ export function captureFit(event, pair, inspection, setupIssue) {
   };
 }
 
+export function matchesFitSetup(inspection, fit) {
+  return inspection?.supported && fit.origin.every((value,i) => near(value,inspection.origin[i])) &&
+    Object.entries(fit.parameters).every(([key,value]) => inspection.parameters[key] === value);
+}
+
 // Replay against the applied instrument, without replacing survey geometry.
 // A later revision can still match after an ROI move or an exposure edit.
 export function replayFit(inspection, fit) {
   if (!inspection.supported) throw Error(inspection.reason);
-  if (!fit.origin.every((value,i) => near(value,inspection.origin[i])) ||
-      !Object.entries(fit.parameters).every(([key,value]) => inspection.parameters[key] === value)) {
+  if (!matchesFitSetup(inspection,fit)) {
     throw Error('The instrument setup has changed. Open the source revision to replay this fit.');
   }
   const event = SIM.withSeed(fit.seed, () => nextInstrumentEvent(inspection,fit.seed));

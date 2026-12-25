@@ -43,8 +43,6 @@ h2, .panel > summary { font-weight: 650; font-size: 1.04rem; letter-spacing: -.0
 #stage, #portable-stage, .labels { position: absolute; inset: 0; width: 100%; height: 100%; }
 #stage, #portable-stage canvas { display: block; touch-action: none; }
 .stagebox canvas:focus-visible { outline: 3px solid var(--focus-light); outline-offset: -4px; }
-#stage-shortcuts { display: none; padding: .45rem .75rem; font-size: .84rem; color: var(--viewport-text); background: var(--navy); }
-.stagebox:has(canvas:focus-visible) + #stage-shortcuts { display: block; }
 .canvas-mode #stage-shortcuts span { display: none; }
 .labels { overflow: hidden; pointer-events: none; }
 #leaders { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -97,6 +95,10 @@ h2, .panel > summary { font-weight: 650; font-size: 1.04rem; letter-spacing: -.0
 .badge i { width: .45rem; height: .45rem; flex: none; background: currentColor; border-radius: 1px; }
 .badge.miss { color: var(--amber); }
 .transport { display: flex; gap: .43rem; align-items: center; flex-wrap: wrap; }
+#playback-keys { padding: .75rem; border-left: 3px solid var(--teal); background: var(--paper); font-size: .875rem; line-height: 1.45; }
+#playback-keys p { margin: .25rem 0; }
+.event-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 .5rem; }
+#survey-roi { color: var(--teal); }
 .btn, .plain-button, select, .presets button,.pitem,.seg button,.tabs button { min-height: 32px; font-size: .875rem; }
 .btn, .presets button, .pitem, select { border: 1px solid var(--control); color: var(--ink); background: var(--surface); border-radius: 4px; padding: .28rem .65rem; }
 .btn { font-weight: 620; }
@@ -153,9 +155,15 @@ input[type=range] { min-width: 0; min-height: 24px; }
 .grp { font-weight: 650; font-size: .9rem; margin:.95rem 0 .35rem; }
 .grp:first-child { margin-top: 0; }
 .ctl { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: .1rem .5rem; padding: .35rem 0; border-bottom: 1px solid var(--divider); }
-.ctl label { font-size: .86rem; color: var(--mute); }
-.ctl output, .pkv b, .budget .r { font: .82rem var(--mono); text-align: right; }
-.ctl output small { margin-left: .25em; color: var(--dim); font: inherit; }
+.ctl label { font-size: .86rem; color: var(--mute); overflow-wrap: anywhere; }
+.pkv b, .budget .r { font: .82rem var(--mono); text-align: right; }
+.exact-value { display: flex; gap: .4rem; align-items: center; font-size: .82rem; color: var(--dim); }
+.exact-value input {
+  width: 6.4rem; min-height: 36px; text-align: right; font: 1rem var(--mono);
+  color: var(--ink); background: var(--surface);
+  padding: .25rem .4rem; border: 1px solid var(--control); border-radius: 4px;
+}
+.ctl .config-warning { grid-column: 1/-1; margin: .3rem 0; }
 .ctl input[type=range] { grid-column: 1/-1; width: 100%; margin: 0; }
 .ctl select { max-width: 180px; }
 .presets { display: flex; flex-wrap: wrap; gap: .33rem; }
@@ -256,5 +264,5 @@ input[type=range] { min-width: 0; min-height: 24px; }
 @media (pointer: coarse) {
   .seg button, .btn, select, .plain-button, .tabs button, .presets button, .chk, .vol, summary, .event-id { min-height: 44px; }
   .log-section > summary, .control-detail > summary { padding-block: .6rem; }
-  input[type=range] { min-height: 44px; }
+  input[type=range], .exact-value input { min-height: 44px; }
 }

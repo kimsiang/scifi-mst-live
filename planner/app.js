@@ -1,4 +1,4 @@
-import { defaultPlan, fromLiveGeometry, makeId, overlayInstrumentSetup, validatePlan } from './model.js';
+import { defaultPlan, roundMm, fromLiveGeometry, makeId, overlayInstrumentSetup, validatePlan } from './model.js';
 import { createStore, issueFor, reviewedIssue, reviewMatches } from './storage.js';
 import { collisions, estimate } from './physics.js';
 import { clearanceEnvelope } from './clearance.js';
@@ -7,7 +7,7 @@ import { createEditor, distinctName, focusInView } from './editor.js';
 import { createDrawing, drawSheet, reviewContent, reviewSummary } from './drawing.js';
 import { createExposure } from './exposure.js';
 import { createEvents } from './events.js';
-import { captureFit } from './instrument-events.js';
+import { captureFit, matchesFitSetup } from './instrument-events.js';
 import { createLiveDisplay } from './live-display.js';
 
 const get = id => document.getElementById(id);
@@ -39,8 +39,8 @@ document.querySelector('.skip-link').addEventListener('click', e => {
   e.preventDefault();
   get('workspace-content').focus();
 });
-function message(text, error = false) {
-  const last = history.at(-1);
+function message(text, error = false, undoable = false) {
+  const last = undoable && history.at(-1);
   notice.querySelector('span').textContent = text;
   get('undo-last').hidden = !last || error;
   get('undo-last').textContent = last ? 'Undo ' + last.action : '';
@@ -180,8 +180,7 @@ function syncPending() {
   hold.querySelector('span').textContent = reason;
   get('fix-review').hidden = !inputHold() && !drawing.sectionPending();
   get('edited-setup').hidden = !instrumentEdited;
-  get('edited-setup').querySelector('span').textContent =
-    'Edited instrument · Applied survey R' + plan.issue.revision + ' still supplies the forecast and drawing.';
+  if (instrumentEdited) describeChanges();
   get('save-plan').title = pending ? reason : drawingBlock();
 }
 function describeChange(next) {
@@ -218,7 +217,7 @@ function apply(next, selection = selectedId, options = {}) {
     selectedId = itemFor(selection) ? selection : null;
     activePick = null;
     autosave(options.replace ? null : previous);
-    message(options.localFeedback ? '' : 'Applied survey R' + issue.revision + ' · ' + issue.state);
+    message(options.localFeedback ? '' : 'Applied survey R' + issue.revision + ' · ' + issue.state, false, true);
     render();
     return true;
   } catch (error) {
@@ -233,7 +232,6 @@ function select(id) {
   editor.render(plan,selectedId);
   renderScene();
 }
-const roundMm = value => Math.round(value * 1000) / 1000;
 function move(id,coords) {
   const match = itemFor(id);
   if (!match || match.group === 'measurements') return;
@@ -374,13 +372,14 @@ const events = createEvents(get('events'),{
   onExposure:()=>showPage('exposure'),
   onDrawing:()=>showPage('drawing'),
   onDetail:() => chooseDisplay('instrument'),
-  existingROI(event, pair) {
+  existingROI(event, pair, inspection) {
     if (!event?.reconstructed || !event.poca || !pair) return;
     const [x,y,z] = event.poca.map(roundMm);
     return plan.zones.find(zone => zone.kind === 'roi' && zone.w === 50 && zone.d === 50 && zone.h === 50 &&
       zone.x === x && zone.y === y && zone.z === z &&
       zone.provenance?.seed === event.seed && zone.provenance.tries === event.tries &&
-      zone.provenance.upperId === pair.upperId && zone.provenance.lowerId === pair.lowerId);
+      zone.provenance.upperId === pair.upperId && zone.provenance.lowerId === pair.lowerId &&
+      matchesFitSetup(inspection,zone.provenance));
   },
   onMarkROI(event,pair,existing) {
     if (existing) {
@@ -408,12 +407,78 @@ function openEvents(pair) {
   showPage('events');
   get('events-tab').focus();
 }
+const comparison = get('setup-comparison');
+function currentChanges() {
+  return get('live-frame')?.readSurveyChanges?.() || [];
+}
+function describeChanges() {
+  const changes = currentChanges();
+  const first = changes[0];
+  const prefix = first?.group === 'obj' ? first.section + ' · ' : '';
+  const label = first ? prefix + first.label + ' ' + first.before + ' → ' + first.after + ' ' + first.unit : 'Instrument edits';
+  const more = changes.length > 1 ? ' · +' + (changes.length - 1) + ' more' : '';
+  get('edited-setup').querySelector('span').textContent = 'Pending · R' + plan.issue.revision + ' · ' + label + more;
+}
+function showChanges() {
+  const pair = events.currentPair;
+  const names = [pair.upperId,pair.lowerId].map(id => itemFor(id)?.item.name || id);
+  get('comparison-pair').textContent = names.join(' / ') + ' · Survey R' + plan.issue.revision;
+  const table = get('comparison-changes');
+  table.replaceChildren();
+  for (const change of currentChanges()) {
+    const row = table.insertRow();
+    const heading = document.createElement('th');
+    heading.scope = 'row';
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.textContent = change.label;
+    link.onclick = () => {
+      comparison.close();
+      preferredDisplay = 'instrument';
+      showPage('events');
+      get('live-frame')?.focusSurveySetting?.(change);
+    };
+    const group = document.createElement('small');
+    group.textContent = change.section;
+    heading.append(group,link);
+    row.append(heading);
+    const unit = change.unit ? ' ' + change.unit : '';
+    row.insertCell().textContent = change.before + unit;
+    const edited = row.insertCell();
+    edited.textContent = change.after + unit;
+    if (change.requested !== null) {
+      const adjustment = document.createElement('small');
+      adjustment.textContent = 'Input ' + change.requested + unit;
+      edited.append(adjustment);
+    }
+  }
+  if (!comparison.open) comparison.showModal();
+}
+get('review-setup').onclick = showChanges;
+get('comparison-back').onclick = () => comparison.close();
+get('comparison-apply').onclick = () => get('apply-live-setup').click();
 const live = createLiveDisplay({
   host:get('live-display'), status:get('live-status'), applyButton:get('apply-live-setup'),
   describe:() => events.describeInstrument(),
   onError:text=>message(text,true),
+  onChanges:describeChanges,
+  beforeApply() {
+    const changes = currentChanges();
+    if (!comparison.open && (changes.length > 1 || changes.some(change => change.requested !== null))) {
+      showChanges();
+      return false;
+    }
+    comparison.close();
+    return true;
+  },
+  onFocusROI() {
+    chooseDisplay('survey');
+    events.focusMark();
+  },
   onPending(edited) {
     instrumentEdited = edited;
+    if (edited && notice.dataset.error !== 'true') message('');
+    if (!edited) comparison.close();
     syncPending();
     if (page === 'drawing') drawing.render(plan,renderConflicts(),drawingBlock());
   },
@@ -421,14 +486,9 @@ const live = createLiveDisplay({
   onApply(pair,origin,setup) {
     const updated = overlayInstrumentSetup(plan,pair.upperId,pair.lowerId,setup,origin);
     if (!apply(updated,pair.upperId,{action:'instrument setup',instrument:true})) throw Error('Could not apply the instrument geometry.');
-    message('Applied the instrument settings to survey R' + plan.issue.revision + '.');
+    message('Applied the instrument settings to survey R' + plan.issue.revision + '.', false, true);
   }
 });
-get('review-setup').onclick = () => {
-  preferredDisplay = 'instrument';
-  showPage('events');
-  get('live-frame')?.focus();
-};
 get('discard-setup').onclick = () => {
   live.discard();
   syncDisplay();
@@ -646,6 +706,7 @@ function render() {
   get('review-plan').textContent = state === 'reviewed' ? 'Return to draft' : 'Mark reviewed';
   fileTrigger.setAttribute('aria-label','Survey file: '+plan.name);
   get('undo').disabled = !history.length;
+  get('undo').textContent = history.length ? 'Undo ' + history.at(-1).action : 'Undo edit';
   if (editorPlan !== plan || page === 'layout') {
     editor.render(plan,selectedId);
     editorPlan = plan;

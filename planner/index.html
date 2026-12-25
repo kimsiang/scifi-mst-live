@@ -76,9 +76,22 @@
   <div class="offer" id="edited-setup" hidden>
     <span role="status"></span>
     <button id="review-setup" type="button">Review</button>
-    <button id="apply-live-setup" type="button" hidden>Apply setup to survey</button>
+    <button id="apply-live-setup" type="button" hidden>Apply to survey</button>
     <button id="discard-setup" type="button">Discard</button>
   </div>
+  <dialog id="setup-comparison" aria-labelledby="comparison-title" aria-describedby="comparison-impact">
+    <h2 id="comparison-title">Review instrument changes</h2>
+    <p id="comparison-pair"></p>
+    <table>
+      <thead><tr><th scope="col">Setting</th><th scope="col">Applied</th><th scope="col">Edited</th></tr></thead>
+      <tbody id="comparison-changes"></tbody>
+    </table>
+    <p id="comparison-impact">Applying updates the survey geometry and recalculates exposure. The field sheet returns to draft.</p>
+    <div>
+      <button id="comparison-back" type="button">Back</button>
+      <button id="comparison-apply" type="button">Apply to survey</button>
+    </div>
+  </dialog>
   <div class="notice" id="message" role="status" hidden><span></span><button type="button" id="undo-last" hidden></button></div>
   <div id="conflicts" role="status" hidden></div>
   <div class="intro">
