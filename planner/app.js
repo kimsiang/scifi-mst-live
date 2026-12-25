@@ -3,7 +3,7 @@ import { createStore, issueFor } from './storage.js';
 import { collisions, estimate } from './physics.js';
 import { clearanceEnvelope } from './clearance.js';
 import { createScene } from './scene.js';
-import { createEditor, focusInView } from './editor.js';
+import { createEditor, distinctName, focusInView } from './editor.js';
 import { createDrawing, drawSheet, reviewContent } from './drawing.js';
 import { createExposure } from './exposure.js';
 import { createEvents } from './events.js';
@@ -328,7 +328,14 @@ const editor = createEditor(get('editor'),{
 const drawing = createDrawing(get('drawing'),{
   onChange:patch=>apply({...plan,drawing:{...plan.drawing,...patch}},selectedId,{sheet:true}),
   onPick:mode=>pick(mode, get('drawing').querySelector(`[data-act="pick-${mode}"]`)),
-  onPending:()=>syncPending()
+  onPending:()=>syncPending(),
+  onReview() {
+    fileMenu.open = true;
+    fileTrigger.scrollIntoView({block:'start'});
+    fileMenu.querySelector('.file-panel').scrollTop = 0;
+    const control = get('review-plan').disabled ? get('review-hold') : get('review-plan');
+    focusInView(control);
+  }
 });
 const exposure = createExposure(get('exposure'),{
   onSettings:patch=>apply({...plan,settings:{...plan.settings,...patch}}),
@@ -349,9 +356,11 @@ get('fix-review').onclick = () => {
 };
 const events = createEvents(get('events'),{
   transportHost:get('event-transport'), allowPairChange:allowChange,
-  onFrame(event,layers,pair) {
+  onFrame(event,layers,pair,label) {
     const old = eventFrame.pair;
     eventFrame = {event,layers,pair};
+    const title = get('scene-title');
+    if (label && title.textContent !== label) title.textContent = label;
     renderScene();
     if (page === 'events' && pair && (pair.upperId !== old?.upperId || pair.lowerId !== old?.lowerId)) {
       queueMicrotask(syncDisplay);
@@ -364,11 +373,26 @@ const events = createEvents(get('events'),{
   onExposure:()=>showPage('exposure'),
   onDrawing:()=>showPage('drawing'),
   onDetail:() => chooseDisplay('instrument'),
-  onMarkROI(event,pair) {
+  existingROI(event, pair) {
+    if (!event?.reconstructed || !event.poca || !pair) return;
+    const [x,y,z] = event.poca.map(roundMm);
+    return plan.zones.find(zone => zone.kind === 'roi' && zone.w === 50 && zone.d === 50 && zone.h === 50 &&
+      zone.x === x && zone.y === y && zone.z === z &&
+      zone.provenance?.seed === event.seed && zone.provenance.tries === event.tries &&
+      zone.provenance.upperId === pair.upperId && zone.provenance.lowerId === pair.lowerId);
+  },
+  onMarkROI(event,pair,existing) {
+    if (existing) {
+      showPage('layout');
+      select(existing.id);
+      editor.focusObject();
+      return;
+    }
     if (!event?.reconstructed || !event.poca?.every(Number.isFinite)) return;
     const [x,y,z] = event.poca.map(roundMm);
     const id = makeId('roi');
-    const zone = {id,name:'PoCA ROI '+(plan.zones.filter(z=>z.kind==='roi').length+1),
+    const name = distinctName(plan.zones, 'PoCA ROI', plan.zones.filter(z => z.kind === 'roi').length + 1);
+    const zone = {id,name,
       kind:'roi',x,y,z,w:50,d:50,h:50,
       provenance:captureFit(event,pair,events.describeInstrument().inspection,plan.issue)};
     if (apply({...plan,zones:[...plan.zones,zone]},id,{action:'ROI addition',localFeedback:true})) {
@@ -616,7 +640,7 @@ function render() {
   get('survey-label').textContent = plan.name + ' · R' + revision;
   get('datum').value = datum;
   const key = plan.issue.revisionId.slice(0,8);
-  get('issue-details').textContent = id + ' · R' + revision + ' · ' + key + ' · ' + state + ' · ' + date;
+  get('issue-details').textContent = `R${revision} · ${key}\n${state} · ${date}\n${id}`;
   get('forecast-revision').textContent = 'Applied survey · ' + plan.name + ' · ' + id + ' · R' + revision + ' · ' + key;
   get('review-plan').textContent = state === 'reviewed' ? 'Return to draft' : 'Mark reviewed';
   fileTrigger.setAttribute('aria-label','Survey file: '+plan.name);
@@ -651,7 +675,7 @@ function showPage(next, recordNavigation = true) {
   get('selection-strip').hidden = next !== 'layout';
   if (next !== 'layout') editor.clearRegionFeedback();
   get('workspace-inspector').setAttribute('aria-label',next === 'events' ? 'Event inspector' : 'Layout editor');
-  get('scene-title').textContent = next === 'events' ? 'Event display' : 'Survey volume';
+  if (next === 'layout') get('scene-title').textContent = 'Survey volume';
   get('layout-key').hidden = next !== 'layout';
   get('event-key').hidden = next !== 'events';
   get('event-transport').hidden = next !== 'events';
@@ -772,6 +796,8 @@ get('plan-file').onchange = async event => {
   const file = event.target.files[0];
   event.target.value = '';
   if (!file) return;
+  const feedback = get('plan-error');
+  feedback.textContent = '';
   try {
     if (file.size > 16*1024*1024) throw Error('Plan file exceeds 16 MiB.');
     const saved = JSON.parse(await file.text());
@@ -784,7 +810,13 @@ get('plan-file').onchange = async event => {
       }
       message('Opened '+file.name+'.');
     }
-  } catch (error) { message('Could not open plan. '+error.message,true); }
+  } catch (error) {
+    const reason = error instanceof SyntaxError ? 'Choose a .plan.json file saved from SciFi Muography.' : error.message;
+    const text = 'Could not open plan. ' + reason;
+    if (!fileMenu.open) return message(text, true);
+    feedback.textContent = text;
+    feedback.scrollIntoView({block:'nearest'});
+  }
 };
 get('save-plan').onclick = get('download-plan').onclick = () => {
   if (!allowChange() || drawing.sectionPending() || inputHold()) return;
@@ -813,7 +845,7 @@ function recentSurveys() {
   const list = get('recover-list');
   try {
     const options = store.list().map(({key,name,issue}) =>
-      new Option(name + ' · R' + issue.revision + ' · ' + issue.revisionId.slice(0,8) + ' · ' + issue.date,key));
+      new Option('R' + issue.revision + ' · ' + issue.revisionId.slice(0,8) + ' · ' + issue.date + ' · ' + name,key));
     list.replaceChildren(...options);
   } catch (error) {
     list.replaceChildren();
@@ -821,7 +853,10 @@ function recentSurveys() {
   }
   get('recover-plan').disabled = list.disabled = !list.options.length;
 }
-fileMenu.addEventListener('toggle',()=>{ if (fileMenu.open) recentSurveys(); });
+fileMenu.addEventListener('toggle', () => {
+  if (fileMenu.open) recentSurveys();
+  else get('plan-error').textContent = '';
+});
 get('recover-plan').onclick = () => {
   try {
     const source = store.read(get('recover-list').value);

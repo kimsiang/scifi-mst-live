@@ -1,3 +1,5 @@
+import { zoneLabel } from './model.js';
+
 const DAY_IN_SECONDS = 86400;
 const number = new Intl.NumberFormat('en', { maximumSignificantDigits: 3 });
 const integer = new Intl.NumberFormat('en', { maximumFractionDigits: 0 });
@@ -268,7 +270,7 @@ export function createExposure(host, { onSettings, onInspectPair, onPending }) {
     for (const roi of rois) {
       const bar = element('div', 'exp-roi');
       const top = element('div', 'exp-roi-title');
-      top.append(element('strong', '', roi.name));
+      top.append(element('strong', '', zoneLabel(plan.zones, roi)));
       if (result.pairs.some(pair => pair.roiRates[roi.id] === null)) {
         top.append(element('span', 'exp-roi-count', unresolved ? 'Estimate unresolved' : 'Insufficient sampling'));
         bar.append(top);

@@ -285,6 +285,47 @@ class Workspace(unittest.TestCase):
                 expect(page.locator(".fd-dimension-list")).to_contain_text("754")
                 page.close()
 
+    def test_reused_region_names_and_failed_import(self):
+        page = self.workspace("/planner/#layout", 375, 812)
+        page.click("#survey-trigger")
+        page.set_input_files("#plan-file", {
+            "name": "invalid.json", "mimeType": "application/json", "buffer": b"{",
+        })
+        expect(page.locator("#plan-error")).to_be_in_viewport()
+        expect(page.locator("#plan-error")).to_contain_text(".plan.json")
+        saved = json.loads(self.download(page, "#save-plan"))
+        # A legacy survey predating revision keys can contain duplicate region names.
+        del saved['issue']
+        first = saved["zones"][0]
+        first["name"] = "PoCA ROI 3"
+        saved["zones"] = [first, {**first, "id": "other", "x": first["x"] + 10}]
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.set_input_files("#plan-file", {
+            "name": "old.plan.json", "mimeType": "application/json",
+            "buffer": json.dumps(saved).encode(),
+        })
+        expect(page.locator("#message")).to_contain_text("Opened")
+        page.click("#events-tab")
+        page.click("#survey-mode")
+        page.locator(".evt-mark").click()
+        expect(page.locator("#roi-added-status")).to_contain_text("PoCA ROI 4")
+        page.click("#events-tab")
+        page.click("#survey-mode")
+        expect(page.locator(".evt-mark")).to_have_text("View existing ROI")
+        page.locator(".evt-mark").click()
+        page.click("#exposure-tab")
+        expect(page.locator(".exp-roi-title strong")).to_have_text([
+            "Z1 · PoCA ROI 3", "Z2 · PoCA ROI 3", "PoCA ROI 4",
+        ])
+        page.click("#drawing-tab")
+        page.click(".fd-review")
+        expect(page.locator("#survey-trigger")).to_be_in_viewport()
+        expect(page.locator("#review-plan")).to_be_focused()
+        page.click("#review-plan")
+        svg = self.download(page, "[data-act=svg]").decode()
+        for label in ("REVIEWED", "Z1 · PoCA ROI 3", "Z2 · PoCA ROI 3", "PoCA ROI 4"):
+            self.assertTrue(label in svg, f"Missing drawing label {label}")
+
     def test_portable_multidetector_selection(self):
         page = self.workspace("/planner/#layout")
         page.get_by_role("button", name="Add object").click()
@@ -296,6 +337,8 @@ class Workspace(unittest.TestCase):
         pair = page.locator(selector).first
         pair.select_option(index=1)
         selection = pair.input_value()
+        label = pair.locator("option:checked").text_content()
+        expect(page.locator("#scene-title")).to_have_text(label)
         page.click("#survey-trigger")
         data = self.download(page, "#save-plan")
         saved = json.loads(data)
@@ -308,6 +351,7 @@ class Workspace(unittest.TestCase):
         other.click("#events-tab")
         other.click("#survey-mode")
         expect(other.locator(selector).first).to_have_value(selection)
+        expect(other.locator('#scene-title')).to_have_text(label)
 
     def test_conflicting_copy_when_storage_fills(self):
         for quota_first in (False, True):
@@ -391,7 +435,9 @@ class Workspace(unittest.TestCase):
         page = self.workspace()
         frame = page.frame_locator('#live-frame')
         expect(frame.locator('#play')).to_have_text('Play')
+        expect(frame.locator('#imgTag')).to_contain_text('1 PoCA point ·')
         frame.locator('#step').click()
+        expect(frame.locator('#imgTag')).to_contain_text('2 PoCA points ·')
         event_id = frame.locator('#evn').inner_text()
         self.assertIn('S2674696762 · T32', event_id)
         page.click('#survey-mode')

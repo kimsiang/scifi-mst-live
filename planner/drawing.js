@@ -1,3 +1,4 @@
+import { zoneLabel } from './model.js';
 import { appendDrawingMark } from './drawing-mark.js';
 import { clearanceEnvelope } from './clearance.js';
 
@@ -418,7 +419,10 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
         const b=bounds(s.points.length?s.points:s.segments.flat());
         pos=view.map([j%2===0?b.hi[0]:b.lo[0],(b.lo[1]+b.hi[1])/2]);
       }
-      if(cfg.layers.labels && type!=='clearance')pending.push({pos,name:o.name || o.id});
+      if (cfg.layers.labels && type !== 'clearance') {
+        const name = type === 'zones' ? zoneLabel(plan.zones, o) : o.name;
+        pending.push({pos, name:name || o.id});
+      }
     });
     const leaders=svgNode('g',{},group);
     view.captions=svgNode('g',{},group);
@@ -589,7 +593,7 @@ function dimensionList(list,rows,locate,visible){
   }
 }
 
-export function createDrawing(host,{onChange,onPick,onPending}){
+export function createDrawing(host,{onChange,onPick,onPending,onReview}){
   if(!document.querySelector('link[data-scifi-drawing]')){
     const css=document.createElement('link');
     css.rel='stylesheet';css.href=new URL('./drawing.css',import.meta.url).href;
@@ -620,6 +624,7 @@ export function createDrawing(host,{onChange,onPick,onPending}){
           <option value="4">400%</option>
         </select></label>
       </div>
+      <p class="fd-pan" hidden>Drag the scrollbars or swipe to read the full drawing.</p>
       <p class="fd-location" id="fd-location" role="status"></p>
       <div class="fd-sheet" role="region" tabindex="0" aria-label="Drawing preview" aria-describedby="fd-location"></div>
       <details class="fd-dimensions" open>
@@ -664,6 +669,7 @@ export function createDrawing(host,{onChange,onPick,onPending}){
       <p class="fd-draft" hidden>Unresolved clearance conflicts. Every export is marked DRAFT.</p>
       <p class="fd-print-guide">Print <strong data-paper></strong> landscape at 100% with zero margins and browser headers and footers off. Check the printed scale bar.</p>
       <p class="fd-issue" role="status"><strong></strong><span></span><span></span></p>
+      <button type="button" class="fd-review">Review survey</button>
       <div class="fd-actions fd-export" role="group" aria-label="Drawing exports">
         <button type="button" data-act="svg">Download SVG</button>
         <button type="button" data-act="png">Download PNG</button>
@@ -674,6 +680,7 @@ export function createDrawing(host,{onChange,onPick,onPending}){
   host.appendChild(root);
   const $=q=>root.querySelector(q);
   const keys=['paper','planScale','sectionScale','northDeg','ink','weight'];
+  $('.fd-review').onclick = onReview;
   const layers=$('.fd-layer-list');
   for(const [key,name] of Object.entries(layerNames)){
     const lab=document.createElement('label'), input=document.createElement('input');
@@ -691,6 +698,7 @@ export function createDrawing(host,{onChange,onPick,onPending}){
   let view='sheet';
   function setZoom(){
     const readable=zoom.value==='labels';
+    $('.fd-pan').hidden = zoom.value === '1';
     const width=sheet.frames[view]?sheet.frames[view].w+2:sheet.W;
     preview.style.setProperty('--fd-zoom',readable?'1':zoom.value);
     preview.style.setProperty('--fd-label-width',readable?width*16/printLabelMm+'px':'0px');
@@ -872,6 +880,7 @@ export function createDrawing(host,{onChange,onPick,onPending}){
     $('[data-paper]').textContent=cfg.paper;
     const issue = $('.fd-issue');
     issue.dataset.state = sheet.draft ? 'draft' : 'reviewed';
+    $('.fd-review').hidden = !sheet.draft || !onReview;
     issue.querySelector('strong').textContent = sheet.status + ' · R' + sheet.issue.revision;
     issue.querySelector('span').textContent = plan.name;
     issue.lastElementChild.textContent = 'Key ' + (sheet.issue.revisionId || sheet.issue.id);

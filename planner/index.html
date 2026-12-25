@@ -41,11 +41,12 @@
           <button id="save-plan" class="primary" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2.5v9m-3.7-3.7L10 11.5l3.7-3.7M3 12.5v4h14v-4"/></svg>Save plan</button>
           <input id="plan-file" type="file" hidden accept=".json,application/json">
         </div>
+        <p id="plan-error" role="alert"></p>
         <div class="issue-controls">
           <output id="issue-details"></output>
           <button id="review-plan" type="button">Mark reviewed</button>
         </div>
-        <div id="review-hold" hidden>
+        <div id="review-hold" tabindex="-1" hidden>
           <span role="status"></span>
           <button type="button" id="fix-review">Check input</button>
         </div>

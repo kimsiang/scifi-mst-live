@@ -2,7 +2,7 @@ import { crossedRegions, sampleGeometricEvent } from './event-geometry.js';
 import { displayEventId, FIRST_SEED, SEED_STEP } from './event-id.js';
 import { inspectInstrument, nextInstrumentEvent, replayFit } from './instrument-events.js';
 import { insidePanel, panelGeometry } from './physics.js';
-import { LIMITS } from './model.js';
+import { LIMITS, zoneLabel } from './model.js';
 
 const MEMORY = 64;
 const INTERVAL_MS = 1200;
@@ -73,7 +73,7 @@ function hasFlux(plan) {
     (plan.settings.transmission ?? 1) > 0);
 }
 
-export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onDetail, onMarkROI, transportHost, allowPairChange = () => true }) {
+export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onDetail, onMarkROI, existingROI, transportHost, allowPairChange = () => true }) {
   let plan = null, pairs = [], selected = null, pendingPair = null, inspection = null, needsInspection = true;
   let history = [], cursor = -1, timer = null, active = false;
   const layers = { truth: true, fits: true, hits: true, poca: true };
@@ -97,8 +97,16 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   const status = element('p', 'evt-status');
   const values = element('dl', 'evt-values');
   const transport = element('div', 'evt-transport');
-  const previous = button('Previous', () => { pause(); if (cursor > 0) { cursor--; paint(); } });
-  const next = button('Next', () => { pause(); advance(); });
+  const announcement = element('span', 'sr');
+  announcement.setAttribute('role', 'status');
+  function announceStep() {
+    announcement.textContent = eventNumber.textContent + ' · ' + status.textContent;
+  }
+  const previous = button('Previous', () => {
+    pause();
+    if (cursor > 0) { cursor--; paint(); announceStep(); }
+  });
+  const next = button('Next', () => { pause(); advance(); announceStep(); });
   const play = button('Play', () => timer !== null ? pause() : start(), 'evt-play');
   transport.append(previous, play, next);
   const cadence = element('p', 'evt-note evt-cadence', 'Playback advances every 1.2 s.');
@@ -123,12 +131,12 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   const actions = element('div', 'evt-actions');
   const mark = button('Add ROI at PoCA', () => {
     const event = history[cursor]?.event;
-    if (!markUnavailable(event)) {
+    const existing = existingROI?.(event, selected);
+    if (existing || !markUnavailable(event)) {
       pause();
-      onMarkROI(event, selection());
+      onMarkROI(event, selection(), existing);
     }
   }, 'evt-mark');
-  mark.title = 'Add a region of interest (ROI) at the fitted point of closest approach';
   const detail = button('Instrument view', () => {
     const entry = eventSource() === 'instrument' ? history[cursor] : null;
     onDetail?.(selection(), entry?.event ?? null, entry?.seed ?? null);
@@ -144,7 +152,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   reason.id = 'roi-eligibility';
   mark.setAttribute('aria-describedby', reason.id);
   fitActions.append(mobileFit, mark);
-  player.append(mobileNumber, fitActions, transport, reason, cadence);
+  player.append(mobileNumber, fitActions, transport, reason, cadence, announcement);
   box.append(heading, status, values, player);
   const narrow = transportHost && window.matchMedia?.('(max-width: 800px)');
   const compact = transportHost && window.matchMedia?.('(max-width: 950px) and (max-height: 690px)');
@@ -204,7 +212,9 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     return '';
   }
   function emitFrame() {
-    if (active) onFrame(history[cursor]?.event ?? null, {...layers}, selection());
+    if (!active) return;
+    const label = pairSelect.selectedOptions?.[0]?.textContent || 'No valid pair';
+    onFrame(history[cursor]?.event ?? null, {...layers}, selection(), label);
   }
   function markUnavailable(event) {
     if (!onMarkROI) return 'Open the survey to place a region.';
@@ -238,8 +248,11 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     automatic.textContent = hasFibre ? 'Automatic · SciFi fibres' : 'Automatic · geometric';
     detail.hidden = !hasFibre;
     detail.disabled = Boolean(blocked);
-    reason.textContent = markUnavailable(event);
-    mark.disabled = Boolean(reason.textContent);
+    const existing = existingROI?.(event, selected);
+    mark.textContent = existing ? 'View existing ROI' : 'Add ROI at PoCA';
+    mark.title = existing ? 'Select the existing region in Layout' : 'Add a region of interest (ROI) at the fitted point of closest approach';
+    reason.textContent = existing ? 'This fit already has a region. Use Duplicate in Layout for a copy.' : markUnavailable(event);
+    mark.disabled = !existing && Boolean(reason.textContent);
     const angle = Number.isFinite(event?.thetaMrad) ? number.format(event.thetaMrad) + ' mrad' : 'No track fit';
     mobileFit.textContent = simple ? 'Straight ray' : Number.isFinite(event?.thetaMrad) ? 'Fit ' + angle : angle;
     sourceInfo.textContent = !selected ? '' : simple
@@ -274,7 +287,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
         readout(points, panel.name, label);
       }
       const rois = crossedRegions(plan, truth, ...detectorIds);
-      const names = plan.zones.filter(z => rois.includes(z.id)).map(z => z.name);
+      const names = plan.zones.filter(z => rois.includes(z.id)).map(z => zoneLabel(plan.zones, z));
       if (simple) {
         const [a,b] = truth;
         const zenith = Math.atan2(Math.hypot(a[0]-b[0], a[1]-b[1]), a[2]-b[2]) * 180 / Math.PI;

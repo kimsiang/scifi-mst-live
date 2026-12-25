@@ -1,4 +1,4 @@
-import { importMeshes, makeId, LIMITS } from './model.js';
+import { importMeshes, makeId, LIMITS, zoneLabel } from './model.js';
 import { clearanceEnvelope, placeNewPanel } from './clearance.js';
 import { displayEventId } from './event-id.js';
 
@@ -61,9 +61,9 @@ function labelledField(title, control) {
   label.append(el('span', '', title), control);
   return label;
 }
-function distinctName(objects, base) {
+export function distinctName(objects, base, start = 1) {
   const existing = new Set(objects.map(obj => obj.name));
-  let n = 1;
+  let n = start;
   while (existing.has(`${base} ${n}`)) n++;
   return `${base} ${n}`;
 }
@@ -312,8 +312,9 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
         for (const obj of plan[group]) {
           const [key, label] = typeOf(group, obj);
           const row = el('button', `edi-object edi-${key}`);
-          row.type = 'button'; row.setAttribute('aria-label', `${obj.name}, ${label}`);
-          row.append(icon(key), el('span', '', obj.name));
+          const name = group === 'zones' ? zoneLabel(plan.zones, obj) : obj.name;
+          row.type = 'button'; row.setAttribute('aria-label', `${name}, ${label}`);
+          row.append(icon(key), el('span', '', name));
           row.addEventListener('click', () => {
             onSelect(obj.id);
             openPanel(phone.matches ? 'edit' : null);
@@ -451,7 +452,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
         });
         form.append(prop('yaw', 'Rotation about Z (°)', { number: true, angle: true }),
           input('Clearance margin per face (mm)', item => item.margin ?? 0, margin => ({margin}), {number:true, nonnegative:true}),
-          envelope, el('p', 'edi-hint', 'Dashed outlines include the detector stack. Enter measured allowances for frames, electronics and cables.'));
+          envelope, el('p', 'edi-hint', 'Dashed outlines include the stack. Add measured clearance for frames, electronics and cabling.'));
       }
       form.append(button('Place in scene', event => startPick('place', event.currentTarget), 'place'));
     }
@@ -489,7 +490,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
     listObjects();
     const [group, selected] = locate();
     edit.disabled = !selected;
-    selectedName.textContent = selected?.name ?? 'No object selected';
+    selectedName.textContent = group === 'zones' && selected ? zoneLabel(plan.zones, selected) : selected?.name ?? 'No object selected';
     if (!selected) {
       position.textContent = objectButtons.size ? 'Select in scene or list' : 'Add an object to start';
       if (!form.hidden && phone.matches) setPanel(null);

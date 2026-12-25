@@ -91,6 +91,7 @@
               </dl>
               <p>To mark a region of interest on a fitted track in the planner, choose <strong>Pause → Survey overlay → Add ROI at PoCA</strong>.</p>
             </details>
+            <span class="sr" role="status" id="step-status"></span>
             <div class="transport">
               <button class="btn primary" id="play" type="button" title="Toggle playback (Space)" aria-pressed="true">Pause</button>
               <button class="btn" id="step" type="button" title="Next event (N)">Next event</button>
@@ -593,7 +594,7 @@ function drawImages() {
   const rb = sliceRange(b); drawSlice($('cxz'), 'xz', b);
   const u = P.est === 'count' ? 'PoCA/voxel' : P.est === 'path' ? 'mrad²/cm' : 'mrad²';
   $('cLo').textContent = 'Colour scale'; $('cHi').textContent = `Plan ${ra} · Section ${rb} ${u}`;
-  $('imgTag').textContent = `${nf(IMG.n)} PoCA points · ${IMG.nx} × ${IMG.ny} × ${IMG.nz} grid · ${P.vox} mm voxels · ${P.slab * P.vox} mm slice`;
+  $('imgTag').textContent = `${nf(IMG.n)} PoCA ${IMG.n === 1 ? 'point' : 'points'} · ${IMG.nx} × ${IMG.ny} × ${IMG.nz} grid · ${P.vox} mm voxels · ${P.slab * P.vox} mm slice`;
 }
 
 /* ---------------- UI: tuning drawer ---------------- */
@@ -952,8 +953,8 @@ function startFallback() {
   fallbackScene = createScene(host);
   const legend = document.querySelector('.legend');
   legend.removeAttribute('aria-hidden');
-  legend.innerHTML = '<span><i class="truth"></i>Simulated path</span><span><i class="fit"></i>Track fit</span><span><i class="hit"></i>Cluster hit</span><span><i class="poca"></i>PoCA</span>';
-  $('sh_fib').parentNode.lastChild.textContent = ' cluster hits';
+  legend.innerHTML = '<span><i class="truth"></i>Simulated path</span><span><i class="fit"></i>Track fit</span><span><i class="hit"></i>Fibre clusters</span><span><i class="poca"></i>PoCA</span>';
+  $('sh_fib').parentNode.lastChild.textContent = ' Fibre clusters';
   $('sh_poca').parentNode.title = 'Show the current event’s reconstructed PoCA';
   $('sh_fib').parentNode.title = 'Show measured fibre clusters at their simulated along-fibre positions';
   for (const id of ['sh_vox','sh_glow','sh_orbit','sh_call','explode']) {
@@ -1922,6 +1923,7 @@ $('play').onclick = () => setPlaying(!playing);
 $('step').onclick = () => {
   setPlaying(false);
   nextEvent(true);
+  $('step-status').textContent = $('evn').textContent + ' · ' + $('badgeTxt').textContent;
 };
 $('burst').onclick = () => {
   if (burst) finishBurst('Batch stopped. Tracks kept.');

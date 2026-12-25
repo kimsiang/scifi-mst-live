@@ -9,6 +9,13 @@ export const LIMITS = Object.freeze({
   fileBytes: 8 * 1024 * 1024, batchBytes: 16 * 1024 * 1024
 });
 
+// Keep names in portable plans intact, including duplicates from older surveys.
+// Prefix only ambiguous labels with the position in this revision's zone list.
+export function zoneLabel(zones, zone) {
+  const duplicate = zones.some(other => other.id !== zone.id && other.name === zone.name);
+  return duplicate ? `Z${zones.findIndex(other => other.id === zone.id) + 1} · ${zone.name}` : zone.name;
+}
+
 let serial = 0;
 export function makeId(prefix = 'item') {
   return prefix + '-' + (globalThis.crypto?.randomUUID?.() ||

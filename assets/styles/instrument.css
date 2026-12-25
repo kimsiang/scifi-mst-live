@@ -127,7 +127,7 @@ select { appearance: none; background: var(--surface) url("data:image/svg+xml,%3
   font: inherit; font-size: .85rem; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer;
 }
 .log button:hover { background: var(--raised); }
-.log button[aria-pressed=true] { background: var(--selected); color: var(--ink); box-shadow: inset 3px 0 var(--teal); }
+.log button[aria-pressed=true] { background: var(--selected); color: var(--ink); font-weight: 700; }
 #angle-feedback { color: var(--amber); background: var(--warning-bg); padding: .55rem .7rem; }
 .log .no { color: var(--amber); }
 .row, .seg, .imgtools { display: flex; flex-wrap: wrap; align-items: center; gap: .38rem .6rem; }
@@ -135,7 +135,7 @@ select { appearance: none; background: var(--surface) url("data:image/svg+xml,%3
 .chk, .vol { display: inline-flex; align-items: center; gap: .37rem; }
 input[type=checkbox], input[type=range] { accent-color: var(--teal); }
 input[type=checkbox] { width: 15px; height: 15px; margin: 0; }
-input[type=range] { min-width: 0; }
+input[type=range] { min-width: 0; min-height: 24px; }
 .seg, .tabs { display: inline-flex; gap: 0; flex-wrap: nowrap; align-items: stretch; border: 1px solid var(--control); border-radius: 4px; overflow: hidden; max-width: 100%; }
 .seg button, .tabs button { border: 0; border-radius: 0; padding: .25rem .55rem; background: var(--surface); color: var(--mute); font-weight: 550; }
 .seg button:hover, .tabs button:hover { background: var(--paper); }
@@ -183,7 +183,7 @@ input[type=range] { min-width: 0; }
 .expo > div { display: flex; justify-content: space-between; gap: .5rem; padding-top: .35rem; }
 .expo dd { margin: 0; color: var(--ink); }
 .imgtools .chk { color: var(--mute); }
-.image-meta { margin-bottom: .65rem; }
+.image-meta { margin-bottom: .65rem; text-wrap: balance; }
 .slices { align-items: start; }
 .slice { min-width: 0; }
 .sh { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem .5rem; font-size: .875rem; margin-bottom: .35rem; }
@@ -256,4 +256,5 @@ input[type=range] { min-width: 0; }
 @media (pointer: coarse) {
   .seg button, .btn, select, .plain-button, .tabs button, .presets button, .chk, .vol, summary, .event-id { min-height: 44px; }
   .log-section > summary, .control-detail > summary { padding-block: .6rem; }
+  input[type=range] { min-height: 44px; }
 }

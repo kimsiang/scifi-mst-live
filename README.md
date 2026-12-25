@@ -85,9 +85,10 @@ The tests cover registered CAD assemblies, finite-area numerical reference calcu
 - **v2.6** — Portable plans restore the selected detector pair. Review checks the sheet bounds. A storage failure during conflict recovery preserves the separate copy and keeps drawing export on hold.
 
 - **v2.7.1** — Field review checks detector visibility, pending north and exposure edits, stack spans and clearance against structures. Overlapping mesh bounds require a clearance check and keep the drawing in draft. Revisions carry a unique key and parent reference. Compare the full keys when two teams edit separate copies of the same survey.
-- **v2.7.2** — Adaptive pair integration resolves reflected and offset layouts. If numerical agreement exceeds the 1% error budget, the forecast flags the unresolved result.
+- **v2.7.2** — Adaptive pair integration resolves reflected and offset layouts. If the estimated numerical error exceeds 1%, the forecast flags the unresolved result.
 - **v2.7.3** — Next pauses both displays. Replay a recent trace without adding it to the run. The imaging controls reject reversed angular limits. You can stop accumulation while keeping stored tracks. Regions placed at a fitted PoCA retain the original event and coordinates through edits and portable handover.
 - **v2.7.4** — The survey overlay groups the active fit, replay controls and region placement on phones. The new region receives focus and has a local Undo. Open the event ID for definitions and instructions. Field drawings show the revision and review state beside export, with dimension links to the readable sheet view.
+- **v2.7.5** — The survey scene names the selected detector pair. Imaging distinguishes a single reconstructed point from multiple points. Replaying a marked fit reopens its existing 50 mm region. Choose Duplicate in Layout to make a copy. Labels for regions with identical names include their zone numbers. The sheet links directly to review, and file errors appear beside Open plan.
 
 ### Browser acceptance
 
