@@ -65,6 +65,25 @@
 }
 .edi-field select { appearance: none; padding-right: 28px; background-repeat: no-repeat; background-position: right 8px center; background-size: 12px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 10'%3E%3Cpath d='m2 2 6 6 6-6' fill='none' stroke='%23344b60' stroke-width='2'/%3E%3C/svg%3E"); }
 .edi-field input[readonly] { background: var(--paper); }
+.edi-field :is(input, select)[aria-invalid="true"] { border-color: var(--danger); background: var(--danger-bg); }
+.edi-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-inline-start: 3px solid var(--danger);
+  font-size: .875rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 96px 12px;
+}
+.edi-error { flex: 1 1 145px; }
+.edi-conflict { background: var(--warning-bg); color: var(--amber); border-color: var(--warning-line); }
+.edi-conflict span { flex: 1 1 100%; }
+.edi-feedback .edi-btn { min-width: 0; white-space: normal; }
 .edi-coords { min-width: 0; border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
 .edi-coords legend { padding: 0; margin: 0 0 3px; color: var(--edi-text); font-size: .82rem; font-weight: 650; }
 .edi-properties > .edi-btn { justify-self: start; }

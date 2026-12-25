@@ -70,18 +70,46 @@ test('reclassify a selected event after survey edits and reset it after transpor
 test('phone transport moves the same controls below the viewport and returns them on resize', t => {
   const {host,dock,media,events,update,press} = fixture(t);
   update(defaultPlan()); events.setActive(true);
+  const angle = () => host.find(n => n.children[0]?.textContent === 'Fitted scattering angle').children[1].textContent;
+  assert.equal(angle(), '21.42 mrad');
   const next=host.find(n=>n.textContent==='Next');
   media.matches=true; media.dispatchEvent(new Event('change'));
   assert.equal(dock.find(n=>n.textContent==='Next'),next);
   assert.equal(host.find(n=>n.textContent==='Next'),undefined);
+  const mobileFit = dock.find(n => n.className === 'evt-mobile-fit');
+  assert.equal(mobileFit.textContent, 'Fit ' + angle());
   press(dock,'Next');
   const selected = events.describeInstrument().event;
+  assert.equal(angle(), '18.90 mrad');
+  assert.equal(mobileFit.textContent, 'Fit ' + angle());
+  assert.ok(Math.abs(selected.thetaMrad - 18.8992737744) < 1e-9);
   const id = 'U/L · S' + selected.seed + ' · T' + selected.tries;
   assert.equal(dock.find(n=>n.className==='evt-mobile-number').textContent,id);
   media.matches=false; media.dispatchEvent(new Event('change'));
   assert.equal(host.find(n=>n.textContent==='Next'),next);
   assert.equal(dock.children.length,0);
   assert.equal(host.find(n=>n.className==='evt-number').textContent,id);
+});
+
+test('an empty survey has a single detector prompt with a direct route to Layout', t => {
+  let edited;
+  const {host,dock,media,events,update,press} = fixture(t, {onEdit(pair) { edited = pair; }});
+  events.update(validatePlan({...defaultPlan(),panels:[],parts:[],zones:[]}), []);
+  events.setActive(true);
+  const prompt = host.find(n => n.id === 'roi-eligibility');
+  assert.match(prompt.textContent, /upper detector above a lower detector/);
+  assert.equal(host.find(n => n.className === 'evt-status').textContent, '');
+  const action = host.find(n => n.textContent === 'Open Layout');
+  assert.equal(action.hidden, false);
+  media.matches = true;
+  media.dispatchEvent(new Event('change'));
+  assert.equal(dock.find(n => n.id === 'roi-eligibility'), prompt);
+  press(dock, 'Open Layout');
+  assert.equal(edited, null);
+  update(defaultPlan());
+  assert.equal(action.hidden, true);
+  assert.equal(dock.find(n => n.className === 'evt-transport').hidden, false);
+  assert.doesNotMatch(prompt.textContent, /upper detector/);
 });
 
 test('a moved region replays its source fit across a handover and rejects changed transport', t => {

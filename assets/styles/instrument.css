@@ -24,7 +24,7 @@ summary { font-weight: 630; }
 .lab-identity img { width: 32px; height: 44px; object-fit: contain; }
 .lab-identity strong { display: block; font-size: 1.1rem; }
 .workspace-link { color: var(--blue); font-size: .88rem; font-weight: 600; text-underline-offset: 3px; }
-.app { max-width: 1760px; margin: 0 auto; padding: 1.15rem clamp(14px, 2.3vw, 40px) 2.3rem; }
+.app { container: instrument / inline-size; max-width: 1760px; margin: 0 auto; padding: 1.15rem clamp(14px, 2.3vw, 40px) 2.3rem; }
 .page-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .4rem 1rem; margin-bottom: 1.1rem; }
 h1, h2, h3, p, dl { margin: 0; }
 h1, h2, h3 { text-wrap: balance; }
@@ -36,7 +36,7 @@ h1 { font-size: clamp(1.7rem, 2.35vw, 2.3rem); line-height: 1.14; letter-spacing
 .run-status.paused::before { border-radius: 0; }
 .console-grid { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(340px, 1fr); gap: clamp(12px, 1.25vw, 22px); align-items: start; }
 .visual-column, .inspection-column { display: grid; gap: clamp(12px, 1.25vw, 22px); min-width: 0; }
-.panel { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.panel { container: controls / inline-size; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
 .panel-head { display: flex; justify-content: space-between; align-items: center; gap: .45rem .85rem; flex-wrap: wrap; padding: .75rem 1rem; border-bottom: 1px solid var(--line); }
 h2, .panel > summary { font-weight: 650; font-size: 1.04rem; letter-spacing: -.014em; line-height: 1.35; }
 .stagebox { position: relative; isolation: isolate; width: 100%; height: clamp(343px, 51vh, 620px); background: var(--viewport); overflow: hidden; }
@@ -82,7 +82,7 @@ h2, .panel > summary { font-weight: 650; font-size: 1.04rem; letter-spacing: -.0
   border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg);
 }
 .event-guide[open] .event-id::before { transform: rotate(45deg); }
-.event-id > span { text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.event-id > span { text-decoration: underline; text-underline-offset: 3px; text-wrap: balance; }
 .event-id b { margin-left: auto; font: 620 .875rem/1.4 var(--mono); color: var(--ink); overflow-wrap: anywhere; text-align: right; }
 .event-guide dl, .event-guide p { padding: .6rem; font-size: .875rem; color: var(--slate); }
 .event-guide dl { display: grid; grid-template-columns: auto 1fr; gap: .45rem .65rem; background: var(--subtle); }
@@ -115,10 +115,14 @@ select { appearance: none; background: var(--surface) url("data:image/svg+xml,%3
 .event-table thead th:nth-child(2) { width: 32%; }
 .event-table tbody th { color: var(--mute); font-weight: 480; }
 .event-table tbody tr:nth-child(even) { background: var(--subtle); }
+.event-table th[scope=rowgroup] {
+  padding: .42rem .22rem .22rem; border-bottom: 1px solid var(--line);
+  color: var(--teal-strong); font-size: .82rem; font-weight: 650;
+}
 .event-table .v, .event-table .t { color: var(--ink); }
 .event-table .t { color: var(--teal); }
 .event-table small { display: inline-block; padding-left: .25em; color: var(--dim); font-size: .8125rem; white-space: nowrap; }
-.table-note { color: var(--dim); font-size: .79rem; line-height: 1.4; margin: .5rem 0 .1rem; }
+.table-note { color: var(--dim); font-size: .79rem; line-height: 1.4; margin: .5rem 0 .1rem; text-wrap: pretty; }
 .log-section, .control-detail { border-top: 1px solid var(--line); padding-top: .55rem; margin-top: .65rem; }
 .log-section { border-top: 0; margin-top: .15rem; }
 .log-section > summary, .control-detail > summary { color: var(--heading); font-size: .875rem; }
@@ -192,6 +196,8 @@ input[type=range] { min-width: 0; min-height: 24px; }
 .expo dd { margin: 0; color: var(--ink); }
 .imgtools .chk { color: var(--mute); }
 .image-meta { margin-bottom: .65rem; text-wrap: balance; }
+.scale-tools { display: flex; align-items: center; gap: .35rem .9rem; flex-wrap: wrap; margin-bottom: .7rem; }
+.scale-tools button { margin-left: auto; }
 .slices { align-items: start; }
 .slice { min-width: 0; }
 .sh { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem .5rem; font-size: .875rem; margin-bottom: .35rem; }
@@ -200,7 +206,8 @@ input[type=range] { min-width: 0; min-height: 24px; }
 .slice input[type=range] { width: 100%; }
 .cbar { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; color: var(--dim); font-size: .78rem; margin-top: .5rem; }
 .cbar i { width: clamp(6rem, 20vw, 9rem); height: .625rem; }
-.cbar span { overflow-wrap: anywhere; }
+.cbar b { overflow-wrap: anywhere; color: var(--ink); font-weight: 600; }
+.slice .meta { margin: .25rem 0 0; }
 .imgp.collapsed #slice-data { display: none; }
 @media (min-width: 1600px) { .stagebox { height: min(54vh,730px); } }
 @media (max-width: 920px) {
@@ -247,6 +254,16 @@ input[type=range] { min-width: 0; min-height: 24px; }
   .transport .btn { flex: auto; }
   .event-id b { font-size: .83rem; }
 }
+@container controls (max-width: 24rem) {
+  .transport { gap: .35rem; }
+  .transport .btn { flex: 1 0 auto; padding-inline: .42rem; }
+  .pace { margin-left: 0; }
+}
+@container controls (max-width: 22rem) {
+  .event-id { display: grid; grid-template-columns: auto minmax(0,1fr); row-gap: 0; padding-block: .25rem; }
+  .event-id b { grid-column: 2; margin-left: 0; text-align: left; }
+  .pace, .pace select { width: 100%; }
+}
 /* Use the available height for the instrument on compact phones. */
 .compact-playback { padding-top: .25rem; }
 .compact-playback .page-head { margin-bottom: .25rem; }
@@ -266,4 +283,25 @@ input[type=range] { min-width: 0; min-height: 24px; }
   .seg button, .btn, select, .plain-button, .tabs button, .presets button, .chk, .vol, summary, .event-id { min-height: 44px; }
   .log-section > summary, .control-detail > summary { padding-block: .6rem; }
   input[type=range], .exact-value input { min-height: 44px; }
+}
+
+/* Keep the instrument readable when the text size changes independently of the viewport. */
+@container instrument (max-width: 37rem) {
+  .console-grid { display: flex; flex-direction: column; align-items: stretch; }
+  .visual-column, .inspection-column { display: contents; }
+  .assembly { order: 1; } .inspect { order: 2; } .run-panel { order: 3; }
+  .imgp { order: 4; } .tune { order: 5; } .performance { order: 6; }
+}
+@container controls (max-width: 18rem) {
+  .seg, .tabs { flex-wrap: wrap; }
+  .seg button, .tabs button { flex: 1 1 auto; }
+  .ctl, .slices, .options, .legend, .event-guide dl { grid-template-columns: minmax(0,1fr); }
+  .exact-value { flex-wrap: wrap; }
+  .exact-value input { max-width: 100%; }
+  .event-id > span, .event-table small { white-space: normal; }
+  .spec-strip { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .event-table, .panel-head, .inspector-body, .tune-body, .run-body { overflow-wrap: anywhere; }
+  .legend { display: grid; }
+  .event-table th, .event-table td { padding-inline: .1rem; }
+  .stats, .budget, .pkv { grid-template-columns: minmax(0,1fr); }
 }

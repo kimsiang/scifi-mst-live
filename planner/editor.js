@@ -1,4 +1,4 @@
-import { formatMm, importMeshes, makeId, LIMITS, roundMm, zoneLabel } from './model.js';
+import { formatMm, formatMrad, importMeshes, makeId, LIMITS, roundMm, zoneLabel } from './model.js';
 import { clearanceEnvelope, placeNewPanel } from './clearance.js';
 import { displayEventId } from './event-id.js';
 
@@ -73,9 +73,11 @@ export function focusInView(control) {
   control.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
-export function createEditor(host, { onChange, onSelect, onPick, onMessage, onReplay }) {
+export function createEditor(host, { onChange, onSelect, onPick, onMessage, onReplay, onPending, onUndo, getConflict }) {
   let plan, selection, formKey, listKey, bindings = [], importPending = false;
   const objectButtons = new Map();
+  const fields = new Map();
+  const drafts = new Map();
   let lastListSelection = null;
   const root = el('section', 'edi-root');
   const top = el('div', 'edi-head');
@@ -152,6 +154,16 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
     else if (mode === 'import') focusInView(importer.querySelector('select'));
     else if (mode === 'edit') focusInView(form.querySelector('input'));
   }
+  function focusPending() {
+    const draft = drafts.values().next().value;
+    if (!draft) return;
+    onSelect(draft.id);
+    openPanel('edit', fields.get(draft.title));
+  }
+  function reset() {
+    drafts.clear();
+    formKey = null;
+  }
   function returnToScene() {
     setPanel(null);
     const scene = document.querySelector('#scene canvas');
@@ -201,7 +213,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
   }
   function patchSelected(update) {
     const [group, selected] = locate();
-    if (selected) change(group, plan[group].map(obj => obj.id === selected.id ? { ...obj, ...update } : obj), selected.id);
+    if (selected) return change(group, plan[group].map(obj => obj.id === selected.id ? { ...obj, ...update } : obj), selected.id);
   }
   function appendObject(group, item) {
     if (group === 'panels') {
@@ -368,11 +380,53 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
       revision.textContent = 'Setup R' + issue.revision + ' · ' + issue.revisionId.slice(0,8);
       if (issue.id !== plan.issue.id) revision.textContent += ' · Survey ' + issue.id;
       const original = fit.poca.map(roundMm);
-      point.textContent = 'Survey PoCA (' + original.map(formatMm).join(', ') + ')\u00a0mm · ' + +fit.thetaMrad.toFixed(2) + '\u00a0mrad';
+      point.textContent = 'Survey PoCA (' + original.map(formatMm).join(', ') + ')\u00a0mm · ' + formatMrad(fit.thetaMrad) + '\u00a0mrad';
       const offset = Math.hypot(...AXES.map((axis,i) => item[axis] - original[i]));
       shift.textContent = 'Centre offset ' + formatMm(offset) + ' mm';
       warning.textContent = '';
     });
+  }
+
+  // Put feedback across the full row, even when the field occupies one
+  // column of the X/Y/Z or dimension grid.
+  function feedbackAfter(field, feedback) {
+    (field.closest('.edi-coords') ?? field.closest('.edi-field')).after(feedback);
+  }
+
+  const warning = el('div', 'edi-feedback edi-conflict');
+  const detail = el('span');
+  detail.id = 'edit-conflict-detail';
+  detail.setAttribute('role', 'alert');
+  detail.tabIndex = -1;
+  let conflictField;
+  const undoEdit = button('Undo', () => {
+    const title = conflictField.getAttribute('aria-label');
+    onUndo();
+    const field = fields.get(title);
+    if (field && !warning.isConnected) focusInView(field);
+  });
+  const allConflicts = button('All conflicts', () => {
+    const list = document.getElementById('conflicts');
+    list.scrollTop = 0;
+    focusInView(list);
+  });
+  allConflicts.setAttribute('aria-controls', 'conflicts');
+  warning.append(detail, undoEdit, allConflicts);
+  function clearConflict() {
+    warning.remove();
+    if (conflictField?.getAttribute('aria-describedby') === detail.id) conflictField.removeAttribute('aria-describedby');
+    conflictField = null;
+  }
+  function showConflict(field, focus) {
+    const conflict = getConflict();
+    if (!conflict || !field) return;
+    conflictField = field;
+    field.setAttribute('aria-describedby', detail.id);
+    allConflicts.textContent = 'All conflicts (' + conflict.count + ')';
+    feedbackAfter(field, warning);
+    detail.textContent = conflict.detail;
+    if (focus) detail.focus({preventScroll:true});
+    warning.scrollIntoView({block:'nearest'});
   }
 
   function inspector(group, obj) {
@@ -390,22 +444,78 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
         if (opts.angle) { field.removeAttribute('min'); field.removeAttribute('max'); }
       } else { field.type = 'text'; field.maxLength = LIMITS.text; field.required = !opts.optional; }
       if (opts.readOnly) field.readOnly = true;
-      field.setAttribute('aria-label', opts.fullLabel || label);
-      const sync = item => { const value = String(read(item)); if (field.value !== value) field.value = value; };
-      bindings.push(sync);
-      function commit() {
-        const [, current] = locate();
-        if (!current || field.readOnly) return;
-        const v = opts.number ? field.valueAsNumber : field.value.trim();
-        const invalid = opts.number ? !Number.isFinite(v) || (opts.positive && v <= 0) : !opts.optional && !v;
-        field.setCustomValidity(invalid ? (opts.positive ? 'Enter a dimension greater than zero.' : 'Enter a value.') : '');
-        if (!field.reportValidity()) { sync(current); field.setCustomValidity(''); return; }
-        if (read(current) !== v) patchSelected(write(v, current));
-        const [, latest] = locate();
-        if (latest) sync(latest);
+      const title = opts.fullLabel || label;
+      const key = obj.id + ':' + title;
+      field.setAttribute('aria-label', title);
+      fields.set(title, field);
+      const feedback = el('div', 'edi-feedback');
+      const error = el('span', 'edi-error');
+      error.id = 'edit-error-' + fields.size;
+      error.setAttribute('role', 'alert');
+      const restore = button('Restore', () => {
+        clearDraft();
+        sync(locate()[1]);
+        onPending();
+        focusInView(field);
+      });
+      restore.setAttribute('aria-label', 'Restore ' + title);
+      feedback.append(error, restore);
+      function rememberDraft(message) {
+        const first = !drafts.size;
+        drafts.set(key, {id:obj.id, title, value:field.value, error:message});
+        if (first) onPending();
       }
-      field.addEventListener('change', commit);
-      field.addEventListener('keydown', e => { if (e.key === 'Enter' && field.tagName === 'INPUT') { e.preventDefault(); commit(); } });
+      function clearDraft() {
+        drafts.delete(key);
+        feedback.remove();
+        field.setCustomValidity('');
+        field.removeAttribute('aria-invalid');
+        if (conflictField === field) field.setAttribute('aria-describedby', detail.id);
+        else field.removeAttribute('aria-describedby');
+      }
+      function showError(message) {
+        field.setCustomValidity(message);
+        field.setAttribute('aria-invalid', 'true');
+        field.setAttribute('aria-describedby', error.id);
+        if (!feedback.isConnected) feedbackAfter(field, feedback);
+        if (error.textContent !== message) error.textContent = message;
+      }
+      const sync = item => {
+        const draft = drafts.get(key);
+        const value = draft?.value ?? String(read(item));
+        if (field.value !== value) field.value = value;
+        if (draft?.error) showError(draft.error);
+      };
+      bindings.push(sync);
+      function commit(focus = false) {
+        const [, current] = locate();
+        if (current?.id !== obj.id || field.readOnly) return;
+        const v = opts.number ? field.valueAsNumber : field.value.trim();
+        field.setCustomValidity('');
+        if (opts.positive && v <= 0) field.setCustomValidity(label + ' must be greater than 0 mm.');
+        if (!opts.number && !opts.optional && !v) field.setCustomValidity('Enter a value for ' + label + '.');
+        if (!field.validity.valid) {
+          const message = field.validationMessage;
+          rememberDraft(message);
+          showError(message);
+          feedback.scrollIntoView({block:'nearest'});
+          return;
+        }
+        clearDraft();
+        const changed = read(current) !== v && patchSelected(write(v, current));
+        if (field.isConnected) sync(locate()[1]);
+        onPending();
+        if (changed && (opts.number || opts.clearance)) showConflict(fields.get(title), focus);
+      }
+      field.addEventListener('input', () => rememberDraft());
+      field.addEventListener('change', () => commit());
+      field.addEventListener('blur', () => {
+        // Returning to the applied value before blur need not fire change.
+        if (drafts.has(key) && !drafts.get(key).error) commit();
+      });
+      field.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && field.tagName === 'INPUT') { e.preventDefault(); commit(true); }
+      });
       return labelledField(label, field);
     }
     const prop = (key, title, opts) => input(title, item => item[key], value => ({ [key]: value }), opts);
@@ -416,11 +526,11 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
     };
     form.append(prop('name', 'Name'));
     if (group === 'panels') {
-      form.append(prop('role', 'Pairing bank', { options: [['upper', 'Upper'], ['lower', 'Lower']] }),
+      form.append(prop('role', 'Pairing bank', { clearance:true, options: [['upper', 'Upper'], ['lower', 'Lower']] }),
         input('Control unit ID (optional)', item => item.controlUnitId ?? '', value => ({ controlUnitId: value }), { optional: true }));
     }
-    if (group === 'zones') form.append(prop('kind', 'Zone type', { options: [['roi', 'Region of interest (ROI)'], ['exclusion', 'Exclusion zone']] }));
-    if (group === 'parts') form.append(prop('material', 'Material label'));
+    if (group === 'zones') form.append(prop('kind', 'Zone type', { clearance:true, options: [['roi', 'Region of interest (ROI)'], ['exclusion', 'Exclusion zone']] }));
+    if (group === 'parts') form.append(prop('material', 'Material label', {clearance:true}));
     if (group === 'measurements') {
       if (obj.panelIds) {
         form.append(el('p','edi-hint','Linked to detector positions. Detach to edit the endpoints independently.'),
@@ -485,8 +595,14 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
     if (linked.length) onMessage('Removed ' + obj.name + ' and linked dimensions (' + linked.length + ').');
   }
   function render(nextPlan, id) {
-    if (nextPlan !== plan || id !== selection) clearRegionFeedback();
+    if (nextPlan !== plan || id !== selection) {
+      clearRegionFeedback();
+      clearConflict();
+    }
     plan = nextPlan; selection = id;
+    for (const [key, draft] of drafts) {
+      if (!locate(draft.id)[1]) drafts.delete(key);
+    }
     listObjects();
     const [group, selected] = locate();
     edit.disabled = !selected;
@@ -501,12 +617,14 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
     }
     const key = selected ? `${group}:${selected.id}:${typeOf(group, selected)[0]}:${!!selected.panelIds}:${!!selected.provenance}` : '';
     if (key !== formKey) {
-      formKey = key; bindings = []; form.replaceChildren();
+      formKey = key; bindings = []; fields.clear(); form.replaceChildren();
       if (selected) inspector(group, selected);
       else if (objectButtons.size) form.append(el('p', 'edi-hint', 'Select an object in the scene or list to edit its geometry.'));
     }
     if (selected) bindings.forEach(sync => sync(selected));
   }
   return { render, restorePick, enterCoordinates, confirmRegion, clearRegionFeedback, focusObject,
+    pending: () => drafts.size > 0, focusPending, reset,
+    openDetectorMenu: role => openPanel('add', addMenu.querySelector('.edi-' + role)),
     focusSelection: () => openPanel('edit') };
 }

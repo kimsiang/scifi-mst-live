@@ -1,6 +1,7 @@
 import { appendDrawingMark } from './drawing-mark.js';
 import { PRINT_PIXELS_PER_MM, withPrintDensity } from './png.js';
 import { clearanceEnvelope } from './clearance.js';
+import { detectorPairs } from './physics.js';
 
 const namespace = 'http://www.w3.org/2000/svg';
 const colors = {
@@ -9,6 +10,7 @@ const colors = {
 };
 const layerNames = {parts: 'Structure', panels: 'Detectors', zones: 'ROI and exclusions', dimensions: 'Dimensions', labels: 'Labels'};
 const printLabelMm = 3.2;
+const precisionNote = 'Lengths and coordinates rounded to 0.01 mm · Full values in survey JSON';
 const number = value => Number(value.toFixed(3));
 const fmt = value => new Intl.NumberFormat('en', {maximumFractionDigits: 2}).format(value);
 const plus = (a,b) => a.map((v,i) => v + b[i]);
@@ -299,30 +301,74 @@ function dimensionRows(plan,cut){
     const code='D'+String(index+1).padStart(2,'0');
     const length=dist(a,b), xy=dist(a.slice(0,2),b.slice(0,2));
     const inSection=Math.abs(cut.side(a))<1e-4 && Math.abs(cut.side(b))<1e-4;
-    return {a,b,code,name,mode:axis==='free'?'3D':axis.toUpperCase(),length,xy,inSection};
+    return {id:measurement.id,a,b,code,name,mode:axis==='free'?'3D':axis.toUpperCase(),length,xy,inSection};
   });
 }
+
+// Keep the original text, including spaces at word breaks, in every export.
+function scheduleLines(name,width){
+  if(textWidth(name)<=width)return [name];
+  const lines=[];
+  let line='';
+  for(const char of name){
+    while(line && textWidth(line+char)>width){
+      const split=line.lastIndexOf(' ')+1 || line.length;
+      lines.push(line.slice(0,split));
+      line=line.slice(split);
+    }
+    line+=char;
+  }
+  lines.push(line);
+  return lines;
+}
+
+function dimensionLayout(rows,width,height,gap){
+  // Keep the compact two-column appendix only when both columns fit in full.
+  const half=(width-gap)/2;
+  const split=rows.length>32 && rows.every(row=>textWidth(row.name)<=half-95);
+  const tableWidth=split?half:width;
+  const spacing=rows.length<=4 ? 6 : Math.min(7,height/(Math.min(32,rows.length)+1));
+  const tables=[[]];
+  let used=spacing;
+  for(const row of rows){
+    const lines=scheduleLines(row.name,tableWidth-95);
+    const rowHeight=spacing+4.5*(lines.length-1);
+    if(used+rowHeight>height+1e-6 || (split && tables.at(-1).length===32)){
+      tables.push([]);
+      used=spacing;
+    }
+    tables.at(-1).push({...row,lines,height:rowHeight});
+    used+=rowHeight;
+  }
+  // A wrapped inline schedule must leave at least as much drawing space as
+  // the original four single-line rows and their header.
+  const inlineHeight=rows.length && rows.length<=4 && used<=30 ? used+2 : 0;
+  return {tables,split,spacing,width:tableWidth,inlineHeight};
+}
+
 function dimensionSchedule(svg,rows,x,y,width,spacing){
   const right=x+width;
-  function entry(values,baseline,header=false){
+  function entry(group,values,baseline,header=false){
     const [code,name,mode,length,projection,section]=values;
     const style=header?{fill:'#fff','font-weight':700}:{};
     const end={...style,'text-anchor':'end'};
-    label(svg,x+1.5,baseline,code,3.2,style);
-    const displayName=fitText(name,width-95);
-    const title=label(svg,x+13,baseline,displayName,printLabelMm,style);
-    if(displayName!==name)title.setAttribute('aria-label',name);
-    label(svg,right-72,baseline,mode,3.2,end);
-    label(svg,right-43,baseline,length,3.2,end);
-    label(svg,right-17,baseline,projection,3.2,end);
-    label(svg,right-1.5,baseline,section,3.2,end);
+    label(group,x+1.5,baseline,code,3.2,style);
+    label(group,x+13,baseline,name,printLabelMm,style);
+    label(group,right-72,baseline,mode,3.2,end);
+    label(group,right-43,baseline,length,3.2,end);
+    label(group,right-17,baseline,projection,3.2,end);
+    label(group,right-1.5,baseline,section,3.2,end);
   }
   svgNode('rect',{x,y,width,height:spacing,fill:colors.ink},svg);
-  entry(['Ref','Dimension','Axis','Length (mm)','Plan XY (mm)','A–A′'],y+spacing/2+1.1,true);
+  entry(svg,['Ref','Dimension','Axis','Length (mm)','Plan XY (mm)','A–A′'],y+spacing/2+1.1,true);
+  y+=spacing;
   rows.forEach((row,i)=>{
-    const top=y+spacing*(i+1);
-    if(i%2===0)svgNode('rect',{x,y:top,width,height:spacing,fill:colors.grid},svg);
-    entry([row.code,row.name,row.mode,fmt(row.length),fmt(row.xy),row.inSection?'On':'Off'],top+spacing/2+1.1);
+    const group=svgNode('g',{'data-dimension-id':row.id,'data-dimension-ref':row.code,'aria-label':row.name},svg);
+    if(i%2===0)svgNode('rect',{x,y,width,height:row.height,fill:colors.grid},group);
+    const baseline=y+spacing/2+1.1;
+    entry(group,[row.code,row.lines[0],row.mode,fmt(row.length),fmt(row.xy),row.inSection?'On':'Off'],baseline);
+    row.lines.slice(1).forEach((line,i)=>label(group,x+13,baseline+4.5*(i+1),line));
+    y+=row.height;
   });
 }
 
@@ -337,14 +383,9 @@ function regionSchedule(rows,pages,newPage,W,H,m){
       {...style,'text-anchor':i<3?'start':'end'}));
   }
   rows.forEach(({zone,ref},index)=>{
-    // Wrap full names rather than relying on tooltips in print and raster exports.
-    const lines=[''];
-    for(const char of zone.name){
-      if(textWidth(lines.at(-1)+char)>kindX-nameX-4)lines.push('');
-      lines[lines.length-1]+=char;
-    }
+    const lines=scheduleLines(zone.name,kindX-nameX-4);
     const height=6+4.5*(lines.length-1);
-    if(!page || y+height>H-13){
+    if(!page || y+height>H-18){
       page=newPage('Region schedule');
       pages.push(page);
       svgNode('rect',{x:m,y:33,width:W-2*m,height:7,fill:colors.ink},page);
@@ -396,18 +437,29 @@ export function reviewContent(plan) {
   return groups.length ? 'Show hidden layers for review · ' + groups.join(', ') + '.' : '';
 }
 
+export function reviewScope(plan) {
+  const pairCount = detectorPairs(plan.panels).length;
+  const label = pairCount
+    ? 'Geometry and exposure · ' + pairCount + (pairCount === 1 ? ' valid pair' : ' valid pairs')
+    : 'Geometry only · 0 valid pairs';
+  const action = pairCount ? 'Mark reviewed' : 'Review geometry only';
+  return {pairCount, label, action:plan.issue?.state === 'reviewed' ? 'Return to draft' : action};
+}
+
 export function reviewSummary(plan, sheet) {
   const {issue, settings, zones} = plan;
+  const scope = sheet.scope ?? reviewScope(plan);
   const north = ((plan.drawing.northDeg % 360) + 360) % 360;
   const exclusions = zones.filter(zone => zone.kind === 'exclusion');
   const regionCount = zones.length - exclusions.length;
   return [
     plan.name + ' · R' + issue.revision + ' · ' + issue.datum,
+    scope.label,
     'North ' + fmt(north) + '° · Plan 1 : ' + fmt(sheet.scales[0]) + ' · Section 1 : ' + fmt(sheet.scales[1]),
     'Detectors ' + plan.panels.length + ' · Regions ' + regionCount + ' · Exclusions ' + exclusions.length,
     exclusions.length ? 'Keep clear · ' + exclusions.map(z => z.name).join(', ') : '',
-    'Exposure ' + settings.days + ' d · Flux ' + settings.intensity + ' m⁻² s⁻¹ sr⁻¹',
-    'Efficiency ' + +(100 * settings.efficiency).toPrecision(12) + '% · Transmission ' + +(100 * settings.transmission).toPrecision(12) + '%'
+    scope.pairCount && 'Exposure ' + settings.days + ' d · Flux ' + settings.intensity + ' m⁻² s⁻¹ sr⁻¹',
+    scope.pairCount && 'Efficiency ' + +(100 * settings.efficiency).toPrecision(12) + '% · Transmission ' + +(100 * settings.transmission).toPrecision(12) + '%'
   ].filter(Boolean).join('\n');
 }
 
@@ -416,8 +468,9 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
   const cut=cutFrame(cfg.section);
   const allMeasurements=dimensionRows(plan,cut);
   const measurements=cfg.layers.dimensions?allMeasurements:[];
-  const appendix=measurements.length>4;
-  const scheduleHeight=appendix || !measurements.length ? 0 : 6*(measurements.length+1)+2;
+  const schedule=dimensionLayout(measurements,W-2*m,H-33-18,gap);
+  const scheduleHeight=schedule.inlineHeight;
+  const appendix=measurements.length>0 && !scheduleHeight;
   const boxW=(W-2*m-gap)/2,header=37,footer=H-36, boxH=footer-header-3-scheduleHeight;
   const boxes=[{x:m,y:header,w:boxW,h:boxH},{x:m+boxW+gap,y:header,w:boxW,h:boxH}];
   const records=profiles(plan,cfg.layers);
@@ -451,9 +504,10 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
   if(conflicts.length)reasons.push(conflicts.length+' unresolved · '+shortText(conflicts[0],62));
   const draft=issue.state!=='reviewed' || reasons.length>0;
   const status=draft?'DRAFT':'REVIEWED';
+  const scope=reviewScope(plan);
   const filename=drawingFilename(plan.name,issue,status);
   const issueText=[plan.name,'ID '+issue.id,'Rev '+issue.revision,issue.revisionId,
-    issue.parentRevisionId && 'Parent '+issue.parentRevisionId,issue.date,'Datum '+issue.datum,status].filter(Boolean).join(' · ');
+    issue.parentRevisionId && 'Parent '+issue.parentRevisionId,issue.date,'Datum '+issue.datum,status,scope.label].filter(Boolean).join(' · ');
   // Match the Z numbers used for duplicate names elsewhere in this revision.
   const regions=plan.zones.map((zone,i)=>({zone,ref:'Z'+(i+1)}));
   let needsRegions=false;
@@ -468,6 +522,7 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     label(svg,m+16,20.5,title,6.5,{'font-weight':700});
     if (issue.revisionId) label(svg,W/2,10,'Key '+issue.revisionId,3.2,{'text-anchor':'middle',fill:colors.muted});
     label(svg,W/2,17,status,5.8,{fill:draft?colors.cut:colors.lower,'font-weight':700,'text-anchor':'middle'});
+    label(svg,W/2,22,scope.label,3.2,{'font-weight':700,'text-anchor':'middle'});
     folios.push(label(svg,W-m,11,'SciFi Muography',3.4,{'text-anchor':'end',fill:colors.muted}));
     label(svg,W-m,19,shortText(plan.name,cfg.paper==='A4'?32:40),cfg.paper==='A4'?3.3:4.2,{'text-anchor':'end'});
     label(svg,m,27,'ID '+issue.id,3.2,{'font-weight':700});
@@ -487,7 +542,7 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     const {box}=view, {x,y,w,h}=box;
     label(svg,x,y-2.2,i?'Section A–A′':'Plan view',3.5,{'font-weight':700});
     label(svg,x+w,y-2.2,'1 : '+fmt(view.scale),3,{'text-anchor':'end',fill:colors.muted});
-    svgNode('rect',{x,y,width:w,height:h,fill:'#fafcfd',stroke:colors.line,'stroke-width':0.3},svg);
+    svgNode('rect',{'data-frame':i?'section':'plan',x,y,width:w,height:h,fill:'#fafcfd',stroke:colors.line,'stroke-width':0.3},svg);
     const clipId='drawing-clip-'+i,mask=svgNode('clipPath',{id:clipId},defs);
     svgNode('rect',{x:x+0.2,y:y+0.2,width:w-0.4,height:h-0.4},mask);
     const group=svgNode('g',{'clip-path':`url(#${clipId})`},svg);
@@ -517,7 +572,7 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
       }else pending.push({pos,name:o.name || o.id});
     });
     const leaders=svgNode('g',{},group);
-    view.captions=svgNode('g',{},group);
+    view.captions=svgNode('g',{'data-captions':i?'section':'plan'},group);
     view.occupied=[{x:x+2,y:y+h-11,w:w/5+7,h:11}];
     if(i===0){
       view.occupied.push({x:x+w-20,y,w:20,h:27});
@@ -561,7 +616,7 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     if(i===0)north(group,box,cfg.northDeg);
   });
   const y=footer;
-  if(scheduleHeight)dimensionSchedule(svg,measurements,m,y-scheduleHeight+1,W-2*m,6);
+  if(scheduleHeight)dimensionSchedule(svg,schedule.tables[0],m,y-scheduleHeight+1,schedule.width,schedule.spacing);
   rule(svg,[m,y+1],[W-m,y+1],{stroke:colors.ink,'stroke-width':0.45});
   const symbolSet=[
     ['Upper',colors.upper, 'upper'], ['Lower',colors.lower, 'lower'],
@@ -578,26 +633,27 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     rule(svg,[xpos,y+6.1],[xpos+7,y+6.1],{stroke:colors.muted,'stroke-width':0.5,'stroke-dasharray':'1.8 1.2'});
     label(svg,xpos+9,y+7.3,'Clearance envelope');
   }
-  const schedules=[appendix && 'Dimensions p. 2',needsRegions && 'Regions p. '+(appendix?3:2)].filter(Boolean);
+  const pages=[svg];
+  if(appendix){
+    schedule.tables.forEach((rows,i)=>{
+      const secondColumn=schedule.split && i===1;
+      if(!secondColumn)pages.push(newPage('Dimension schedule'));
+      dimensionSchedule(pages.at(-1),rows,secondColumn?m+boxW+gap:m,33,schedule.width,schedule.spacing);
+    });
+  }
+  const schedules=[appendix && 'Dimensions p. 2',needsRegions && 'Regions p. '+(pages.length+1)].filter(Boolean);
   label(svg,W-m,y+7.3,['Dimensions in mm',...schedules].join(' · '),3,{'text-anchor':'end',fill:colors.muted});
   rule(svg,[m,y+10.5],[W-m,y+10.5]);
   label(svg,m,y+16.5,'Section endpoints  ·  (x, y) mm',3,{'font-weight':'700'});
+  label(svg,W/2,y+16.5,precisionNote,printLabelMm,{'text-anchor':'middle',fill:colors.muted});
   label(svg,m,y+22.1,cfg.section.map((p,i)=>(i?'A′':'A')+' ('+p.map(fmt).join(', ')+')').join('    /    '),2.9);
   label(svg,W-m,y+16.5,'North '+fmt(((cfg.northDeg%360)+360)%360)+'° from +Y toward +X',2.9,{'text-anchor':'end'});
   label(svg,W-m,y+22.1,cfg.paper+' landscape  ·  Print at 100%',2.9,{'text-anchor':'end'});
-  const pages=[svg];
-  if(appendix){
-    const list=newPage('Dimension schedule');
-    const split=measurements.length>32;
-    const spacing=Math.min(7,(H-46)/(Math.min(32,measurements.length)+1));
-    dimensionSchedule(list,measurements.slice(0,32),m,33,split?boxW:W-2*m,spacing);
-    if(split)dimensionSchedule(list,measurements.slice(32),m+boxW+gap,33,boxW,spacing);
-    pages.push(list);
-  }
   if(needsRegions)regionSchedule(regions,pages,newPage,W,H,m);
+  for(const page of pages.slice(1))label(page,m,H-14,precisionNote,printLabelMm,{fill:colors.muted});
   if(pages.length>1)folios.forEach((folio,i)=>{folio.textContent+=' · Sheet '+(i+1)+' of '+pages.length;});
   return {
-    svg,pages,warning,clipped,draft,status,issue,contentWarning,filename,issueText,W,H,brandReady:Promise.all(marks),
+    svg,pages,warning,clipped,draft,status,issue,scope,contentWarning,filename,issueText,W,H,brandReady:Promise.all(marks),
     scales:views.map(view => view.scale),
     measurements:allMeasurements, frames:{plan:boxes[0],section:boxes[1]}
   };
@@ -787,7 +843,7 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
       <p class="fd-blocked" role="status" hidden></p>
       <p class="fd-draft" hidden>Unresolved clearance conflicts. Every export is marked DRAFT.</p>
       <p class="fd-print-guide">Print <strong data-paper></strong> landscape at 100% with zero margins and browser headers and footers off. Check the printed scale bar.</p>
-      <p class="fd-issue" role="status"><strong></strong><span></span><span></span></p>
+      <p class="fd-issue" role="status"><strong></strong><span class="fd-scope"></span><span class="fd-name"></span><span></span></p>
       <div class="fd-actions fd-export" role="group" aria-label="Drawing exports">
         <button type="button" data-act="svg">Download SVG</button>
         <button type="button" data-act="png">Download PNG</button>
@@ -842,7 +898,43 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
     preview.style.setProperty('--fd-zoom',readable?'1':zoom.value);
     preview.style.setProperty('--fd-label-width',readable?width*16/printLabelMm+'px':'0px');
   }
+  function centreLabels(){
+    // The centre of a whole sheet is the gutter. Follow a located dimension
+    // first, then the selected frame on the first page of a multi-page set.
+    const frame=view==='section'?'section':'plan';
+    const marker=preview.querySelector('.fd-locator');
+    const target=marker || preview.querySelector('[data-frame="'+frame+'"]');
+    const area=preview.getBoundingClientRect();
+    const box=target.getBoundingClientRect();
+    let left=box.left+(box.width-preview.clientWidth)/2;
+    // On a narrow phone the frame centre may cut through both detector names.
+    // Pan only as far as necessary to show a complete nearby caption.
+    if (!marker) {
+      const captions=preview.querySelectorAll('[data-captions="'+frame+'"] text');
+      const centreY=box.top+box.height/2;
+      let pan=Infinity;
+      for (const caption of captions) {
+        const bounds=caption.getBoundingClientRect();
+        if (bounds.width+16>preview.clientWidth || Math.abs(bounds.top-centreY)>preview.clientHeight/2-bounds.height) continue;
+        const shift=Math.max(bounds.right+8-preview.clientWidth-left, Math.min(0,bounds.left-8-left));
+        if (Math.abs(shift)<Math.abs(pan)) pan=shift;
+      }
+      if (Math.abs(pan)<preview.clientWidth/2) left+=pan;
+    }
+    preview.scrollLeft+=left-area.left-preview.clientLeft;
+    preview.scrollTop+=box.top+box.height/2-area.top-preview.clientTop-preview.clientHeight/2;
+  }
   function zoomAtCentre(){
+    if(zoom.value==='labels'){
+      setZoom();
+      centreLabels();
+      return;
+    }
+    if(zoom.value==='1'){
+      setZoom();
+      preview.scrollLeft=preview.scrollTop=0;
+      return;
+    }
     const x=(preview.scrollLeft+preview.clientWidth/2)/preview.scrollWidth;
     const y=(preview.scrollTop+preview.clientHeight/2)/preview.scrollHeight;
     setZoom();
@@ -866,8 +958,8 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
     for(const button of root.querySelectorAll('[data-view]'))button.setAttribute('aria-pressed',String(button.dataset.view===view));
     zoom.value=view==='sheet'?'1':'labels';
     showView();
-    preview.scrollLeft=(preview.scrollWidth-preview.clientWidth)/2;
-    preview.scrollTop=view==='sheet'?0:(preview.scrollHeight-preview.clientHeight)/2;
+    if(view==='sheet')preview.scrollLeft=preview.scrollTop=0;
+    else centreLabels();
   }
   function locateDimension(row) {
     const {x, y, view} = row.anchor;
@@ -1054,13 +1146,14 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
     review.hidden = !onReview;
     $('.fd-review').textContent = sheet.draft ? 'Review survey' : 'Reviewed survey · R' + sheet.issue.revision;
     $('.fd-summary').textContent = reviewSummary(plan,sheet);
-    approve.textContent = plan.issue.state === 'reviewed' ? 'Return to draft' : 'Mark reviewed';
+    approve.textContent = sheet.scope.action;
     const hidden = hiddenContent(plan);
     restore.hidden = !hidden.groups.length;
     $('.fd-omitted').hidden = !hidden.objects.length;
     $('.fd-omitted').textContent = 'Omitted · ' + hidden.objects.join(', ');
     issue.querySelector('strong').textContent = sheet.status + ' · R' + sheet.issue.revision;
-    issue.querySelector('span').textContent = plan.name;
+    issue.querySelector('.fd-scope').textContent = sheet.scope.label;
+    issue.querySelector('.fd-name').textContent = plan.name;
     issue.lastElementChild.textContent = 'Key ' + (sheet.issue.revisionId || sheet.issue.id);
     showView();
     $('.fd-dimensions').hidden=!sheet.measurements.length;

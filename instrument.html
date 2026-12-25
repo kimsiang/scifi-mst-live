@@ -55,19 +55,27 @@
         <div id="slice-data">
           <p class="image-meta" id="grid-status" role="status" hidden></p>
           <p class="image-meta" id="imgTag"></p>
+          <div class="scale-tools">
+            <label class="chk"><input type="checkbox" id="shared-scale" checked> Share colour scale</label>
+            <span class="meta" id="cLo"></span>
+            <button type="button" class="plain-button" id="slice-accumulate" hidden>Accumulate tracks</button>
+          </div>
           <div class="slices">
             <div class="slice">
               <div class="sh"><b>Plan · X–Y</b><span id="zLab">Z = —</span></div>
-              <canvas id="cxy" aria-label="Horizontal scattering-density slice" aria-describedby="cLo cHi"></canvas>
+              <canvas id="cxy" aria-label="Horizontal scattering-density slice" aria-describedby="cLo z-support cHi"></canvas>
               <input type="range" id="zSl" min="0" max="10" value="5" aria-label="Plan slice height">
+              <div class="cbar"><i id="slice-scale" aria-hidden="true"></i><b id="cHi"></b></div>
+              <p class="meta" id="z-support"></p>
             </div>
             <div class="slice">
               <div class="sh"><b>Section · X–Z</b><span id="yLab">Y = —</span></div>
-              <canvas id="cxz" aria-label="Vertical scattering-density slice" aria-describedby="cLo cHi"></canvas>
+              <canvas id="cxz" aria-label="Vertical scattering-density slice" aria-describedby="cLo y-support section-range"></canvas>
               <input type="range" id="ySl" min="0" max="10" value="5" aria-label="Section position">
+              <div class="cbar"><i id="section-scale" aria-hidden="true"></i><b id="section-range"></b></div>
+              <p class="meta" id="y-support"></p>
             </div>
           </div>
-          <div class="cbar"><span id="cLo">Colour scale</span><i id="slice-scale" aria-hidden="true"></i><span id="cHi"></span></div>
         </div>
       </section>
     </div>
@@ -79,7 +87,7 @@
           <div id="event-playback" class="event-playback">
             <details class="event-guide">
               <summary class="event-id">
-                <span>Event ID<span class="sr"> guide to MC, PoCA and survey regions</span></span>
+                <span>Event ID and terms</span>
                 <b id="evn" role="status" aria-live="off">—</b>
               </summary>
               <dl>
@@ -94,7 +102,8 @@
             <span class="sr" role="status" id="step-status"></span>
             <div class="transport">
               <button class="btn primary" id="play" type="button" title="Toggle playback (Space with detector focused)" aria-pressed="true">Pause</button>
-              <button class="btn" id="step" type="button" title="Next event (N with detector focused)">Next event</button>
+              <button class="btn" id="previous" type="button" aria-label="Previous event" disabled>Previous</button>
+              <button class="btn" id="step" type="button" aria-label="Next event" title="Next event (N with detector focused)">Next</button>
               <div class="pace"><label class="sr" for="playback-rate">Playback rate</label><select id="playback-rate" title="Playback rate, in events per second"><option value="2000">0.5 event/s</option><option value="1000">1 event/s</option><option value="500" selected>2 events/s</option><option value="150">6.7 events/s</option></select></div>
             </div>
             <div class="event-actions">
@@ -107,11 +116,14 @@
               <button type="button" class="plain-button" id="focus-detector">Focus detector</button>
             </div>
           </div>
-          <table class="event-table">
+          <table class="event-table" id="kv" aria-label="Event measurements">
             <thead><tr><th scope="col">Quantity</th><th scope="col">Readout</th><th scope="col"><abbr title="Monte Carlo simulation">MC</abbr> reference</th></tr></thead>
-            <tbody id="kv"></tbody>
+            <tbody id="trajectory-rows"></tbody>
+            <tbody id="poca-rows"></tbody>
+            <tbody id="material-rows"></tbody>
+            <tbody id="readout-rows"></tbody>
           </table>
-          <p class="table-note">Positions use slab-local coordinates. The survey adds the slab origin. MC position is the simulated centroid weighted by squared angular kicks.</p>
+          <p class="table-note">Add the slab origin for survey coordinates. The MC centroid weights each deflection by its squared angle.</p>
           <details class="log-section"><summary>Recent events</summary><div class="log" id="log" aria-live="off"></div></details>
         </div>
       </section>
@@ -198,9 +210,9 @@
 <script type="module">
 import { SIM, DEF, slabGeometryError } from './planner/instrument-core.js';
 import { physicalParameters } from './planner/instrument-parameters.js';
-import { formatMm, fromLiveGeometry } from './planner/model.js';
+import { formatMm, formatMrad, fromLiveGeometry } from './planner/model.js';
 import { createScene } from './planner/scene.js';
-import { projectEvent } from './planner/instrument-events.js';
+import { displayPath, projectEvent } from './planner/instrument-events.js';
 import { DEFAULT_PAIR, displayEventId, FIRST_SEED, SEED_STEP } from './planner/event-id.js';
 /* =====================================================================================================
    APP — parameters, accumulators, image reconstruction, UI, and the three.js scene.
@@ -248,12 +260,26 @@ if (embedded && options.has('parameters')) {
   }
 }
 
-const physicalSnapshot = () => JSON.stringify(physicalParameters(P, {live:true}));
+// Keep the applied simulation and its typed arrays untouched while editing geometry.
+const draft = primary ? physicalParameters(P, {live:true}) : P;
+const physicalSnapshot = (values = P) => JSON.stringify(physicalParameters(values, {live:true}));
+if (primary) $('tuneTag').textContent = 'Review geometry edits before applying. The detector shows the current run until you apply.';
 let appliedPhysical = primary ? physicalSnapshot() : null;
 let requestedPhysical = null, changedSetup = false;
 function reportSetupChange(applied = false) {
   if (!primary) return;
-  const changed = physicalSnapshot() !== appliedPhysical;
+  const changed = physicalSnapshot(draft) !== appliedPhysical;
+  if (changed !== changedSetup) {
+    if (changed) {
+      if (burst) finishBurst('Batch stopped for review. Tracks kept.');
+      setPlaying(false);
+    }
+    for (const id of ['play', 'step', 'burst', 'reset']) $(id).disabled = changed;
+    syncReplayControls();
+    IMG.dirty = true;
+    scheduleFrame();
+    $('run-status').textContent = changed ? 'Run paused for review' : 'Playback paused';
+  }
   if (applied || changed || changedSetup) {
     changedSetup = changed;
     parent.postMessage({type:'scifi:live-dirty', dirty:changed, applied}, location.origin);
@@ -314,7 +340,8 @@ const SCHEMA = {
   img: [
     { g: 'Voxel grid' },
     { k: 'vox', l: 'Voxel size', min: 2, max: 50, step: 1, u: 'mm' },
-    { k: 'minCnt', l: 'Min. PoCA per voxel', min: 1, max: 30, step: 1, u: '' },
+    { k: 'minCnt', l: 'Min. PoCA points', min: 1, max: 30, step: 1, u: '' },
+    { note: 'The minimum applies to each pooled slice bin and to each individual voxel in 3D.' },
     { k: 'slab', l: 'Slice thickness', min: 1, max: 9, step: 2, u: 'voxels' },
     { g: 'Estimator' },
     { k: 'est', l: 'Voxel score', opts: [['mean', '⟨θ²⟩ per PoCA'], ['path', 'Σθ² per path length'], ['count', 'PoCA density']] },
@@ -392,7 +419,7 @@ function account(ev) {
 }
 
 /* ---------------- scattering-density image ---------------- */
-const IMG = { nx: 1, ny: 1, nz: 1, v: 10, x0: 0, y0: 0, z0: 0, sum: null, cnt: null, n: 0, lo: 0, hi: 1, dirty: true };
+const IMG = { nx: 1, ny: 1, nz: 1, v: 10, x0: 0, y0: 0, z0: 0, sum: null, cnt: null, n: 0, dirty: true };
 const MIB = 1024 * 1024;
 const GRID_LIMIT = 64 * MIB;
 const CELL_BYTES = Float64Array.BYTES_PER_ELEMENT + Uint32Array.BYTES_PER_ELEMENT + Float32Array.BYTES_PER_ELEMENT;
@@ -496,31 +523,76 @@ function imgAdd(i) {
   IMG.sum[k] += P.est === 'count' ? 1 : t * t;
   IMG.cnt[k]++; IMG.n++; IMG.dirty = true;
   if (P.est !== 'path') return;
-  // path length of the reconstructed in/out lines through every voxel (incoming above the PoCA, outgoing below)
-  const v = IMG.v, h = v / 2, pz = ST.pz[i], nx = IMG.nx, ny = IMG.ny;
-  const g1 = h * Math.sqrt(1 + ST.b1x[i] ** 2 + ST.b1y[i] ** 2), g2 = h * Math.sqrt(1 + ST.b2x[i] ** 2 + ST.b2y[i] ** 2);
-  for (let j = 0, nj = 2 * IMG.nz; j < nj; j++) {
-    const zz = IMG.z0 + (j + 0.5) * h, up = zz >= pz;
-    const x = up ? ST.a1x[i] + ST.b1x[i] * zz : ST.a2x[i] + ST.b2x[i] * zz, y = up ? ST.a1y[i] + ST.b1y[i] * zz : ST.a2y[i] + ST.b2y[i] * zz;
-    const jx = Math.floor((x - IMG.x0) / v), jy = Math.floor((y - IMG.y0) / v);
-    if (jx < 0 || jy < 0 || jx >= nx || jy >= ny) continue;
-    IMG.len[((j >> 1) * ny + jy) * nx + jx] += up ? g1 : g2; }
+  // The two fits meet the PoCA plane at different transverse coordinates.
+  addPath(ST.a1x[i], ST.b1x[i], ST.a1y[i], ST.b1y[i], ST.pz[i], IMG.z0 + IMG.nz * IMG.v);
+  addPath(ST.a2x[i], ST.b2x[i], ST.a2y[i], ST.b2y[i], IMG.z0, ST.pz[i]);
+}
+
+// Clip x(z) and y(z) to the grid, then walk voxel faces in increasing z.
+// Advancing all tied axes keeps a corner crossing in a single cell at a time.
+function addPath(ax, bx, ay, by, start, end) {
+  const {x0, y0, z0, v, nx, ny, nz, len} = IMG;
+  function clip(offset, slope, low, high) {
+    if (slope === 0) return offset >= low && offset < high;
+    const first = (low - offset) / slope;
+    const last = (high - offset) / slope;
+    start = Math.max(start, Math.min(first, last));
+    end = Math.min(end, Math.max(first, last));
+    return start < end;
+  }
+  if (!clip(ax, bx, x0, x0 + nx * v) || !clip(ay, by, y0, y0 + ny * v) || end <= start) return;
+
+  function entryCell(value, origin, count) {
+    return Math.max(0, Math.min(count - 1, Math.floor((value - origin) / v)));
+  }
+  let x = entryCell(ax + bx * start, x0, nx);
+  let y = entryCell(ay + by * start, y0, ny);
+  let z = entryCell(start, z0, nz);
+  const lengthPerZ = Math.hypot(1, bx, by);
+  while (x >= 0 && x < nx && y >= 0 && y < ny && z < nz && start < end) {
+    const faceX = bx === 0 ? Infinity : (x0 + (bx > 0 ? x + 1 : x) * v - ax) / bx;
+    const faceY = by === 0 ? Infinity : (y0 + (by > 0 ? y + 1 : y) * v - ay) / by;
+    const faceZ = z0 + (z + 1) * v;
+    const next = Math.min(end, faceX, faceY, faceZ);
+    if (next > start) {
+      len[(z * ny + y) * nx + x] += (next - start) * lengthPerZ;
+      start = next;
+    }
+    if (next === faceX) x += Math.sign(bx);
+    if (next === faceY) y += Math.sign(by);
+    if (next === faceZ) z++;
+  }
 }
 function scoreSC(sm, c, nv, L) { if (c < P.minCnt) return NaN; const s = P.est === 'count' ? c / nv : P.est === 'path' ? (L > 0 ? 10 * sm / L : NaN) : sm / c; return P.logScale ? Math.log10(Math.max(s, 1e-3)) : s; }
 function score(k) { return scoreSC(IMG.sum[k], IMG.cnt[k], 1, IMG.len[k]); }
-function sliceScores(mode) {   // pooled over ±(slab−1)/2 voxels along the viewing axis
-  const nx = IMG.nx, nb = mode === 'xy' ? IMG.ny : IMG.nz, h = (P.slab - 1) >> 1, out = new Float32Array(nx * nb);
-  const c0 = mode === 'xy' ? +$('zSl').value : +$('ySl').value, cmax = mode === 'xy' ? IMG.nz - 1 : IMG.ny - 1;
-  for (let b = 0; b < nb; b++) for (let a = 0; a < nx; a++) { let sm = 0, c = 0, nv = 0, L = 0;
-    for (let q = Math.max(0, c0 - h); q <= Math.min(cmax, c0 + h); q++) { const k = mode === 'xy' ? (q * IMG.ny + b) * nx + a : (b * IMG.ny + q) * nx + a; sm += IMG.sum[k]; c += IMG.cnt[k]; L += IMG.len[k]; nv++; }
-    out[b * nx + a] = scoreSC(sm, c, nv, L); }
-  return out; }
-function imgRange() {
-  const N = IMG.cnt.length, vals = []; for (let k = 0; k < N; k++) { const s = score(k); if (s === s) vals.push(s); }
-  if (vals.length < 2) { IMG.lo = 0; IMG.hi = 1; IMG.nvalid = vals.length; return vals; }
-  vals.sort((a, b) => a - b); IMG.lo = vals[Math.floor(0.02 * (vals.length - 1))]; IMG.hi = vals[Math.floor(0.995 * (vals.length - 1))];
-  if (IMG.hi <= IMG.lo) IMG.hi = IMG.lo + 1e-6; IMG.nvalid = vals.length; return vals;
+function sliceScores(mode) {
+  const plan = mode === 'xy';
+  const {nx, ny, nz} = IMG;
+  const centre = +$(plan ? 'zSl' : 'ySl').value;
+  const radius = (P.slab - 1) / 2;
+  const first = Math.max(0, centre - radius);
+  const last = Math.min((plan ? nz : ny) - 1, centre + radius);
+  const depth = last - first + 1;
+  const rows = plan ? ny : nz;
+  const scores = new Float32Array(nx * rows);
+  const values = [];
+  for (let row = 0; row < rows; row++) {
+    for (let x = 0; x < nx; x++) {
+      let sum = 0, count = 0, length = 0;
+      for (let plane = first; plane <= last; plane++) {
+        const k = ((plan ? plane * ny + row : row * ny + plane) * nx) + x;
+        sum += IMG.sum[k];
+        count += IMG.cnt[k];
+        length += IMG.len[k];
+      }
+      const i = row * nx + x;
+      scores[i] = scoreSC(sum, count, depth, length);
+      if (Number.isFinite(scores[i])) values.push(scores[i]);
+    }
+  }
+  return {scores, values, depth};
 }
+
 const COLOUR_STOPS = [
   [0,    [6, 20, 42]],
   [0.22, [11, 46, 138]],
@@ -545,13 +617,13 @@ for (let stop = 1; stop < COLOUR_STOPS.length; stop++) {
   }
 }
 const legendStops = COLOUR_STOPS.map(([position, rgb]) => `rgb(${rgb.join(', ')}) ${position * 100}%`);
-$('slice-scale').style.backgroundImage = `linear-gradient(90deg, ${legendStops.join(', ')})`;
+for (const id of ['slice-scale','section-scale']) $(id).style.backgroundImage = `linear-gradient(90deg, ${legendStops.join(', ')})`;
 function cm(t) {
   const i = clamp(Math.round(t * COLOUR_STEPS), 0, COLOUR_STEPS) * 3;
   return [CMAP[i], CMAP[i + 1], CMAP[i + 2]];
 }
 
-function drawSlice(cv, mode, sc) {
+function drawSlice(cv, mode, sc, range) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const R = G.imgR, W = cv.clientWidth || 200;
   const ext = mode === 'xy' ? [2 * R.hx, 2 * R.hy] : [2 * R.hx, 2 * R.hz];
@@ -565,10 +637,10 @@ function drawSlice(cv, mode, sc) {
   const nx = IMG.nx, nb = mode === 'xy' ? IMG.ny : IMG.nz;
   const off = document.createElement('canvas'); off.width = nx; off.height = nb;
   const oc = off.getContext('2d'), id = oc.createImageData(nx, nb);
-  const iz = +$('zSl').value, iy = +$('ySl').value, span = IMG.hi - IMG.lo;
+  const iz = +$('zSl').value, iy = +$('ySl').value;
   for (let b = 0; b < nb; b++) for (let a = 0; a < nx; a++) {
     const s = sc[b * nx + a], row = nb - 1 - b, o = (row * nx + a) * 4;
-    if (s === s) { const c = cm((s - IMG.lo) / span); id.data[o] = c[0]; id.data[o + 1] = c[1]; id.data[o + 2] = c[2]; }
+    if (Number.isFinite(s)) { const c = cm(colourPosition(s, range)); id.data[o] = c[0]; id.data[o + 1] = c[1]; id.data[o + 2] = c[2]; }
     else { id.data[o] = 4; id.data[o + 1] = 12; id.data[o + 2] = 22; }
     id.data[o + 3] = 255; }
   oc.putImageData(id, 0, 0);
@@ -617,22 +689,48 @@ function drawSlice(cv, mode, sc) {
   if (mode === 'xy') { const hz = (G.obj.HZ); const zc = IMG.z0 + (iz + 0.5) * IMG.v; $('zLab').textContent = `z = ${nf(zc)} mm${Math.abs(zc) > hz ? ' · outside slab' : ''}`; }
   else { const yc = IMG.y0 + (iy + 0.5) * IMG.v; $('yLab').textContent = `y = ${nf(yc)} mm`; }
 }
-function sliceRange(arr) {   // each slice gets its own 2–99.5 percentile window
-  const vals = []; for (let i = 0; i < arr.length; i++) if (arr[i] === arr[i]) vals.push(arr[i]);
-  vals.sort((x, y) => x - y);
-  if (vals.length > 1) { IMG.lo = vals[Math.floor(0.02 * (vals.length - 1))]; IMG.hi = vals[Math.floor(0.995 * (vals.length - 1))]; if (IMG.hi <= IMG.lo) IMG.hi = IMG.lo + 1e-6; }
-  else { IMG.lo = 0; IMG.hi = 1; }
-  const f = (v) => P.logScale ? nf(10 ** v, 1) : nf(v, v < 10 ? 1 : 0); return `${f(IMG.lo)}–${f(IMG.hi)}`;
+function sliceRange(values) {
+  if (!values.length) return null;
+  values.sort((a,b) => a-b);
+  // Clip only when each excluded tail contains at least one full sample.
+  const n = values.length;
+  const lo = values[n >= 200 ? Math.floor(0.02 * n) : 0];
+  const hi = values[n >= 200 ? n - 1 - Math.floor(0.005 * n) : n - 1];
+  if (lo < hi) return {lo, hi};
+  return {lo:values[0], hi:values[n - 1]};
+}
+function colourPosition(value, {lo, hi}) {
+  return hi === lo ? 0.5 : (value - lo) / (hi - lo);
+}
+function describeRange(range, values) {
+  if (!values.length) return 'No qualifying bins';
+  const units = P.est === 'count' ? 'PoCA/voxel' : P.est === 'path' ? 'mrad²/cm' : 'mrad²';
+  const format = value => (P.logScale ? 10 ** value : value).toLocaleString('en-US', {maximumSignificantDigits:5});
+  const low = format(range.lo), high = format(range.hi);
+  const limits = low === high ? low : low + '–' + high;
+  const point = values.length === 1 && range.lo !== range.hi ? ' · Value ' + format(values[0]) : '';
+  return limits + ' ' + units + point;
 }
 function drawImages() {
   if (rebinTimer !== null || $('imgp').classList.contains('collapsed')) return;
-  const a = sliceScores('xy'), b = sliceScores('xz');
-  const ra = sliceRange(a); drawSlice($('cxy'), 'xy', a);
-  const rb = sliceRange(b); drawSlice($('cxz'), 'xz', b);
-  const u = P.est === 'count' ? 'PoCA/voxel' : P.est === 'path' ? 'mrad²/cm' : 'mrad²';
-  $('cLo').textContent = P.logScale ? 'Log colour scale' : 'Colour scale';
-  $('cHi').textContent = `Plan ${ra} ${u} · Section ${rb} ${u}`;
-  $('imgTag').textContent = `${nf(IMG.n)} PoCA ${IMG.n === 1 ? 'point' : 'points'} · ${IMG.nx} × ${IMG.ny} × ${IMG.nz} grid · ${P.vox} mm voxels · ${P.slab * P.vox} mm slice`;
+  const plan = sliceScores('xy'), section = sliceScores('xz');
+  const shared = $('shared-scale').checked;
+  const joint = shared ? sliceRange(plan.values.concat(section.values)) : null;
+  function paint(slice, mode, canvas, label, ramp, support) {
+    const range = shared ? joint : sliceRange(slice.values);
+    drawSlice($(canvas), mode, slice.scores, range);
+    $(label).textContent = describeRange(range, slice.values);
+    $(ramp).hidden = !slice.values.length || range.lo === range.hi;
+    const count = slice.values.length;
+    const bins = count === 1 ? '1 qualifying bin' : nf(count) + ' qualifying bins';
+    const extent = nf(slice.depth * IMG.v) + ' mm' + (slice.depth < P.slab ? ' · clipped at edge' : '');
+    $(support).textContent = count ? extent + ' · ' + bins : extent;
+  }
+  paint(plan, 'xy', 'cxy', 'cHi', 'slice-scale', 'z-support');
+  paint(section, 'xz', 'cxz', 'section-range', 'section-scale', 'y-support');
+  $('cLo').textContent = (shared ? 'Shared' : 'Independent') + (P.logScale ? ' · log scale' : ' · linear scale');
+  $('slice-accumulate').hidden = Boolean(plan.values.length && section.values.length) || Boolean(burst) || changedSetup;
+  $('imgTag').textContent = `${nf(IMG.n)} PoCA ${IMG.n === 1 ? 'point' : 'points'} · ${IMG.nx} × ${IMG.ny} × ${IMG.nz} grid · ${P.vox} mm voxels · Minimum ${P.minCnt} per pooled bin`;
   if (S.directionOnly) $('imgTag').textContent += ` · Parallel fits excluded: ${nf(S.directionOnly)}`;
 }
 
@@ -640,6 +738,9 @@ function drawImages() {
 let tab = 'det';
 try { const t = localStorage.getItem('scifi-mst-tab'); if (t && SCHEMA[t]) tab = t; } catch (e) {}
 const fmtVal = (c, v) => (c.opts ? (c.opts.find(o => String(o[0]) === String(v)) || [0, v])[1] : nf(+v, c.d || 0));
+function controlParams(key) {
+  return KIND[key] === 'geo' ? draft : P;
+}
 function numericControl(row, c) {
   const key = c.k;
   const slider = document.createElement('input');
@@ -665,10 +766,10 @@ function numericControl(row, c) {
   if (key === 'vox') descriptions.push('grid-budget');
   if (key === 'thMin' || key === 'thMax') descriptions.push('angle-feedback');
   for (const control of [slider, exact]) {
-    control.min = key === 'pitch' ? P.fibD : c.min;
+    control.min = key === 'pitch' ? draft.fibD : c.min;
     control.max = c.max;
     control.step = c.step;
-    control.value = P[key];
+    control.value = controlParams(key)[key];
     control.setAttribute('aria-describedby', descriptions.join(' '));
   }
   row.append(entry, slider, feedback);
@@ -713,13 +814,13 @@ function numericControl(row, c) {
   // Permit partial numbers while typing. Only a committed field can restart a run.
   exact.oninput = () => {
     clearFeedback();
-    slider.value = exact.validity.valid ? exact.value : P[key];
+    slider.value = exact.validity.valid ? exact.value : controlParams(key)[key];
     if (key === 'vox') showGridBudget(+slider.value, true);
   };
   function commitNumber() {
     if (exact.validity.valid) return commit(exact.valueAsNumber);
     feedback.textContent = 'Enter ' + exact.min + ' to ' + exact.max + units +
-      ' in steps of ' + exact.step + '. Kept ' + P[key] + units + '.';
+      ' in steps of ' + exact.step + '. Kept ' + controlParams(key)[key] + units + '.';
     feedback.hidden = false;
     restore();
   }
@@ -771,8 +872,8 @@ function renderTab() {
     const lab = document.createElement('label'); lab.htmlFor = id; lab.textContent = c.l; row.appendChild(lab);
     if (c.opts) { const s = document.createElement('select'); s.id = id;
       for (const [v, t] of c.opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o); }
-      s.value = String(P[c.k]); s.onchange = () => setParam(c.k, typeof c.opts[0][0] === 'number' ? +s.value : s.value); row.appendChild(s); }
-    else if (c.tog) { const i = document.createElement('input'); i.type = 'checkbox'; i.className = 'tg'; i.id = id; i.checked = !!P[c.k];
+      s.value = String(controlParams(c.k)[c.k]); s.onchange = () => setParam(c.k, typeof c.opts[0][0] === 'number' ? +s.value : s.value); row.appendChild(s); }
+    else if (c.tog) { const i = document.createElement('input'); i.type = 'checkbox'; i.className = 'tg'; i.id = id; i.checked = !!controlParams(c.k)[c.k];
       i.onchange = () => setParam(c.k, i.checked ? 1 : 0); row.appendChild(i); }
     else numericControl(row, c);
     host.appendChild(row);
@@ -801,27 +902,29 @@ function syncNumericControl(key) {
   const slider = $('p_' + key);
   if (!slider) return;
   const exact = $('n_' + key);
-  if (key === 'pitch') slider.min = exact.min = P.fibD;
-  slider.value = exact.value = P[key];
+  if (key === 'pitch') slider.min = exact.min = draft.fibD;
+  slider.value = exact.value = controlParams(key)[key];
 }
 function renderBudget() {
-  const el = $('budget'); if (!el) return; const I = G.inv;
+  const el = $('budget'); if (!el) return;
+  const geometry = changedSetup ? SIM.build(draft) : G;
+  const I = geometry.inv;
   const rows = [['Fibre length', `${nf(I.km, 2)} km`], ['SiPM channels', nf(I.sipm)], ['Readout channels', nf(I.ch)], ['Readout boards (64 ch)', nf(I.boards)]];
-  el.innerHTML = `<div class="grp">Hardware inventory</div><div class="budget" style="grid-template-columns:1fr auto"><div class="h">item</div><div class="h r">needed</div>` +
+  el.innerHTML = `<div class="grp">${changedSetup ? 'Proposed hardware' : 'Hardware inventory'}</div><div class="budget" style="grid-template-columns:1fr auto"><div class="h">item</div><div class="h r">needed</div>` +
     rows.map(r => `<div class="k">${r[0]}</div><div class="r">${r[1]}</div>`).join('') +
-    `</div><div class="note">${nf(I.nf)} fibres in ${G.layers.length} layers, +10 cm routing tail each. SCD multiplexing sets channels = SiPM ÷ factor; 64 channels per board.</div>`;
+    `</div><div class="note">${nf(I.nf)} fibres in ${geometry.layers.length} layers, +10 cm routing tail each. SCD multiplexing sets channels = SiPM ÷ factor; 64 channels per board.</div>`;
 }
 let geoTimer = 0, geometryPending = false;
 function acceptSlabChange(key, value) {
-  const reason = slabGeometryError({...P, [key]:value});
+  const reason = slabGeometryError({...draft, [key]:value});
   const warning = $('geometry-error');
-  if (!reason && P[key] === value) return true;
+  if (!reason && controlParams(key)[key] === value) return true;
   warning.hidden = !reason;
   warning.textContent = reason;
   if (!reason) return true;
   const field = $('p_' + key);
   field.closest('.ctl').append(warning);
-  if (field.type === 'checkbox') field.checked = Boolean(P[key]);
+  if (field.type === 'checkbox') field.checked = Boolean(controlParams(key)[key]);
   else syncNumericControl(key);
   return false;
 }
@@ -831,11 +934,12 @@ function setParam(k, v, live) {
   // While dragging, keep simulation and display on the same applied settings.
   // The change event commits once, even for runs over 200,000 stored tracks.
   if (kind === 'img' && live) return;
-  if (k === 'pitch') v = Math.max(P.fibD, v);
-  if (P[k] === v) return;
-  P[k] = v;
+  if (k === 'pitch') v = Math.max(draft.fibD, v);
+  const params = controlParams(k);
+  if (params[k] === v) return;
+  params[k] = v;
   if (k === 'pitch' || k === 'fibD') {
-    P.pitch = Math.max(P.fibD, P.pitch);
+    draft.pitch = Math.max(draft.fibD, draft.pitch);
     syncNumericControl('pitch');
     const feedback = $('n_pitch-feedback');
     if (feedback) {
@@ -844,7 +948,11 @@ function setParam(k, v, live) {
     }
   }
   if (kind === 'geo') {
-    reportSetupChange();
+    if (primary) {
+      reportSetupChange();
+      renderBudget();
+      return;
+    }
     geometryPending = true;
     clearTimeout(geoTimer);
     geoTimer = setTimeout(() => {
@@ -861,9 +969,16 @@ function setParam(k, v, live) {
 function applyPreset(t, over) {
   $('geometry-error').hidden = true;
   const keys = SCHEMA[t].filter(c => c.k).map(c => c.k);
-  for (const k of keys) P[k] = k in over ? over[k] : DEF[k];
+  for (const k of keys) controlParams(k)[k] = k in over ? over[k] : DEF[k];
   reportSetupChange();
-  renderTab(); if (t === 'img') { imgReset(); ptsRebuild(); vox3dDirty = true; } else rebuildAll();
+  renderTab();
+  if (t === 'img') {
+    imgReset();
+    ptsRebuild();
+    vox3dDirty = true;
+  } else if (!primary) {
+    rebuildAll();
+  }
 }
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200); }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; try { localStorage.setItem('scifi-mst-tab', tab); } catch (e) {} renderTab(); });
@@ -879,14 +994,15 @@ document.querySelector('.tabs').addEventListener('keydown',event => {
   tabs[next].focus(); tabs[next].click();
 });
 
-function currentSetup(geometry = SIM.build(P)) {
+function currentSetup(geometry = SIM.build(P), parameters = P) {
   // Slider rebuilds are debounced. Explicit exports use the latest parameters;
   // event frames use the same completed geometry as the displayed raw event.
   const midplane = trk => {
     const planes = geometry.sls.filter(s => s.trk === trk);
     return planes.reduce((sum, s) => sum + s.mid, 0) / planes.length;
   };
-  return {parameters:{...P},detX:P.detX,detY:P.detY,objX:P.objX,objY:P.objY,objZ:P.objZ,
+  const {detX,detY,objX,objY,objZ} = parameters;
+  return {parameters:{...parameters},detX,detY,objX,objY,objZ,
     upperZ:midplane(0),lowerZ:midplane(1),panelThickness:geometry.slT,bars:geometry.bars,void:geometry.void};
 }
 if (embedded) {
@@ -895,8 +1011,8 @@ if (embedded) {
     const message = event.data;
     if (message?.type === 'scifi:request-setup') {
       try {
-        const setup = currentSetup();
-        if (primary) requestedPhysical = physicalSnapshot();
+        const setup = currentSetup(SIM.build(draft), draft);
+        if (primary) requestedPhysical = physicalSnapshot(draft);
         parent.postMessage({type:'scifi:apply-setup', setup}, location.origin);
       } catch (error) {
         requestedPhysical = null;
@@ -905,11 +1021,14 @@ if (embedded) {
     } else if (primary && message?.type === 'scifi:live-applied' && requestedPhysical !== null) {
       appliedPhysical = requestedPhysical;
       requestedPhysical = null;
+      Object.assign(P, JSON.parse(appliedPhysical));
       reportSetupChange(true);
-      if (!changedSetup && lastProjection?.physical === appliedPhysical) publishEvent();
-      // If a slider is still rebuilding, its first event will publish the new geometry.
+      lastShown = lastProjection = null;
+      warmupTrials = 0;
+      rebuildAll();
     } else if (primary && message?.type === 'scifi:live-active' && typeof message.active === 'boolean') {
       workspaceActive = message.active;
+      if (workspaceActive && isUint32(message.resumeSeed)) nextSeed = message.resumeSeed;
       syncActivity();
     } else if (primary && message?.type === 'scifi:live-seek' && isUint32(message.seed)) {
       // A recorded single trial can be a miss even if the current filter skips misses.
@@ -947,6 +1066,22 @@ if (primary) $('survey-roi').addEventListener('click', () => {
   setPlaying(false);
   parent.postMessage({type:'scifi:focus-roi',seed:event.seed,tries:event.tries}, location.origin);
 });
+function renderMeasurements(id, title, rows) {
+  const heading = `<tr><th colspan="3" scope="rowgroup">${title}</th></tr>`;
+  $(id).innerHTML = heading + rows.map(([label, unit, readout, reference]) =>
+    `<tr><th scope="row" class="k">${label}<small>${unit}</small></th><td class="v">${readout || '—'}</td><td class="t">${reference || '—'}</td></tr>`
+  ).join('');
+}
+function selectedTrace() {
+  return $('log').querySelector('[aria-pressed=true]');
+}
+function syncReplayControls() {
+  $('log').inert = $('step').disabled;
+  $('previous').disabled = $('step').disabled || !selectedTrace()?.nextElementSibling;
+}
+function announceStep() {
+  $('step-status').textContent = $('evn').textContent + ' · ' + $('badgeTxt').textContent;
+}
 function showEvent(ev, seed, tries, replay) {
   displayEventId($('evn'), pair, {seed,tries});
   const b = $('badge'); b.classList.toggle('miss', !ev.ok);
@@ -954,44 +1089,52 @@ function showEvent(ev, seed, tries, replay) {
   $('badgeTxt').textContent = replay ? 'Replay · ' + outcome : outcome;
   const nfib = ev.fired.reduce((a, [, f]) => a + f.size, 0), ncl = ev.clu.reduce((a, c) => a + (c ? c.length : 0), 0);
   const nTop = G.layers.filter(L => L.trk === 0 && ev.clu[L.id] && ev.clu[L.id].length).length, nBot = G.layers.filter(L => L.trk === 1 && ev.clu[L.id] && ev.clu[L.id].length).length;
-  const rows = [
+  renderMeasurements('trajectory-rows', 'Trajectory', [
     ['Momentum at structure', 'GeV/c', '', nf(ev.pObj / 1000, 2)],
     ['Zenith / azimuth', '°', '', `${nf(Math.acos(ev.cosT) * 57.2958, 1)} · ${nf(ev.phi * 57.2958 % 360, 0)}`],
-    ['Scattering angle', 'mrad', ev.ok ? nf(ev.th, 2) : '–', ev.trig ? nf(ev.thT, 2) : '–'],
+    ['Scattering angle', 'mrad', ev.ok ? formatMrad(ev.th) : '–', ev.trig ? formatMrad(ev.thT) : '–'],
     ['θx / θy', 'mrad', ev.ok ? `${nf(ev.thx, 1)} · ${nf(ev.thy, 1)}` : '–', ev.trig ? `${nf(ev.thxT, 1)} · ${nf(ev.thyT, 1)}` : '–'],
+  ]);
+  renderMeasurements('poca-rows', 'PoCA', [
     ['PoCA x · slab', 'mm', ev.poca ? formatMm(ev.poca.x) : '–', ev.trueC ? formatMm(ev.trueC[0]) : '–'],
     ['PoCA y · slab', 'mm', ev.poca ? formatMm(ev.poca.y) : '–', ev.trueC ? formatMm(ev.trueC[1]) : '–'],
     ['PoCA z · slab', 'mm', ev.poca ? formatMm(ev.poca.z) : '–', ev.trueC ? formatMm(ev.trueC[2]) : '–'],
     ['Closest approach', 'mm', ev.ok ? nf(ev.dca,1) : '–', ''],
+  ]);
+  renderMeasurements('material-rows', 'Material', [
     ['Path in concrete / steel / void', 'mm', '', `${nf(ev.len[0])} · ${nf(ev.len[1])} · ${nf(ev.len[2])}`],
     ['Energy loss', 'MeV', '', nf(ev.dE, 0)],
+  ]);
+  renderMeasurements('readout-rows', 'Readout', [
     ['Fibres / clusters', '', `${nfib} · ${ncl}`, ''],
     ['Layers, upper / lower', '', `${nTop}/${G.layers.length / 2} · ${nBot}/${G.layers.length / 2}`, ''],
-  ];
-  $('kv').innerHTML = rows.map(r => `<tr><th scope="row" class="k">${r[0]}<small>${r[1]}</small></th><td class="v">${r[2] || '—'}</td><td class="t">${r[3] || '—'}</td></tr>`).join('');
+  ]);
   const log = $('log');
   const current = $('evn').dataset.eventId;
   for (const item of log.children) item.setAttribute('aria-pressed', String(item.dataset.eventId === current));
-  if (replay && log.querySelector('[aria-pressed=true]')) return;
+  if (replay && selectedTrace()) {
+    syncReplayControls();
+    return;
+  }
   const line = document.createElement('button');
   line.type = 'button';
   line.dataset.eventId = current;
   line.setAttribute('aria-pressed','true');
   line.setAttribute('aria-label','Replay ' + current);
   line.addEventListener('click', () => {
-    if (geometryPending) return;
+    if (geometryPending || log.inert) return;
     setPlaying(false);
     // Replaying a stored trace must neither add tracks nor rewind the run.
-    const resumeSeed = nextSeed;
     pendingSeek = {seed, tries, replay:true};
     nextEvent(false);
-    nextSeed = resumeSeed;
+    announceStep();
   });
   const result = document.createElement('span');
   result.className = ev.ok ? 'ok' : 'no';
-  result.textContent = ev.ok ? 'θ ' + nf(ev.th, 1) + ' mrad' : ev.why;
+  result.textContent = ev.ok ? 'θ ' + formatMrad(ev.th) + ' mrad' : ev.why;
   line.append(current + ' · ' + nf(ev.pObj / 1000, 2) + ' GeV/c · ', result);
   log.prepend(line); while (log.children.length > 3) log.lastChild.remove();
+  syncReplayControls();
 }
 function robustSigma(arr, n) {
   const m = Math.min(n, arr.length); if (m < 30) return NaN; const a = Array.from(arr.subarray(0, m)).sort((x, y) => x - y);
@@ -1100,14 +1243,16 @@ function recoverDetector(event) {
   status.textContent = 'Graphics interrupted. Playback paused while the detector is redrawn.';
   const transport = [$('play'), $('step'), $('burst')];
   for (const button of transport) button.disabled = true;
+  syncReplayControls();
   warmupTrials = 0;
   if (burst) finishBurst('Graphics interrupted. Batch stopped and tracks kept.');
   else setPlaying(false);
   anim = camAnim = null;
   const leavingParts = tab === 'parts';
   startFallback(() => {
-    status.textContent = 'WebGL interrupted. Portable view active. Use Play to resume.';
-    for (const button of transport) button.disabled = false;
+    status.textContent = 'WebGL interrupted. Portable view active.';
+    for (const button of transport) button.disabled = changedSetup;
+    syncReplayControls();
     if (focused) shortcutCanvas.focus({preventScroll:true});
   });
   bindShortcuts();
@@ -1524,7 +1669,7 @@ function drawEvent(ev, animate) {
   if (fallbackScene) { drawFallback(ev); return; }
   if (!ready3d) return;
   clearGroup(grp.evt);
-  const path = ev.path, segs = [];
+  const path = displayPath(ev.path), segs = [];
   for (let i = 0; i + 1 < path.length; i++) { const a = V3(...path[i]), b = V3(...path[i + 1]); segs.push(a.x, a.y, a.z, b.x, b.y, b.z); }
   const truth = fatLines(segs, 0x7FE3FF, 1.6, 1); truth.material.depthTest = false; truth.renderOrder = 7; grp.evt.add(truth);
   const halo = fatLines(segs, 0x00A9F4, 9, 0.22); halo.material.depthTest = false; halo.material.blending = THREE.AdditiveBlending; halo.renderOrder = 6; truth.add(halo);
@@ -1577,7 +1722,7 @@ function drawEvent(ev, animate) {
   }
   const zTop = G.zGen, zBot = G.zBot;
   // fly-through takes at most 45% of the event interval, so the full reconstruction is always held on screen
-  anim = { t0: performance.now(), dur: animate ? clamp(0.45 * rateMs, 150, 650) : 0, ev, truth, fib, hits, reco, segs, zTop, zBot, sfx: animate, slDone: new Set(), slabDone: false };
+  anim = { t0: performance.now(), dur: animate ? clamp(0.45 * rateMs, 150, 650) : 0, ev, path, truth, fib, hits, reco, segs, zTop, zBot, sfx: animate, slDone: new Set(), slabDone: false };
   if (animate) SFX.arrive(panOf(ev.path[0][0]), ev.pObj);
   if (!animate) finishAnim();
   else { truth.geometry.instanceCount = 0; if (fib) fib.geometry.instanceCount = 0; if (hits) hits.geometry.setDrawRange(0, 0); if (reco) reco.visible = false; }
@@ -1591,7 +1736,7 @@ function stepAnim(now) {
   if (!anim) return;
   if (!anim.done) {
     const f = clamp((now - anim.t0) / anim.dur, 0, 1), zHead = anim.zTop - f * (anim.zTop - anim.zBot);
-    const path = anim.ev.path; let k = 0; while (k + 1 < path.length && path[k + 1][2] >= zHead) k++;
+    const path = anim.path; let k = 0; while (k + 1 < path.length && path[k + 1][2] >= zHead) k++;
     anim.truth.geometry.instanceCount = Math.max(0, k);
     const upto = (zs) => { let n = 0; while (n < zs.length && zs[n] >= zHead) n++; return n; };
     if (anim.sfx) {
@@ -1681,7 +1826,7 @@ function updateLabels() {
 }
 function setPocaLabel(ev) {
   if (!pocaLbl) return;
-  if (ev.poca) { pocaLbl.hidden = false; pocaLbl.textContent = `PoCA · θ ${nf(ev.th, 1)} mrad`; pocaLbl._p = V3(ev.poca.x, ev.poca.y, ev.poca.z + 26); } else pocaLbl.hidden = true;
+  if (ev.poca) { pocaLbl.hidden = false; pocaLbl.textContent = `PoCA · θ ${formatMrad(ev.th)} mrad`; pocaLbl._p = V3(ev.poca.x, ev.poca.y, ev.poca.z + 26); } else pocaLbl.hidden = true;
 }
 let hlBox = null, hlT0 = 0;
 function selectPart(n, fly = true) {
@@ -1954,11 +2099,18 @@ function effectiveDefects(parameters) {
 // switches to the survey, even if its normal postMessage is still queued.
 if (primary && window.frameElement) {
   window.frameElement.readSurveyPending = () => changedSetup;
+  window.frameElement.readRunTotals = () => ({tracks:S.acc, trials:S.gen, points:IMG.n});
+  window.frameElement.discardSurveyEdits = () => {
+    Object.assign(draft, JSON.parse(appliedPhysical));
+    reportSetupChange();
+    renderTab();
+    document.querySelector('.tune').open = false;
+  };
   window.frameElement.readSurveyChanges = () => {
     if (!changedSetup) return [];
     const before = JSON.parse(appliedPhysical);
     const applied = effectiveDefects(before);
-    const edited = effectiveDefects(P);
+    const edited = effectiveDefects(draft);
     const changes = [];
     for (const group of ['det', 'obj', 'img']) {
       let section = '';
@@ -1967,8 +2119,8 @@ if (primary && window.frameElement) {
         const key = spec.k;
         if (!Object.hasOwn(before, key)) continue;
         const oldValue = applied[key] ?? before[key];
-        const newValue = edited[key] ?? P[key];
-        if (before[key] === P[key] && oldValue === newValue) continue;
+        const newValue = edited[key] ?? draft[key];
+        if (before[key] === draft[key] && oldValue === newValue) continue;
         const describe = value => {
           if (spec.tog) return value ? 'On' : 'Off';
           if (spec.opts) return fmtVal(spec, value);
@@ -1977,7 +2129,7 @@ if (primary && window.frameElement) {
         changes.push({
           key, group, section, label:spec.l, unit:spec.u || '',
           before:describe(oldValue), after:describe(newValue),
-          requested:P[key] === newValue ? null : P[key]
+          requested:draft[key] === newValue ? null : draft[key]
         });
       }
     }
@@ -2008,8 +2160,10 @@ function nextEvent(animate = true) {
     if (limit <= 0 || S.acc - burst.firstTrack >= burst.size) return;
   }
   pendingSeek = null;
-  if (!replay) SIM.seed(seed);
-  nextSeed = (seed + SEED_STEP) >>> 0;
+  if (!replay) {
+    SIM.seed(seed);
+    nextSeed = (seed + SEED_STEP) >>> 0;
+  }
   lastEv = performance.now();
   let tries = 0;
   function generate() {
@@ -2042,6 +2196,7 @@ function batchTrialLimit() {
 }
 function setBatch(next, status = '', progress = '') {
   burst = next;
+  $('slice-accumulate').hidden = true;
   const button = $('burst');
   button.textContent = next ? 'Stop and keep tracks' : 'Accumulate ' + nf(P.burst) + ' tracks';
   button.title = (next ? 'Stop and keep tracks' : 'Accumulate accepted tracks') + ' (B with detector focused)';
@@ -2114,6 +2269,7 @@ function rebuildAll() {
   geometryPending = false;
   setBatch(null);
   $('log').replaceChildren();
+  syncReplayControls();
   pendingSeek = null;
   G = SIM.build(P); resetStats(); imgReset(); ptsRebuild(); buildScene(); renderBudget(); subline();
   vox3dDirty = true; toast('Geometry updated · image reset');
@@ -2121,10 +2277,14 @@ function rebuildAll() {
   if (!embedded && playing && !reducedMotion.matches) runBurst(20000);
 }
 $('play').onclick = () => setPlaying(!playing);
+$('previous').onclick = () => selectedTrace()?.nextElementSibling?.click();
 $('step').onclick = () => {
+  // Recent events are newest first. Step through them before generating another trial.
+  const newer = selectedTrace()?.previousElementSibling;
+  if (newer) return newer.click();
   setPlaying(false);
   nextEvent(true);
-  $('step-status').textContent = $('evn').textContent + ' · ' + $('badgeTxt').textContent;
+  announceStep();
 };
 $('burst').onclick = () => {
   if (burst) finishBurst('Batch stopped. Tracks kept.');
@@ -2148,7 +2308,11 @@ document.querySelectorAll('[data-cam]').forEach(b => b.onclick = () => fitCamera
 document.querySelectorAll('[data-slab]').forEach(b => b.onclick = () => { slabMode = b.dataset.slab; applySlab(); });
 $('explode').oninput = () => { explodeV = $('explode').value / 100; applyExplode(); };
 $('sh_vox').onchange = () => { applyVis(); vox3dDirty = true; };
-$('sh_truth').onchange = () => { IMG.dirty = true; };
+$('shared-scale').onchange = $('sh_truth').onchange = () => { IMG.dirty = true; scheduleFrame(); };
+$('slice-accumulate').onclick = () => {
+  $('burst').focus();
+  if (!burst) $('burst').click();
+};
 $('zSl').oninput = $('ySl').oninput = () => { IMG.dirty = true; };
 $('shortcuts').onclick = () => {
   const panel = $('playback-keys');
@@ -2280,7 +2444,11 @@ function updateMotionControls() {
     const seed = Number(options.get('seed'));
     nextSeed = options.has('seed') && Number.isInteger(seed) ? seed >>> 0 : FIRST_SEED;
     const tries = Number(options.get('tries'));
-    if (primary && isTrialCount(tries)) pendingSeek = {seed:nextSeed, tries, replay:true};
+    if (primary && isTrialCount(tries)) {
+      pendingSeek = {seed:nextSeed, tries, replay:true};
+      const resumeSeed = Number(options.get('resumeSeed'));
+      nextSeed = options.has('resumeSeed') && isUint32(resumeSeed) ? resumeSeed : (nextSeed + SEED_STEP) >>> 0;
+    }
     SIM.seed(nextSeed);
     setPlaying(primary && !pendingSeek && !reducedMotion.matches);
     nextEvent(false);

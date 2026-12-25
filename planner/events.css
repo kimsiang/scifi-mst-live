@@ -8,6 +8,7 @@
 .evt-field select:disabled { color:var(--slate); background-color:var(--subtle); opacity:1; }
 .evt-note { color:var(--slate); margin:0; font-size:.85rem; line-height:1.5; overflow-wrap:anywhere; }
 .evt-display { background:var(--raised); border-block:1px solid var(--line); }
+.evt-display:has(.evt-display-heading[hidden]):not(:has(.evt-player)) { display:none; }
 .evt-display-heading { display:grid; gap:5px; }
 .evt-display-heading .evt-number { font:600 .875rem/1.4 var(--mono,monospace); color:var(--heading); overflow-wrap:anywhere; }
 .evt-status { margin:8px 0; color:var(--teal-strong); font-weight:620; font-size:.95rem; line-height:1.4; }
@@ -38,6 +39,7 @@
 .evt-player button.evt-mark:disabled { opacity:1; color:var(--slate); border-color:var(--line); background:var(--raised); }
 .evt-reason { margin-top:8px; color:var(--ink); }
 .evt-reason:not(:empty) + .evt-cadence { display:none; }
+.evt-player .evt-open-layout { margin-top:8px; min-height:44px; color:var(--blue); }
 .evt-overlays { margin:9px 0 0; min-width:0; border:0; padding:5px 16px 11px; display:grid; grid-template-columns:1fr 1fr; gap:7px 9px; }
 .evt-overlays legend { padding:4px 0; color:var(--heading); font-size:.9rem; font-weight:650; }
 .evt-layer-help { grid-column:1/-1; }

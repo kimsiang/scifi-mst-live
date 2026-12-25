@@ -28,13 +28,21 @@
   <div class="mast-actions">
     <a class="guide-link" href="https://github.com/kimsiang/scifi-mst-live#use-the-workspace" aria-label="Workspace guide"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5c3-1 6.5-.7 9 1.5C14.5 4.3 18 4 21 5v14c-3-1-6.5-.7-9 1.5C9.5 18.3 6 18 3 19zM12 6.5v14"/></svg><span>Guide</span></a>
     <details id="survey-file" class="survey-file">
-      <summary id="survey-trigger" aria-label="Survey file"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7V4.5h6.5l2.2 2.7h8.8V19H3z"/></svg><span id="survey-label">Survey file</span><svg class="chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m3.5 6 4.5 4 4.5-4"/></svg></summary>
+      <summary id="survey-trigger" aria-label="Survey file">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7V4.5h6.5l2.2 2.7h8.8V19H3z"/></svg>
+        <span id="survey-label">
+          <span id="survey-name">Survey file</span>
+          <span id="survey-id"></span>
+          <span id="survey-revision"></span>
+        </span>
+        <svg class="chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m3.5 6 4.5 4 4.5-4"/></svg>
+      </summary>
       <div class="file-panel">
         <label for="plan-name">Survey name</label>
         <input id="plan-name" value="SciFi slab survey" maxlength="96" required autocomplete="off">
         <label for="datum">Coordinate datum</label>
         <input id="datum" maxlength="48" required autocomplete="off">
-        <div class="file-status"><span id="draft-state">Local draft</span><button type="button" id="undo" disabled>Undo edit</button></div>
+        <div class="file-status"><span id="draft-state">Local draft</span><button type="button" id="undo" disabled>Undo</button></div>
         <div class="project-actions">
           <button id="new-plan" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3.5 3h8l5 5v9h-13zM11 3v5h5M7 12h6M10 9v6"/></svg>New plan</button>
           <button id="open-plan" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 15.5V5h6l2 2h7v2M2 16l2.2-6h14L16 16z"/></svg>Open plan</button>
@@ -79,7 +87,7 @@
     <button id="apply-live-setup" type="button" hidden>Apply to survey</button>
     <button id="discard-setup" type="button">Discard</button>
   </div>
-  <dialog id="setup-comparison" aria-labelledby="comparison-title" aria-describedby="comparison-impact">
+  <dialog id="setup-comparison" aria-labelledby="comparison-title" aria-describedby="comparison-impact comparison-reset">
     <h2 id="comparison-title">Review instrument changes</h2>
     <p id="comparison-pair"></p>
     <table>
@@ -87,6 +95,7 @@
       <tbody id="comparison-changes"></tbody>
     </table>
     <p id="comparison-impact">Applying updates the survey geometry and recalculates exposure. The field sheet returns to draft.</p>
+    <p id="comparison-reset"></p>
     <div>
       <button id="comparison-back" type="button">Back</button>
       <button id="comparison-apply" type="button">Apply to survey</button>

@@ -56,6 +56,34 @@ function emptyEvent(seed, status, tries = 0) {
     reconstructed: false, status, hitLabel, hitDescription };
 }
 
+// Reduce GPU and canvas work only after projecting a full event. Collapse at
+// most six steps when the chord keeps each intermediate sample within 0.05 mm.
+// Keep endpoints and bends, including the detector / slab transitions.
+export function displayPath(points) {
+  const stride = 6;
+  if (points.length <= stride) return points;
+  const result = [points[0]];
+  let i = 0;
+  while (i + stride < points.length) {
+    const a = points[i], b = points[i + stride];
+    let advance = stride;
+    for (let j = 1; j < stride; j++) {
+      const p = points[i + j];
+      const t = j / stride;
+      const x = p[0] - a[0] - t * (b[0] - a[0]);
+      const y = p[1] - a[1] - t * (b[1] - a[1]);
+      const z = p[2] - a[2] - t * (b[2] - a[2]);
+      if (x*x + y*y + z*z > 0.05 ** 2) {
+        advance = 1;
+        break;
+      }
+    }
+    i += advance;
+    result.push(points[i]);
+  }
+  return result.concat(points.slice(i + 1));
+}
+
 export function projectEvent(raw, geometry, origin, seed, tries) {
   const world = (x, y, z) => [x + origin[0], y + origin[1], z + origin[2]];
   const event = emptyEvent(seed, raw.why, tries);

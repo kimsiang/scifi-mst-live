@@ -170,14 +170,16 @@ test('graphics loss freezes a queued frame and preserves the batch until the por
   const graphics = {getContext:()=>({isContextLost:()=>true}),dispose() {}};
   let painted;
   Object.assign(scope, {
-    ready3d:true, canRun:()=>true, frame:1, renderer:graphics, controls:graphics,
+    ready3d:true, changedSetup:false, canRun:()=>true, frame:1, renderer:graphics, controls:graphics,
     anim:{}, camAnim:{}, curCam:'iso', tab:'det', lastShown:{seed:20261001},
     startFallback(callback) {painted = callback;},
     bindShortcuts() {}, fitCamera() {}
   });
   const loop = html.slice(html.indexOf('function loop(now)'), html.indexOf('/* sound controls */'));
   const recovery = html.slice(html.indexOf('function recoverDetector('), html.indexOf('function init3d('));
-  runInNewContext(loop + recovery,scope);
+  const replay = html.slice(html.indexOf('function selectedTrace()'), html.indexOf('function announceStep()'));
+  scope.$('log').querySelector = () => ({nextElementSibling:{}});
+  runInNewContext(loop + replay + recovery,scope);
   scope.loop(400);
   assert.equal(scope.ST.n,37);
   scope.recoverDetector({preventDefault() {}});
@@ -187,10 +189,12 @@ test('graphics loss freezes a queued frame and preserves the batch until the por
   assert.deepEqual(cleared,[]);
   assert.equal(scope.$('play').disabled,true);
   assert.equal(scope.$('step').disabled,true);
+  assert.equal(scope.$('previous').disabled,true);
   assert.equal(scope.$('burst').disabled,true);
   painted();
   assert.equal(scope.$('play').disabled,false);
   assert.equal(scope.$('step').disabled,false);
+  assert.equal(scope.$('previous').disabled,false);
   assert.equal(scope.$('burst').disabled,false);
   assert.equal(scope.playing,false);
 });

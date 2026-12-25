@@ -3,6 +3,7 @@
 import { zoneLabel } from './model.js';
 import { buildHardwareView } from './hardware-render.js';
 import { clearanceEnvelope } from './clearance.js';
+import { displayPath } from './instrument-events.js';
 
 const PI = Math.PI, RAD = PI / 180;
 const ISO = { az: -57 * RAD, el: 25 * RAD };
@@ -112,6 +113,7 @@ export function createScene(host, { onSelect, onMove, onPick, onFirstPaint } = {
   host.append(canvas);
   const ctx = canvas.getContext('2d');
   let plan = { parts: [], panels: [], zones: [], measurements: [] }, view = {};
+  let visibleTruth = [];
   let camera = { ...ISO }, zoomLevel = 1, width = 1, height = 1, frame;
   let objectGeometry = [], pickFaces = [], guideHits = [], extent, boundsCorners, center;
   // Reuse the CAD layer between events; its projection changes only with the
@@ -351,9 +353,8 @@ export function createScene(host, { onSelect, onMove, onPick, onFirstPaint } = {
       line(from, to, '#092232df', weight + 2, dash);
       line(from, to, color, weight, dash);
     }
-    const truth = event.truth ?? [];
-    if (layers.truth !== false) for (let i = 1; i < truth.length; i++) {
-      segment(truth[i - 1], truth[i], '#56e7e1', 3.8, []);
+    if (layers.truth !== false) for (let i = 1; i < visibleTruth.length; i++) {
+      segment(visibleTruth[i - 1], visibleTruth[i], '#56e7e1', 3.8, []);
     }
     if (layers.fits !== false) for (const [a,b] of event.fits ?? []) {
       segment(a, b, '#b8a7ff', 2.7, [7,5]);
@@ -570,6 +571,9 @@ export function createScene(host, { onSelect, onMove, onPick, onFirstPaint } = {
       const rebuild = !options.readOnly || plan !== next || !boundsCorners ||
         options.hardware !== view.hardware || options.readOnly !== view.readOnly || options.slabMode !== view.slabMode ||
         options.showClearance !== view.showClearance;
+      if (options.event?.truth !== view.event?.truth) {
+        visibleTruth = displayPath(options.event?.truth ?? []);
+      }
       plan = next; view = options;
       if (rebuild) buildGeometry();
       requestPaint();

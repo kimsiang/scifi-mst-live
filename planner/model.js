@@ -12,6 +12,7 @@ export const LIMITS = Object.freeze({
 // Marking, displaying and reopening a fitted point use the same millimetre grid.
 export const roundMm = value => Math.round(value * 1000) / 1000;
 export const formatMm = value => roundMm(value).toFixed(3);
+export const formatMrad = value => Number.isFinite(value) ? value.toFixed(2) : '–';
 
 // Keep names in portable plans intact, including duplicates from older surveys.
 // Prefix only ambiguous labels with the position in this revision's zone list.

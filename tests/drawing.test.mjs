@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { drawSheet } from '../planner/drawing.js';
-import { defaultPlan } from '../planner/model.js';
+import { drawSheet, reviewSummary } from '../planner/drawing.js';
+import { defaultPlan, validatePlan } from '../planner/model.js';
 
 // The drawing engine only needs this small SVG surface to construct the sheet.
 test.before(() => {
@@ -85,7 +85,7 @@ test('crowded labels defer to the full schedule without reducing print type', ()
   plan.drawing.paper = 'A4';
   plan.drawing.section = [[-500,0],[500,0]];
   plan.measurements = Array.from({length:64}, (_, i) => ({
-    name:'基準位置'.repeat(10)+i, axis:'free', a:[0,0,0], b:[300,0,0]
+    name:'基準'.repeat(49)+String(i).padStart(2,'0'), axis:'free', a:[0,0,0], b:[300,0,0]
   }));
   const sheet = drawSheet(plan);
   const captions = labels(sheet.svg).filter(value => /^D\d+ · XY/.test(value));
@@ -95,10 +95,67 @@ test('crowded labels defer to the full schedule without reducing print type', ()
       assert.ok(+label.attrs['font-size'] >= 3.18);
     }
   }
-  const scheduleNames = nodes(sheet.pages[1]).filter(node => node.tag === 'text' && node.attrs['aria-label']);
-  assert.deepEqual(scheduleNames.map(node => node.attrs['aria-label']),plan.measurements.map(m => m.name));
-  assert.ok(scheduleNames.every(node => node.textContent.endsWith('…')));
+  const rows = sheet.pages.slice(1).flatMap(nodes).filter(n => n.attrs['data-dimension-ref']);
+  assert.equal(rows.length,64);
+  rows.forEach((row,i)=>{
+    const lines=nodes(row).filter(n=>n.tag==='text' && +n.attrs.x===21);
+    assert.ok(lines.length>1);
+    assert.equal(lines.map(n=>n.textContent).join(''),plan.measurements[i].name);
+    assert.ok(lines.every(line=>+line.attrs.y<192));
+  });
   assert.ok(sheet.frames.plan.x + sheet.frames.plan.w < sheet.frames.section.x);
+});
+
+test('reviewed A4 schedules retain all numbered stations and locate the following regions', () => {
+  const plan = reviewedPlan();
+  plan.drawing.paper = 'A4';
+  plan.measurements = Array.from({length:64}, (_,i)=>({
+    id:'distance-'+i, name:'Shanghai Tunnel Northbound Station Offset '+(i+1),
+    axis:'free', a:[-200,i*5,10], b:[200,i*5,30]
+  }));
+  plan.zones = Array.from({length:24}, (_,i)=>({
+    ...plan.zones[0], id:'region-'+i, name:'Northbound sector • Reinforcement / '+(i+1),
+    x:i*10+0.123, y:-90.546
+  }));
+  const {pages} = drawSheet(plan);
+  const rows = pages.flatMap(nodes).filter(node=>node.attrs['data-dimension-ref']);
+  assert.equal(rows.length,64);
+  rows.forEach((row,i)=>{
+    const code='D'+String(i+1).padStart(2,'0');
+    assert.equal(row.attrs['data-dimension-ref'],code);
+    assert.equal(row.attrs['data-dimension-id'],plan.measurements[i].id);
+    assert.deepEqual(labels(row).slice(0,2),[code,plan.measurements[i].name]);
+  });
+  const firstRegion=pages.findIndex(page=>labels(page).includes('Region schedule'));
+  assert.ok(firstRegion>2);
+  assert.ok(labels(pages[0]).some(text=>text.includes('Regions p. '+(firstRegion+1))));
+  assert.equal(pages.slice(firstRegion).flatMap(nodes).filter(node=>node.attrs['data-zone-ref']).length,24);
+  assert.ok(labels(pages[firstRegion]).includes('-90.55'));
+  assert.equal(validatePlan(JSON.parse(JSON.stringify(plan))).zones[0].y,-90.546);
+  pages.forEach((page,i)=>{
+    const text=labels(page);
+    assert.ok(text.includes('REVIEWED'));
+    assert.ok(text.some(value=>value.includes('rounded to 0.01 mm') && value.includes('survey JSON')));
+    assert.ok(text.includes('SciFi Muography · Sheet '+(i+1)+' of '+pages.length));
+  });
+});
+
+test('a wrapped inline name stays complete and growing schedules move off the drawing', () => {
+  const plan = reviewedPlan();
+  plan.drawing.paper = 'A4';
+  const name='測定'.repeat(44)+' station 101';
+  plan.measurements[0].name=name;
+  const inline=drawSheet(plan);
+  assert.equal(inline.pages.length,1);
+  const row=nodes(inline.svg).find(node=>node.attrs['data-dimension-ref']==='D01');
+  const parts=nodes(row).filter(n=>n.tag==='text' && +n.attrs.x===21);
+  assert.equal(parts.length,2);
+  assert.equal(parts.map(n=>n.textContent).join(''),name);
+  plan.measurements=Array.from({length:4},(_,i)=>({...plan.measurements[0],id:'dimension-'+i}));
+  const expanded=drawSheet(plan);
+  assert.equal(expanded.pages.length,2);
+  assert.ok(expanded.frames.plan.h>inline.frames.plan.h);
+  assert.equal(nodes(expanded.pages[1]).filter(node=>node.attrs['data-dimension-ref']).length,4);
 });
 
 test('all 24 region names can be matched to plan references on A3 and A4', () => {
@@ -177,4 +234,32 @@ test('unreviewed issues stay in draft, preserving the datum in a safe export nam
   assert.ok(Buffer.byteLength(sheet.filename+'.svg') <= 255);
   delete plan.issue;
   assert.ok(drawSheet(plan).draft);
+});
+
+test('review and every issued page distinguish geometry-only work from a predicted zero rate', () => {
+  const plan = reviewedPlan();
+  const [upper, lower] = plan.panels;
+  plan.settings.transmission = 0;
+  plan.measurements = Array.from({length:5}, (_, i) => ({
+    name:'Height '+i, axis:'z', a:[0,0,0], b:[0,0,i+1]
+  }));
+  for (const panels of [[upper], [lower], [upper, {...lower, x:800, z:upper.z + 50}]]) {
+    plan.panels = panels;
+    const sheet = drawSheet(plan);
+    const summary = reviewSummary(plan,sheet);
+    assert.equal(sheet.status, 'REVIEWED');
+    assert.match(summary, /Geometry only · 0 valid pairs/);
+    assert.doesNotMatch(summary, /Exposure|Transmission|Efficiency/);
+    assert.ok(sheet.pages.length > 1);
+    for (const page of sheet.pages) {
+      assert.ok(labels(page).includes('Geometry only · 0 valid pairs'));
+    }
+  }
+  plan.panels = [];
+  assert.equal(drawSheet(plan).status, 'DRAFT');
+  plan.panels = [upper, lower];
+  const paired = drawSheet(plan);
+  assert.match(reviewSummary(plan, paired), /1 valid pair/);
+  assert.match(reviewSummary(plan, paired), /Transmission 0%/);
+  assert.ok(labels(paired.svg).includes('Geometry and exposure · 1 valid pair'));
 });

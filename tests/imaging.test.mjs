@@ -16,8 +16,9 @@ const controller = [
   'const {P, ST, G, performance, Math} = fixture;',
   section('const IMG =', 'function scoreSC('),
   section('function syncVoxelControl(', 'function renderBudget('),
+  section('function controlParams(', 'function numericControl('),
   section('function setParam(', 'function applyPreset('),
-  '({IMG, setParam, imgReset, imgAdd, gridSize, showGridBudget})'
+  '({IMG, setParam, imgReset, imgAdd, addPath, gridSize, showGridBudget})'
 ].join('\n');
 
 function fixture(tracks = 0) {
@@ -29,6 +30,7 @@ function fixture(tracks = 0) {
   const ST = {n:tracks, th: new Float32Array(tracks + 1).fill(3), px:zero, py:zero, pz:zero, dca:zero};
   let now = 0;
   const scope = {
+    primary:false, draft:P,
     fixture:{P, G, ST, Math, performance:{now:()=> now += 2}},
     KIND:{vox:'img', thMin:'img', pitch:'geo', fibD:'geo'},
     $:id => fields[id] ??= {},
@@ -144,7 +146,7 @@ test('direction-only fits contribute to tracking and stay out of the voxel and p
 test('the slice lookup table and legend align at all six calibrated colour stops', () => {
   const ramp = {style:{}};
   const cm = runInNewContext(section('const COLOUR_STOPS =', 'function drawSlice(') + '\ncm', {
-    $:id => id === 'slice-scale' && ramp,
+    $:id => id === 'slice-scale' ? ramp : {style:{}},
     clamp:(value, min, max) => Math.max(min, Math.min(value, max))
   });
   const reference = [
@@ -157,22 +159,95 @@ test('the slice lookup table and legend align at all six calibrated colour stops
   }
 });
 
-test('plan and section ranges report the selected estimator units and log scale', () => {
+test('colour limits handle empty, single, two, constant and dense slices', () => {
   const P = {...DEF};
-  const fields = {imgp:{classList:{contains:()=>false}}, cLo:{}, cHi:{}, imgTag:{}};
-  const drawImages = runInNewContext(section('function drawImages()', '/* ---------------- UI: tuning drawer') +
-    '\ndrawImages', {
-    P, S:{directionOnly:0}, IMG:{n:2, nx:20, ny:20, nz:10}, rebinTimer:null,
-    $:id => fields[id], nf:String, drawSlice(){},
-    sliceScores:mode => mode, sliceRange:mode => mode === 'xy' ? '1–7' : '3–9'
-  });
-  for (const [est, unit] of [['mean', 'mrad²'], ['count', 'PoCA/voxel'], ['path', 'mrad²/cm']]) {
+  const {sliceRange, describeRange, colourPosition} = runInNewContext(
+    section('function sliceRange(', 'function drawImages(') +
+      '\n({sliceRange, describeRange, colourPosition})', {P}
+  );
+  const label = values => describeRange(sliceRange(values), values);
+  assert.equal(label([]), 'No qualifying bins');
+  assert.equal(label([100]), '100 mrad²');
+  assert.equal(label([2500,100]), '100–2,500 mrad²');
+  assert.equal(label([100,100]), '100 mrad²');
+  assert.equal(colourPosition(100,sliceRange([100])),0.5);
+  const joint = sliceRange([0,100,200,400]);
+  assert.equal(colourPosition(200,joint),0.5);
+  assert.equal(label(Array.from({length:200},(_,i)=>i)), '4–198 mrad²');
+  P.logScale = 1;
+  for (const [est, unit] of [['mean','mrad²'],['count','PoCA/voxel'],['path','mrad²/cm']]) {
     P.est = est;
-    for (const logScale of [0, 1]) {
-      P.logScale = logScale;
-      drawImages();
-      assert.equal(fields.cLo.textContent, P.logScale ? 'Log colour scale' : 'Colour scale');
-      assert.equal(fields.cHi.textContent, `Plan 1–7 ${unit} · Section 3–9 ${unit}`);
+    assert.equal(label([1,2]),'10–100 ' + unit);
+  }
+});
+
+test('pooled thresholds and displayed thickness follow the actual slice extent', () => {
+  const IMG = {nx:1,ny:1,nz:3,v:20,cnt:[2,2,2],sum:[200,200,200],len:[1,1,1]};
+  const P = {...DEF, minCnt:5, slab:3};
+  const centre = {value:1};
+  const {score, sliceScores} = runInNewContext(
+    section('function scoreSC(', 'const COLOUR_STOPS =') +
+      '\n({score, sliceScores})', {IMG, P, $:() => centre}
+  );
+  assert.ok([0,1,2].every(i=>Number.isNaN(score(i))));
+  const full = sliceScores('xy');
+  assert.equal(full.depth*IMG.v,60);
+  assert.equal(full.scores[0],100);
+  for (const edge of [0,2]) {
+    centre.value = edge;
+    const clipped = sliceScores('xy');
+    assert.equal(clipped.depth*IMG.v,40);
+    assert.equal(clipped.values.length,0);
+  }
+});
+
+test('path scoring recovers the short oblique chord in occupied voxel 4111', () => {
+  const P = {...DEF, est:'path', minCnt:1, slab:1};
+  const G = SIM.build(P);
+  const probe = runInNewContext([
+    section('const CAP =', 'const COLOUR_STOPS ='),
+    '({IMG, account, imgReset, score})'
+  ].join('\n'), {
+    P, G, performance, clearTimeout, $:() => ({}),
+    clamp:(v,low,high) => Math.max(low,Math.min(high,v)),
+    syncVoxelControl(){}, scheduleFrame(){}, ptsAdd(){}
+  });
+  probe.imgReset();
+  probe.account(SIM.withSeed(175, () => SIM.simulate(G, true)));
+  const k = 4111;
+  assert.equal(probe.IMG.cnt[k], 1);
+  // Independent segment/box clipping gives 3.59824 + 7.11919 mm.
+  assert.ok(Math.abs(probe.IMG.len[k] - 10.71742764) < 0.00002);
+  assert.ok(Math.abs(probe.score(k) - 2332.64929) < 0.005);
+});
+
+test('voxel lengths conserve the clipped track including face, corner and reverse crossings', () => {
+  const {IMG, addPath} = fixture();
+  Object.assign(IMG, {x0:-2, y0:-2, z0:-2, nx:4, ny:4, nz:4, v:1, len:new Float64Array(64)});
+  for (const [ax,bx,ay,by] of [
+    [0,0,0,0], [-2,0,1,0], [2,0,1,0], [0,1,0,1], [0,-1,0,-1], [0,1,0,-1],
+    [3,-1.2,-0.2,0.7], [1.8,7,0.1,-5], [5,0.25,-3,1]
+  ]) {
+    IMG.len.fill(0);
+    addPath(ax,bx,ay,by,-2,-0.013);
+    addPath(ax,bx,ay,by,-0.013,2);
+    let expected = 0;
+    for (let k = 0; k < 64; k++) {
+      let low = Math.floor(k / 16) - 2;
+      let high = low + 1;
+      for (const [a,b,start] of [[ax,bx,k % 4 - 2],[ay,by,Math.floor(k / 4) % 4 - 2]]) {
+        if (b === 0) {
+          if (a < start || a >= start + 1) high = low;
+          continue;
+        }
+        const faces = [(start - a) / b, (start + 1 - a) / b];
+        low = Math.max(low,Math.min(...faces));
+        high = Math.min(high,Math.max(...faces));
+      }
+      const chord = Math.max(0,high-low) * Math.hypot(1,bx,by);
+      assert.ok(Math.abs(IMG.len[k] - chord) < 1e-10);
+      expected += chord;
     }
+    assert.ok(Math.abs(IMG.len.reduce((sum,n) => sum + n,0) - expected) < 1e-10);
   }
 });
