@@ -203,11 +203,46 @@ function integrateApertures(upper, lower) {
   return {total:Math.min(total, limit) / MM2_PER_M2, error:error / MM2_PER_M2};
 }
 
+export function projectedHalfWidth(panel, nx, ny) {
+  return 0.5 * (panel.w * Math.abs(nx * panel.c + ny * panel.s)
+    + panel.d * Math.abs(-nx * panel.s + ny * panel.c));
+}
+
 function bounds(panel) {
-  const halfX = (Math.abs(panel.c) * panel.w + Math.abs(panel.s) * panel.d) / 2;
-  const halfY = (Math.abs(panel.s) * panel.w + Math.abs(panel.c) * panel.d) / 2;
+  const halfX = projectedHalfWidth(panel, 1, 0);
+  const halfY = projectedHalfWidth(panel, 0, 1);
   return {left: panel.x - halfX, right: panel.x + halfX,
           bottom: panel.y - halfY, top: panel.y + halfY};
+}
+
+// At fraction t along the gap, the ray bundle is (1-t) upper + t lower.
+// Its polygon inherits the edge normals of the apertures. Along each of
+// these axes and both ROI axes, the projected endpoints vary linearly in t.
+// All projections must overlap the ROI at the same height.
+function reachesZone(upper, lower, zone) {
+  let {first, last} = zone;
+  const axes = [[1, 0], [0, 1], [upper.c, upper.s], [-upper.s, upper.c],
+                [lower.c, lower.s], [-lower.s, lower.c]];
+  const x = (zone.left + zone.right) / 2, y = (zone.bottom + zone.top) / 2;
+  const tolerance = 64 * Number.EPSILON * Math.max(1, Math.abs(x), Math.abs(y),
+    Math.abs(upper.x), Math.abs(upper.y), upper.w, upper.d,
+    Math.abs(lower.x), Math.abs(lower.y), lower.w, lower.d);
+  for (const [nx, ny] of axes) {
+    const radius = (Math.abs(nx) * (zone.right - zone.left) + Math.abs(ny) * (zone.top - zone.bottom)) / 2;
+    const top = (upper.x - x) * nx + (upper.y - y) * ny;
+    const bottom = (lower.x - x) * nx + (lower.y - y) * ny;
+    const topLimit = radius + projectedHalfWidth(upper, nx, ny) + tolerance;
+    const bottomLimit = radius + projectedHalfWidth(lower, nx, ny) + tolerance;
+    for (const sign of [-1, 1]) {
+      const a = sign * top - topLimit;
+      const b = sign * bottom - bottomLimit;
+      if (a > 0 && b > 0) return false;
+      if (a > 0) first = Math.max(first, a / (a - b));
+      if (b > 0) last = Math.min(last, a / (a - b));
+      if (first > last) return false;
+    }
+  }
+  return true;
 }
 
 // If a segment from A to B crosses the ROI at fraction t, then
@@ -312,7 +347,7 @@ function integratePair(upper, lower, zones) {
     if (!unique.has(key)) unique.set(key, {...zone, indices: []});
     unique.get(key).indices.push(index);
   }
-  const active = [...unique.values()];
+  const active = [...unique.values()].filter(zone => reachesZone(upper, lower, zone));
   const byZone = Array(zones.length).fill(0);
   const errors = Array(zones.length).fill(0);
   let union = 0;

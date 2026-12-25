@@ -89,6 +89,7 @@ The tests cover registered CAD assemblies, finite-area numerical reference calcu
 - **v2.7.3** — Next pauses both displays. Replay a recent trace without adding it to the run. The imaging controls reject reversed angular limits. You can stop accumulation while keeping stored tracks. Regions placed at a fitted PoCA retain the original event and coordinates through edits and portable handover.
 - **v2.7.4** — The survey overlay groups the active fit, replay controls and region placement on phones. The new region receives focus and has a local Undo. Open the event ID for definitions and instructions. Field drawings show the revision and review state beside export, with dimension links to the readable sheet view.
 - **v2.7.5** — The survey scene names the selected detector pair. Imaging distinguishes a single reconstructed point from multiple points. Replaying a marked fit reopens its existing 50 mm region. Choose Duplicate in Layout to make a copy. Labels for regions with identical names include their zone numbers. The sheet links directly to review, and file errors appear beside Open plan.
+- **v2.8.0-alpha.1** — Batch and display use the same scattering transport. Fits below the 0.001 mrad parallelism threshold retain direction and line distance. The instrument lists excluded fits separately and uses only localised points for imaging and ROI placement. The exposure solver distinguishes a geometrically impossible crossing from an unresolved estimate.
 
 ### Browser acceptance
 

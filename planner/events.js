@@ -225,6 +225,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
       return 'Straight rays have no PoCA. Use Add object in Layout to place a region manually.';
     }
     if (!event?.reconstructed) return 'No track fit. Select Next to try another event.';
+    if (!event.poca) return 'Parallel tracks have no unique PoCA. Select Next or place a region in Layout.';
     const point = event.poca;
     if (!Array.isArray(point) || point.length !== 3 ||
         !point.every(v => Number.isFinite(v) && Math.abs(v) <= LIMITS.coordinate)) {
@@ -296,7 +297,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
       } else {
         readout(values, 'Fitted scattering angle', angle);
         readout(values, 'Simulated momentum', Number.isFinite(event.momentumGeV) ? momentum.format(event.momentumGeV) + ' GeV/c' : 'Unavailable');
-        readout(values, 'PoCA (x, y, z)', event.poca ? coords(event.poca) + ' mm' : 'No track fit');
+        readout(values, 'PoCA (x, y, z)', event.poca ? coords(event.poca) + ' mm' : event.reconstructed ? 'No unique point' : 'No track fit');
         readout(values, event.hitLabel || 'Fibre hit positions', String(event.hits.length));
         readout(values, 'Source trials', String(event.tries));
       }

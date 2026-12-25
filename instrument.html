@@ -343,9 +343,9 @@ function stGrow(need) {
   ST.cap = nc; return true;
 }
 const RING = 20000;
-const S = { gen: 0, trig: 0, acc: 0, stop: 0, out: 0, fail: 0, elig: 0, match: 0, lElig: 0, lMatch: 0, res: new Float32Array(RING), nres: 0, dth: new Float32Array(RING), ndth: 0,
+const S = { gen: 0, trig: 0, acc: 0, directionOnly: 0, stop: 0, out: 0, fail: 0, elig: 0, match: 0, lElig: 0, lMatch: 0, res: new Float32Array(RING), nres: 0, dth: new Float32Array(RING), ndth: 0,
   cellE: new Float64Array(25), cellM: new Float64Array(25) };
-function resetStats() { Object.assign(S, { gen: 0, trig: 0, acc: 0, stop: 0, out: 0, fail: 0, elig: 0, match: 0, lElig: 0, lMatch: 0, nres: 0, ndth: 0 }); S.cellE.fill(0); S.cellM.fill(0); ST.n = 0; }
+function resetStats() { Object.assign(S, { gen: 0, trig: 0, acc: 0, directionOnly: 0, stop: 0, out: 0, fail: 0, elig: 0, match: 0, lElig: 0, lMatch: 0, nres: 0, ndth: 0 }); S.cellE.fill(0); S.cellM.fill(0); ST.n = 0; }
 
 function account(ev) {
   S.gen++;
@@ -369,6 +369,12 @@ function account(ev) {
   if (ev.ok) {
     S.acc++;
     S.dth[S.ndth++ % RING] = ev.thx - ev.thxT; S.dth[S.ndth++ % RING] = ev.thy - ev.thyT;
+    // Keep the angular sample but never add an arbitrary depth to the image.
+    if (!ev.poca) {
+      S.directionOnly++;
+      IMG.dirty = true;
+      return;
+    }
     if (stGrow(ST.n + 1)) { const i = ST.n++;
       ST.px[i] = ev.poca.x; ST.py[i] = ev.poca.y; ST.pz[i] = ev.poca.z; ST.th[i] = ev.th; ST.p[i] = ev.pObj; ST.dca[i] = ev.poca.dca;
       const f = ev.fit; ST.a1x[i] = f[0][0].a; ST.b1x[i] = f[0][0].b; ST.a1y[i] = f[0][1].a; ST.b1y[i] = f[0][1].b; ST.a2x[i] = f[1][0].a; ST.b2x[i] = f[1][0].b; ST.a2y[i] = f[1][1].a; ST.b2y[i] = f[1][1].b;
@@ -595,6 +601,7 @@ function drawImages() {
   const u = P.est === 'count' ? 'PoCA/voxel' : P.est === 'path' ? 'mrad²/cm' : 'mrad²';
   $('cLo').textContent = 'Colour scale'; $('cHi').textContent = `Plan ${ra} · Section ${rb} ${u}`;
   $('imgTag').textContent = `${nf(IMG.n)} PoCA ${IMG.n === 1 ? 'point' : 'points'} · ${IMG.nx} × ${IMG.ny} × ${IMG.nz} grid · ${P.vox} mm voxels · ${P.slab * P.vox} mm slice`;
+  if (S.directionOnly) $('imgTag').textContent += ` · Parallel fits excluded: ${nf(S.directionOnly)}`;
 }
 
 /* ---------------- UI: tuning drawer ---------------- */
@@ -831,7 +838,7 @@ function subline() {
 function showEvent(ev, seed, tries, replay) {
   displayEventId($('evn'), pair, {seed,tries});
   const b = $('badge'); b.classList.toggle('miss', !ev.ok);
-  const outcome = ev.ok ? 'Track reconstructed' : ev.why;
+  const outcome = ev.ok ? (ev.poca ? 'Track reconstructed' : 'Parallel tracks · No unique PoCA') : ev.why;
   $('badgeTxt').textContent = replay ? 'Replay · ' + outcome : outcome;
   const nfib = ev.fired.reduce((a, [, f]) => a + f.size, 0), ncl = ev.clu.reduce((a, c) => a + (c ? c.length : 0), 0);
   const nTop = G.layers.filter(L => L.trk === 0 && ev.clu[L.id] && ev.clu[L.id].length).length, nBot = G.layers.filter(L => L.trk === 1 && ev.clu[L.id] && ev.clu[L.id].length).length;
@@ -840,9 +847,9 @@ function showEvent(ev, seed, tries, replay) {
     ['Zenith / azimuth', '°', '', `${nf(Math.acos(ev.cosT) * 57.2958, 1)} · ${nf(ev.phi * 57.2958 % 360, 0)}`],
     ['Scattering angle', 'mrad', ev.ok ? nf(ev.th, 2) : '–', ev.trig ? nf(ev.thT, 2) : '–'],
     ['θx / θy', 'mrad', ev.ok ? `${nf(ev.thx, 1)} · ${nf(ev.thy, 1)}` : '–', ev.trig ? `${nf(ev.thxT, 1)} · ${nf(ev.thyT, 1)}` : '–'],
-    ['PoCA x / y', 'mm', ev.ok ? `${nf(ev.poca.x)} · ${nf(ev.poca.y)}` : '–', ev.trueC ? `${nf(ev.trueC[0])} · ${nf(ev.trueC[1])}` : '–'],
-    ['PoCA z', 'mm', ev.ok ? nf(ev.poca.z) : '–', ev.trueC ? nf(ev.trueC[2]) : '–'],
-    ['Closest approach', 'mm', ev.ok ? nf(ev.poca.dca,1) : '–', ''],
+    ['PoCA x / y', 'mm', ev.poca ? `${nf(ev.poca.x)} · ${nf(ev.poca.y)}` : '–', ev.trueC ? `${nf(ev.trueC[0])} · ${nf(ev.trueC[1])}` : '–'],
+    ['PoCA z', 'mm', ev.poca ? nf(ev.poca.z) : '–', ev.trueC ? nf(ev.trueC[2]) : '–'],
+    ['Closest approach', 'mm', ev.ok ? nf(ev.dca,1) : '–', ''],
     ['Path in concrete / steel / void', 'mm', '', `${nf(ev.len[0])} · ${nf(ev.len[1])} · ${nf(ev.len[2])}`],
     ['Energy loss', 'MeV', '', nf(ev.dE, 0)],
     ['Fibres / clusters', '', `${nfib} · ${ncl}`, ''],
@@ -892,7 +899,7 @@ function updateKpi() {
   for (let i = 0; i < 25; i++) { if (S.cellE[i] < 200) { ok = false; break; } const e = S.cellM[i] / S.cellE[i]; mn = Math.min(mn, e); mx = Math.max(mx, e); }
   const uni = ok ? (mx - mn) / ((mx + mn) / 2) : NaN;
   $('k_uni').innerHTML = isFinite(uni) ? `${nf(uni * 100, 1)}%${chip(uni < 0.05)}` : '<span style="font-size:12px;color:var(--dim)">Collecting samples</span>';
-  $('nev').textContent = `${nf(S.acc)} tracks · ${nf(S.gen)} μ`;
+  $('nev').textContent = `${nf(S.acc)} ${S.acc === 1 ? 'track' : 'tracks'} · ${nf(S.gen)} μ`;
   const area = P.detX * P.detY / 100, T = S.gen / (SIM.FLUX.phi * area);
   $('k_exp').textContent = T < 120 ? `${nf(T, 0)} s` : T < 7200 ? `${nf(T / 60, 1)} min` : `${nf(T / 3600, 1)} h`;
   $('k_acc').textContent = S.gen ? `${nf(100 * S.acc / S.gen, 1)}%` : '–';
@@ -1406,8 +1413,9 @@ function drawEvent(ev, animate) {
     const f = ev.fit, zt = G.zGen, zb = G.zBot, o = G.obj;
     const seg = [];
     const L1 = (z) => V3(f[0][0].a + f[0][0].b * z, f[0][1].a + f[0][1].b * z, z), L2 = (z) => V3(f[1][0].a + f[1][0].b * z, f[1][1].a + f[1][1].b * z, z);
-    const zp = clamp(ev.poca.z, zb, zt);
-    for (const [A, B] of [[L1(zt), L1(zp)], [L2(zp), L2(zb)]]) seg.push(A.x, A.y, A.z, B.x, B.y, B.z);
+    // For parallel tracks draw both fitted directions without a vertex.
+    const zp = ev.poca && clamp(ev.poca.z, zb, zt);
+    for (const [A, B] of [[L1(zt), L1(zp ?? zb)], [L2(zp ?? zt), L2(zb)]]) seg.push(A.x, A.y, A.z, B.x, B.y, B.z);
     reco = new THREE.Group();
     reco.add(fatLines(seg, 0x6E8BFF, 4.5, 0.9));
     // space points at each superlayer mid-plane from the fit
@@ -1415,12 +1423,14 @@ function drawEvent(ev, animate) {
     for (const sl of G.sls) { const v = sl.trk === 0 ? L1(sl.mid) : L2(sl.mid); sp.push(v.x, v.y, v.z); }
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
     reco.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xFFB547, size: 7, sizeAttenuation: false, depthWrite: false })));
-    const pm = new THREE.Mesh(new THREE.SphereGeometry(Math.max(5, IMG.v * 0.6), 18, 12), new THREE.MeshBasicMaterial({ color: 0xFFB547, toneMapped: false }));
-    pm.position.copy(V3(ev.poca.x, ev.poca.y, ev.poca.z)); reco.add(pm);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(14, 16, 40), new THREE.MeshBasicMaterial({ color: 0xFFB547, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
-    ring.position.copy(pm.position); ring.rotation.x = -Math.PI / 2; reco.add(ring); reco.userData.ring = ring;
-    const gs = new THREE.Sprite(new THREE.SpriteMaterial({ map: textures().glow, color: 0xFFB547, blending: THREE.AdditiveBlending, depthTest: false, transparent: true, toneMapped: false }));
-    gs.scale.set(90, 90, 1); gs.position.copy(pm.position); gs.renderOrder = 8; reco.add(gs);
+    if (ev.poca) {
+      const pm = new THREE.Mesh(new THREE.SphereGeometry(Math.max(5, IMG.v * 0.6), 18, 12), new THREE.MeshBasicMaterial({ color: 0xFFB547, toneMapped: false }));
+      pm.position.copy(V3(ev.poca.x, ev.poca.y, ev.poca.z)); reco.add(pm);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(14, 16, 40), new THREE.MeshBasicMaterial({ color: 0xFFB547, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
+      ring.position.copy(pm.position); ring.rotation.x = -Math.PI / 2; reco.add(ring); reco.userData.ring = ring;
+      const gs = new THREE.Sprite(new THREE.SpriteMaterial({ map: textures().glow, color: 0xFFB547, blending: THREE.AdditiveBlending, depthTest: false, transparent: true, toneMapped: false }));
+      gs.scale.set(90, 90, 1); gs.position.copy(pm.position); gs.renderOrder = 8; reco.add(gs);
+    }
     grp.evt.add(reco);
   }
   const zTop = G.zGen, zBot = G.zBot;
@@ -1432,7 +1442,7 @@ function drawEvent(ev, animate) {
 }
 const panOf = (x) => clamp(x / Math.max(300, P.detX * 0.6), -1, 1);
 function finishAnim() { if (!anim) return; anim.truth.geometry.instanceCount = Infinity;
-  if (anim.sfx && !anim.done) { const ev = anim.ev; if (ev.ok) SFX.poca(ev.th, panOf(ev.poca.x)); else SFX.fail(); }
+  if (anim.sfx && !anim.done) { const ev = anim.ev; if (ev.poca) SFX.poca(ev.th, panOf(ev.poca.x)); else if (!ev.ok) SFX.fail(); }
   if (anim.fib) anim.fib.geometry.instanceCount = Infinity; if (anim.hits) anim.hits.geometry.setDrawRange(0, Infinity);
   if (anim.reco) anim.reco.visible = true; anim.done = true; }
 function stepAnim(now) {
@@ -1529,7 +1539,7 @@ function updateLabels() {
 }
 function setPocaLabel(ev) {
   if (!pocaLbl) return;
-  if (ev.ok) { pocaLbl.hidden = false; pocaLbl.textContent = `PoCA · θ ${nf(ev.th, 1)} mrad`; pocaLbl._p = V3(ev.poca.x, ev.poca.y, ev.poca.z + 26); } else pocaLbl.hidden = true;
+  if (ev.poca) { pocaLbl.hidden = false; pocaLbl.textContent = `PoCA · θ ${nf(ev.th, 1)} mrad`; pocaLbl._p = V3(ev.poca.x, ev.poca.y, ev.poca.z + 26); } else pocaLbl.hidden = true;
 }
 let hlBox = null, hlT0 = 0;
 function selectPart(n, fly = true) {

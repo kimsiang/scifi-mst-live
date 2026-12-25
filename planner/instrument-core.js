@@ -242,13 +242,30 @@ export const SIM = (() => {
     return best;
   }
 
-  function poca(p1, d1, p2, d2) {
+  function cross(u, v) {
+    return [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+  }
+  function closestApproach(p1, d1, p2, d2) {
     const w0 = [p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]];
-    const a = dot(d1, d1), b = dot(d1, d2), c = dot(d2, d2), d = dot(d1, w0), e = dot(d2, w0);
+    const normal = cross(d1, d2);
+    const sine = Math.hypot(...normal);
+    const b = dot(d1, d2);
+    const th = Math.atan2(sine, b) * 1000;
+    // Keep direction and separation for fits below the 0.001 mrad localisation
+    // threshold. Parallel lines have infinitely many closest point pairs.
+    if (sine < 1e-6) {
+      const dca = sine < 1e-12
+        ? Math.hypot(...cross(w0, d1))
+        : Math.abs(dot(w0, normal)) / sine;
+      return { th, dca, poca: null };
+    }
+    const a = dot(d1, d1), c = dot(d2, d2), d = dot(d1, w0), e = dot(d2, w0);
     const den = a * c - b * b;
-    let s, t; if (den < 1e-14) { s = 0; t = 0; } else { s = (b * e - c * d) / den; t = (a * e - b * d) / den; }
+    const s = (b * e - c * d) / den, t = (a * e - b * d) / den;
     const q1 = [p1[0] + s * d1[0], p1[1] + s * d1[1], p1[2] + s * d1[2]], q2 = [p2[0] + t * d2[0], p2[1] + t * d2[1], p2[2] + t * d2[2]];
-    return { x: (q1[0] + q2[0]) / 2, y: (q1[1] + q2[1]) / 2, z: (q1[2] + q2[2]) / 2, dca: Math.hypot(q1[0] - q2[0], q1[1] - q2[1], q1[2] - q2[2]) };
+    const dca = Math.hypot(q1[0] - q2[0], q1[1] - q2[1], q1[2] - q2[2]);
+    const poca = { x: (q1[0] + q2[0]) / 2, y: (q1[1] + q2[1]) / 2, z: (q1[2] + q2[2]) / 2, dca };
+    return { th, dca, poca };
   }
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const unit = (v) => { const m = Math.hypot(v[0], v[1], v[2]); return [v[0] / m, v[1] / m, v[2] / m]; };
@@ -261,9 +278,8 @@ export const SIM = (() => {
     const sT = Math.sqrt(1 - mu.c * mu.c), phi = 2 * Math.PI * rnd();
     const d = [sT * Math.cos(phi), sT * Math.sin(phi), -mu.c];
     const pos = [(rnd() - 0.5) * P.detX, (rnd() - 0.5) * P.detY, G.zGen];
-    if (!keepDisplay) { const t = (G.zBot - G.zGen) / d[2];
-      if (Math.abs(pos[0] + t * d[0]) > G.det.HX + 40 || Math.abs(pos[1] + t * d[1]) > G.det.HY + 40)
-        return { why: 'outside acceptance', quick: true, ok: false }; }
+    // A muon can scatter back into the lower arm. Only path recording differs
+    // between display and batch so both consume the same random sequence.
     const ev = { E0: E, p0: p, cosT: mu.c, phi, ok: false, why: '', cross: new Array(G.layers.length), fired: [],
       clu: new Array(G.layers.length), path: keepDisplay ? [pos.slice()] : null, len: [0, 0, 0], dE: 0, pObj: p };
     const moveZ = (z) => { const t = (z - pos[2]) / d[2]; pos[0] += t * d[0]; pos[1] += t * d[1]; pos[2] = z; };
@@ -336,12 +352,10 @@ export const SIM = (() => {
     ev.fit = fits;
     const p1 = [fits[0][0].a, fits[0][1].a, 0], d1 = unit([fits[0][0].b, fits[0][1].b, 1]);
     const p2 = [fits[1][0].a, fits[1][1].a, 0], d2 = unit([fits[1][0].b, fits[1][1].b, 1]);
-    ev.th = Math.acos(Math.min(1, dot(d1, d2))) * 1000;
+    Object.assign(ev, closestApproach(p1, d1, p2, d2));
     ev.thx = (Math.atan(fits[1][0].b) - Math.atan(fits[0][0].b)) * 1000;
     ev.thy = (Math.atan(fits[1][1].b) - Math.atan(fits[0][1].b)) * 1000;
-    const pc = poca(p1, d1, p2, d2);
-    if (ev.th < 1e-3) { pc.x = p1[0]; pc.y = p1[1]; pc.z = 0; }
-    ev.poca = pc; ev.ok = true; ev.why = 'ok';
+    ev.ok = true; ev.why = 'ok';
     return ev;
   }
 

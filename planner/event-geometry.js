@@ -1,5 +1,5 @@
 // World coordinates in mm; both panel midplanes are horizontal and +Z is up.
-import { insidePanel, panelGeometry } from './physics.js';
+import { insidePanel, panelGeometry, projectedHalfWidth } from './physics.js';
 
 const MAX_TRIALS = 4096;
 
@@ -18,11 +18,6 @@ function pointOnPanel(panel, random) {
   const u = (random() - 0.5) * panel.w;
   const v = (random() - 0.5) * panel.d;
   return [panel.x + u * panel.c - v * panel.s, panel.y + u * panel.s + v * panel.c, panel.z];
-}
-
-function projectedHalfWidth(panel, nx, ny) {
-  return 0.5 * (panel.w * Math.abs(nx * panel.c + ny * panel.s)
-    + panel.d * Math.abs(-nx * panel.s + ny * panel.c));
 }
 
 // Any projected gap bounds the horizontal distance from below. Four rectangle axes

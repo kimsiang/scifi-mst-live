@@ -120,3 +120,18 @@ test('fibre pitch thumb, minimum and output all follow the clamped model value',
   assert.equal(fields.p_pitch.min, 0.5);
   assert.equal(P.pitch, 1.75);
 });
+
+test('direction-only fits contribute to tracking and stay out of the voxel and point buffers', () => {
+  const G = SIM.build(DEF);
+  const tracker = runInNewContext(
+    section('const CAP =', '/* ---------------- scattering-density image') +
+      '\n({S, ST, account, resetStats})',
+    {P:DEF, G, IMG:{dirty:false}, clamp:(x,lo,hi)=>Math.max(lo,Math.min(hi,x))}
+  );
+  tracker.account(SIM.withSeed(1726, () => SIM.simulate(G, false)));
+  assert.equal(tracker.S.acc, 1);
+  assert.equal(tracker.S.directionOnly, 1);
+  assert.equal(tracker.ST.n, 0);
+  tracker.resetStats();
+  assert.equal(tracker.S.directionOnly, 0);
+});
