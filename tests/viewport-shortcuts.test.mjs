@@ -170,7 +170,7 @@ test('graphics loss freezes a queued frame and preserves the batch until the por
   const graphics = {getContext:()=>({isContextLost:()=>true}),dispose() {}};
   let painted;
   Object.assign(scope, {
-    ready3d:true, canRun:()=>true, frame:1, renderer:graphics, controls:graphics,
+    ready3d:true, changedSetup:false, canRun:()=>true, frame:1, renderer:graphics, controls:graphics,
     anim:{}, camAnim:{}, curCam:'iso', tab:'det', lastShown:{seed:20261001},
     startFallback(callback) {painted = callback;},
     bindShortcuts() {}, fitCamera() {}

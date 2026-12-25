@@ -50,6 +50,12 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
     active = false;
     updateControls();
   }
+  function discardEdits() {
+    if (!current || current.applyStage || !pending()) return false;
+    current.frame.discardSurveyEdits();
+    refreshDirty(false);
+    return true;
+  }
   function show(context) {
     // A synchronous survey redraw can occur inside onApply. Rekey only once
     // that call succeeds, whether or not the instrument is currently visible.
@@ -175,5 +181,5 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
       updateControls();
     }
   });
-  return {show,hide,pending,discard};
+  return {show,hide,pending,discard,discardEdits};
 }

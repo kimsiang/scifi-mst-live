@@ -71,6 +71,8 @@ class Workspace(unittest.TestCase):
         expect(page.locator("#edited-setup")).to_be_visible()
         expect(page.locator("[data-act=svg]")).to_be_disabled()
         page.click("#apply-live-setup")
+        expect(page.locator("#comparison-reset")).to_contain_text("starts a new run")
+        page.click("#comparison-apply")
         expect(page.locator("#edited-setup")).to_be_hidden()
 
         page.click("#exposure-tab")
@@ -631,6 +633,102 @@ class Workspace(unittest.TestCase):
         expect(page.locator(".edi-object[aria-pressed=true]")).to_be_focused()
         page.keyboard.press("Control+z")
         expect(page.locator("#panel-count")).to_have_text("3")
+
+    def test_geometry_preview_keeps_accumulated_run(self):
+        page = self.workspace()
+        frame = page.frame_locator("#live-frame")
+        expect(frame.locator("#play")).to_have_text("Play")
+        frame.locator("[data-cam=side]").click()
+        frame.locator("#burst").click()
+        expect(frame.locator("#burst-status")).to_contain_text("Batch complete", timeout=90000)
+        frame.locator("#step").click()
+        expect(frame.locator("#nev")).to_contain_text("5,002 tracks")
+        expect(frame.locator("#evn")).to_contain_text("S2674696762 · T32")
+        expect(frame.locator("#log button")).to_have_count(2)
+
+        def run_state():
+            return frame.locator("body").evaluate("""body => {
+                const read = id => body.querySelector(id).textContent;
+                return {
+                    totals: read('#nev'), image: read('#imgTag'), event: read('#evn'),
+                    camera: body.querySelector('[data-cam][aria-pressed=true]').dataset.cam,
+                    history: [...body.querySelectorAll('#log button')].map(item => item.dataset.eventId)
+                };
+            }""")
+
+        def slice_pixels():
+            return frame.locator("#imgp canvas").evaluate_all("nodes => nodes.map(cv => cv.toDataURL())")
+
+        original = run_state()
+        pixels = slice_pixels()
+        self.assertEqual(original["camera"], "side")
+        self.assertEqual(len(pixels), 2)
+        frame.locator(".tune summary").first.click()
+        width = frame.locator("#n_detX")
+        width.fill("510")
+        width.press("Enter")
+        expect(page.locator("#edited-setup")).to_contain_text("500 → 510 mm")
+        expect(frame.locator("#step")).to_be_disabled()
+        page.click("#review-setup")
+        expect(page.locator("#comparison-changes")).to_contain_text("510 mm")
+        page.click("#comparison-back")
+        page.click("#discard-setup")
+        expect(page.locator("#edited-setup")).to_be_hidden()
+        expect(frame.locator("#play")).to_have_text("Play")
+        expect(frame.locator("#evn")).to_have_text(original["event"])
+        self.assertEqual(run_state(), original)
+        self.assertTrue(slice_pixels() == pixels, "Discard changed the reconstructed slices")
+
+        frame.locator(".tune summary").first.click()
+        expect(width).to_have_value("500")
+        frame.locator("#p_detX").press("ArrowRight")
+        page.click("#apply-live-setup")
+        warning = page.locator("#comparison-reset")
+        expect(warning).to_contain_text("5,002 tracks")
+        expect(warning).to_contain_text(original["totals"].split()[-2] + " trials")
+        expect(warning).to_contain_text(original["image"].split()[0] + " image points")
+        page.click("#comparison-back")
+        self.assertEqual(run_state(), original)
+        self.assertTrue(slice_pixels() == pixels, "Cancelled review changed the reconstructed slices")
+        page.click("#apply-live-setup")
+        page.click("#comparison-apply")
+        expect(page.locator("#edited-setup")).to_be_hidden()
+        expect(frame.locator("#nev")).to_contain_text(re.compile(r"^[01] tracks? ·"))
+        expect(frame.locator("#imgTag")).to_contain_text("26 × 25")
+        expect(page.locator("#undo-last")).to_have_text("Undo instrument setup")
+
+    def test_edit_during_active_batch_retains_partial_counts(self):
+        page = self.workspace()
+        frame = page.frame_locator("#live-frame")
+        expect(frame.locator("#play")).to_have_text("Play")
+        frame.locator(".tune summary").first.click()
+        burst = frame.locator("#burst")
+        burst.click()
+        expect(frame.locator("#burst-progress")).to_contain_text(re.compile(r"^[1-9]"))
+        frame.locator("#p_detX").press("ArrowRight")
+        expect(page.locator("#edited-setup")).to_contain_text("500 → 510 mm")
+        expect(burst).to_contain_text("Accumulate")
+        expect(burst).to_be_disabled()
+        expect(frame.locator("#play")).to_have_text("Play")
+        totals = frame.locator("#nev")
+        expect(totals).to_contain_text(re.compile(r"^[1-9][\d,]* tracks ·"))
+        kept = totals.text_content()
+        kept_tracks = int(kept.split()[0].replace(",", ""))
+        self.assertTrue(1 < kept_tracks < 5001)
+        page.click("#discard-setup")
+        expect(page.locator("#edited-setup")).to_be_hidden()
+        expect(totals).to_have_text(kept)
+        burst.click()
+        expect(frame.locator("#burst-progress")).to_contain_text(re.compile(r"^[1-9]"))
+        burst.click()
+        expect(frame.locator("#burst-status")).to_contain_text("Batch stopped")
+        expect(totals).not_to_have_text(kept)
+        stopped = totals.text_content()
+        self.assertGreater(int(stopped.split()[0].replace(",", "")), kept_tracks)
+        frame.locator(".tune summary").first.click()
+        frame.locator("#p_detX").press("ArrowRight")
+        page.click("#discard-setup")
+        expect(totals).to_have_text(stopped)
 
 
 if __name__ == "__main__":

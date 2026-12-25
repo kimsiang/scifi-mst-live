@@ -16,6 +16,7 @@ const controller = [
   'const {P, ST, G, performance, Math} = fixture;',
   section('const IMG =', 'function scoreSC('),
   section('function syncVoxelControl(', 'function renderBudget('),
+  section('function controlParams(', 'function numericControl('),
   section('function setParam(', 'function applyPreset('),
   '({IMG, setParam, imgReset, imgAdd, gridSize, showGridBudget})'
 ].join('\n');
@@ -29,6 +30,7 @@ function fixture(tracks = 0) {
   const ST = {n:tracks, th: new Float32Array(tracks + 1).fill(3), px:zero, py:zero, pz:zero, dca:zero};
   let now = 0;
   const scope = {
+    primary:false, draft:P,
     fixture:{P, G, ST, Math, performance:{now:()=> now += 2}},
     KIND:{vox:'img', thMin:'img', pitch:'geo', fibD:'geo'},
     $:id => fields[id] ??= {},

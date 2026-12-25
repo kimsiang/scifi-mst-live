@@ -248,12 +248,24 @@ if (embedded && options.has('parameters')) {
   }
 }
 
-const physicalSnapshot = () => JSON.stringify(physicalParameters(P, {live:true}));
+// Keep the applied simulation and its typed arrays untouched while editing geometry.
+const draft = primary ? physicalParameters(P, {live:true}) : P;
+const physicalSnapshot = (values = P) => JSON.stringify(physicalParameters(values, {live:true}));
+if (primary) $('tuneTag').textContent = 'Review geometry edits before applying. The detector shows the current run until you apply.';
 let appliedPhysical = primary ? physicalSnapshot() : null;
 let requestedPhysical = null, changedSetup = false;
 function reportSetupChange(applied = false) {
   if (!primary) return;
-  const changed = physicalSnapshot() !== appliedPhysical;
+  const changed = physicalSnapshot(draft) !== appliedPhysical;
+  if (changed !== changedSetup) {
+    if (changed) {
+      if (burst) finishBurst('Batch stopped for review. Tracks kept.');
+      setPlaying(false);
+    }
+    for (const id of ['play', 'step', 'burst', 'reset']) $(id).disabled = changed;
+    $('log').inert = changed;
+    $('run-status').textContent = changed ? 'Run paused for review' : 'Playback paused';
+  }
   if (applied || changed || changedSetup) {
     changedSetup = changed;
     parent.postMessage({type:'scifi:live-dirty', dirty:changed, applied}, location.origin);
@@ -640,6 +652,9 @@ function drawImages() {
 let tab = 'det';
 try { const t = localStorage.getItem('scifi-mst-tab'); if (t && SCHEMA[t]) tab = t; } catch (e) {}
 const fmtVal = (c, v) => (c.opts ? (c.opts.find(o => String(o[0]) === String(v)) || [0, v])[1] : nf(+v, c.d || 0));
+function controlParams(key) {
+  return KIND[key] === 'geo' ? draft : P;
+}
 function numericControl(row, c) {
   const key = c.k;
   const slider = document.createElement('input');
@@ -665,10 +680,10 @@ function numericControl(row, c) {
   if (key === 'vox') descriptions.push('grid-budget');
   if (key === 'thMin' || key === 'thMax') descriptions.push('angle-feedback');
   for (const control of [slider, exact]) {
-    control.min = key === 'pitch' ? P.fibD : c.min;
+    control.min = key === 'pitch' ? draft.fibD : c.min;
     control.max = c.max;
     control.step = c.step;
-    control.value = P[key];
+    control.value = controlParams(key)[key];
     control.setAttribute('aria-describedby', descriptions.join(' '));
   }
   row.append(entry, slider, feedback);
@@ -713,13 +728,13 @@ function numericControl(row, c) {
   // Permit partial numbers while typing. Only a committed field can restart a run.
   exact.oninput = () => {
     clearFeedback();
-    slider.value = exact.validity.valid ? exact.value : P[key];
+    slider.value = exact.validity.valid ? exact.value : controlParams(key)[key];
     if (key === 'vox') showGridBudget(+slider.value, true);
   };
   function commitNumber() {
     if (exact.validity.valid) return commit(exact.valueAsNumber);
     feedback.textContent = 'Enter ' + exact.min + ' to ' + exact.max + units +
-      ' in steps of ' + exact.step + '. Kept ' + P[key] + units + '.';
+      ' in steps of ' + exact.step + '. Kept ' + controlParams(key)[key] + units + '.';
     feedback.hidden = false;
     restore();
   }
@@ -771,8 +786,8 @@ function renderTab() {
     const lab = document.createElement('label'); lab.htmlFor = id; lab.textContent = c.l; row.appendChild(lab);
     if (c.opts) { const s = document.createElement('select'); s.id = id;
       for (const [v, t] of c.opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o); }
-      s.value = String(P[c.k]); s.onchange = () => setParam(c.k, typeof c.opts[0][0] === 'number' ? +s.value : s.value); row.appendChild(s); }
-    else if (c.tog) { const i = document.createElement('input'); i.type = 'checkbox'; i.className = 'tg'; i.id = id; i.checked = !!P[c.k];
+      s.value = String(controlParams(c.k)[c.k]); s.onchange = () => setParam(c.k, typeof c.opts[0][0] === 'number' ? +s.value : s.value); row.appendChild(s); }
+    else if (c.tog) { const i = document.createElement('input'); i.type = 'checkbox'; i.className = 'tg'; i.id = id; i.checked = !!controlParams(c.k)[c.k];
       i.onchange = () => setParam(c.k, i.checked ? 1 : 0); row.appendChild(i); }
     else numericControl(row, c);
     host.appendChild(row);
@@ -801,27 +816,29 @@ function syncNumericControl(key) {
   const slider = $('p_' + key);
   if (!slider) return;
   const exact = $('n_' + key);
-  if (key === 'pitch') slider.min = exact.min = P.fibD;
-  slider.value = exact.value = P[key];
+  if (key === 'pitch') slider.min = exact.min = draft.fibD;
+  slider.value = exact.value = controlParams(key)[key];
 }
 function renderBudget() {
-  const el = $('budget'); if (!el) return; const I = G.inv;
+  const el = $('budget'); if (!el) return;
+  const geometry = changedSetup ? SIM.build(draft) : G;
+  const I = geometry.inv;
   const rows = [['Fibre length', `${nf(I.km, 2)} km`], ['SiPM channels', nf(I.sipm)], ['Readout channels', nf(I.ch)], ['Readout boards (64 ch)', nf(I.boards)]];
-  el.innerHTML = `<div class="grp">Hardware inventory</div><div class="budget" style="grid-template-columns:1fr auto"><div class="h">item</div><div class="h r">needed</div>` +
+  el.innerHTML = `<div class="grp">${changedSetup ? 'Proposed hardware' : 'Hardware inventory'}</div><div class="budget" style="grid-template-columns:1fr auto"><div class="h">item</div><div class="h r">needed</div>` +
     rows.map(r => `<div class="k">${r[0]}</div><div class="r">${r[1]}</div>`).join('') +
-    `</div><div class="note">${nf(I.nf)} fibres in ${G.layers.length} layers, +10 cm routing tail each. SCD multiplexing sets channels = SiPM ÷ factor; 64 channels per board.</div>`;
+    `</div><div class="note">${nf(I.nf)} fibres in ${geometry.layers.length} layers, +10 cm routing tail each. SCD multiplexing sets channels = SiPM ÷ factor; 64 channels per board.</div>`;
 }
 let geoTimer = 0, geometryPending = false;
 function acceptSlabChange(key, value) {
-  const reason = slabGeometryError({...P, [key]:value});
+  const reason = slabGeometryError({...draft, [key]:value});
   const warning = $('geometry-error');
-  if (!reason && P[key] === value) return true;
+  if (!reason && controlParams(key)[key] === value) return true;
   warning.hidden = !reason;
   warning.textContent = reason;
   if (!reason) return true;
   const field = $('p_' + key);
   field.closest('.ctl').append(warning);
-  if (field.type === 'checkbox') field.checked = Boolean(P[key]);
+  if (field.type === 'checkbox') field.checked = Boolean(controlParams(key)[key]);
   else syncNumericControl(key);
   return false;
 }
@@ -831,11 +848,12 @@ function setParam(k, v, live) {
   // While dragging, keep simulation and display on the same applied settings.
   // The change event commits once, even for runs over 200,000 stored tracks.
   if (kind === 'img' && live) return;
-  if (k === 'pitch') v = Math.max(P.fibD, v);
-  if (P[k] === v) return;
-  P[k] = v;
+  if (k === 'pitch') v = Math.max(draft.fibD, v);
+  const params = controlParams(k);
+  if (params[k] === v) return;
+  params[k] = v;
   if (k === 'pitch' || k === 'fibD') {
-    P.pitch = Math.max(P.fibD, P.pitch);
+    draft.pitch = Math.max(draft.fibD, draft.pitch);
     syncNumericControl('pitch');
     const feedback = $('n_pitch-feedback');
     if (feedback) {
@@ -844,7 +862,11 @@ function setParam(k, v, live) {
     }
   }
   if (kind === 'geo') {
-    reportSetupChange();
+    if (primary) {
+      reportSetupChange();
+      renderBudget();
+      return;
+    }
     geometryPending = true;
     clearTimeout(geoTimer);
     geoTimer = setTimeout(() => {
@@ -861,9 +883,16 @@ function setParam(k, v, live) {
 function applyPreset(t, over) {
   $('geometry-error').hidden = true;
   const keys = SCHEMA[t].filter(c => c.k).map(c => c.k);
-  for (const k of keys) P[k] = k in over ? over[k] : DEF[k];
+  for (const k of keys) controlParams(k)[k] = k in over ? over[k] : DEF[k];
   reportSetupChange();
-  renderTab(); if (t === 'img') { imgReset(); ptsRebuild(); vox3dDirty = true; } else rebuildAll();
+  renderTab();
+  if (t === 'img') {
+    imgReset();
+    ptsRebuild();
+    vox3dDirty = true;
+  } else if (!primary) {
+    rebuildAll();
+  }
 }
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200); }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; try { localStorage.setItem('scifi-mst-tab', tab); } catch (e) {} renderTab(); });
@@ -879,14 +908,15 @@ document.querySelector('.tabs').addEventListener('keydown',event => {
   tabs[next].focus(); tabs[next].click();
 });
 
-function currentSetup(geometry = SIM.build(P)) {
+function currentSetup(geometry = SIM.build(P), parameters = P) {
   // Slider rebuilds are debounced. Explicit exports use the latest parameters;
   // event frames use the same completed geometry as the displayed raw event.
   const midplane = trk => {
     const planes = geometry.sls.filter(s => s.trk === trk);
     return planes.reduce((sum, s) => sum + s.mid, 0) / planes.length;
   };
-  return {parameters:{...P},detX:P.detX,detY:P.detY,objX:P.objX,objY:P.objY,objZ:P.objZ,
+  const {detX,detY,objX,objY,objZ} = parameters;
+  return {parameters:{...parameters},detX,detY,objX,objY,objZ,
     upperZ:midplane(0),lowerZ:midplane(1),panelThickness:geometry.slT,bars:geometry.bars,void:geometry.void};
 }
 if (embedded) {
@@ -895,8 +925,8 @@ if (embedded) {
     const message = event.data;
     if (message?.type === 'scifi:request-setup') {
       try {
-        const setup = currentSetup();
-        if (primary) requestedPhysical = physicalSnapshot();
+        const setup = currentSetup(SIM.build(draft), draft);
+        if (primary) requestedPhysical = physicalSnapshot(draft);
         parent.postMessage({type:'scifi:apply-setup', setup}, location.origin);
       } catch (error) {
         requestedPhysical = null;
@@ -905,9 +935,11 @@ if (embedded) {
     } else if (primary && message?.type === 'scifi:live-applied' && requestedPhysical !== null) {
       appliedPhysical = requestedPhysical;
       requestedPhysical = null;
+      Object.assign(P, JSON.parse(appliedPhysical));
       reportSetupChange(true);
-      if (!changedSetup && lastProjection?.physical === appliedPhysical) publishEvent();
-      // If a slider is still rebuilding, its first event will publish the new geometry.
+      lastShown = lastProjection = null;
+      warmupTrials = 0;
+      rebuildAll();
     } else if (primary && message?.type === 'scifi:live-active' && typeof message.active === 'boolean') {
       workspaceActive = message.active;
       syncActivity();
@@ -1106,8 +1138,8 @@ function recoverDetector(event) {
   anim = camAnim = null;
   const leavingParts = tab === 'parts';
   startFallback(() => {
-    status.textContent = 'WebGL interrupted. Portable view active. Use Play to resume.';
-    for (const button of transport) button.disabled = false;
+    status.textContent = 'WebGL interrupted. Portable view active.';
+    for (const button of transport) button.disabled = changedSetup;
     if (focused) shortcutCanvas.focus({preventScroll:true});
   });
   bindShortcuts();
@@ -1954,11 +1986,18 @@ function effectiveDefects(parameters) {
 // switches to the survey, even if its normal postMessage is still queued.
 if (primary && window.frameElement) {
   window.frameElement.readSurveyPending = () => changedSetup;
+  window.frameElement.readRunTotals = () => ({tracks:S.acc, trials:S.gen, points:IMG.n});
+  window.frameElement.discardSurveyEdits = () => {
+    Object.assign(draft, JSON.parse(appliedPhysical));
+    reportSetupChange();
+    renderTab();
+    document.querySelector('.tune').open = false;
+  };
   window.frameElement.readSurveyChanges = () => {
     if (!changedSetup) return [];
     const before = JSON.parse(appliedPhysical);
     const applied = effectiveDefects(before);
-    const edited = effectiveDefects(P);
+    const edited = effectiveDefects(draft);
     const changes = [];
     for (const group of ['det', 'obj', 'img']) {
       let section = '';
@@ -1967,8 +2006,8 @@ if (primary && window.frameElement) {
         const key = spec.k;
         if (!Object.hasOwn(before, key)) continue;
         const oldValue = applied[key] ?? before[key];
-        const newValue = edited[key] ?? P[key];
-        if (before[key] === P[key] && oldValue === newValue) continue;
+        const newValue = edited[key] ?? draft[key];
+        if (before[key] === draft[key] && oldValue === newValue) continue;
         const describe = value => {
           if (spec.tog) return value ? 'On' : 'Off';
           if (spec.opts) return fmtVal(spec, value);
@@ -1977,7 +2016,7 @@ if (primary && window.frameElement) {
         changes.push({
           key, group, section, label:spec.l, unit:spec.u || '',
           before:describe(oldValue), after:describe(newValue),
-          requested:P[key] === newValue ? null : P[key]
+          requested:draft[key] === newValue ? null : draft[key]
         });
       }
     }

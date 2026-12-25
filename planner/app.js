@@ -423,6 +423,12 @@ function showChanges() {
   const pair = events.currentPair;
   const names = [pair.upperId,pair.lowerId].map(id => itemFor(id)?.item.name || id);
   get('comparison-pair').textContent = names.join(' / ') + ' · Survey R' + plan.issue.revision;
+  const {tracks,trials,points} = get('live-frame').readRunTotals();
+  const count = (value, label) => value.toLocaleString('en-US') + ' ' + label + (value === 1 ? '' : 's');
+  get('comparison-reset').textContent = 'Applying starts a new run and clears the event history, ' +
+    count(tracks,'track') + ', ' + count(trials,'trial') + ' and ' + count(points,'image point') +
+    '. Choose Discard to keep this run.';
+  get('comparison-apply').textContent = 'Apply and start new run';
   const table = get('comparison-changes');
   table.replaceChildren();
   for (const change of currentChanges()) {
@@ -463,8 +469,7 @@ const live = createLiveDisplay({
   onError:text=>message(text,true),
   onChanges:describeChanges,
   beforeApply() {
-    const changes = currentChanges();
-    if (!comparison.open && (changes.length > 1 || changes.some(change => change.requested !== null))) {
+    if (!comparison.open) {
       showChanges();
       return false;
     }
@@ -490,9 +495,9 @@ const live = createLiveDisplay({
   }
 });
 get('discard-setup').onclick = () => {
-  live.discard();
+  if (!live.discardEdits()) return;
   syncDisplay();
-  message('Restored the applied survey settings.');
+  message('Restored the applied survey settings. Kept the current run.');
 };
 function chooseDisplay(mode) {
   preferredDisplay = mode;
