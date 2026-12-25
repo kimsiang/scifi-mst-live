@@ -77,7 +77,20 @@
         <div class="inspector-body">
           <div class="outcome badge" id="badge"><i aria-hidden="true"></i><span id="badgeTxt">Starting simulation</span></div>
           <div id="event-playback" class="event-playback">
-            <div class="event-id"><span>Event ID</span> <b><output id="evn" aria-live="off">—</output></b></div>
+            <details class="event-guide">
+              <summary class="event-id">
+                <span>Event ID<span class="sr"> guide to MC, PoCA and survey regions</span></span>
+                <b id="evn" role="status" aria-live="off">—</b>
+              </summary>
+              <dl>
+                <dt>Pair</dt><dd>U/L is the default upper and lower detector pair.</dd>
+                <dt>S / G</dt><dd>Random seed for fibre simulation (S) or geometric coincidence (G).</dd>
+                <dt>T</dt><dd>Trial number for that seed.</dd>
+                <dt>MC</dt><dd>Monte Carlo simulation provides the reference values.</dd>
+                <dt>PoCA</dt><dd>Point of closest approach between the incoming and outgoing track fits.</dd>
+              </dl>
+              <p>To mark a region of interest on a fitted track in the planner, choose <strong>Pause → Survey overlay → Add ROI at PoCA</strong>.</p>
+            </details>
             <div class="transport">
               <button class="btn primary" id="play" type="button" title="Toggle playback (Space)" aria-pressed="true">Pause</button>
               <button class="btn" id="step" type="button" title="Next event (N)">Next event</button>
@@ -194,13 +207,22 @@ const pair = primary ? {
   upperId:options.get('upperId') || DEFAULT_PAIR.upperId,
   lowerId:options.get('lowerId') || DEFAULT_PAIR.lowerId
 } : DEFAULT_PAIR;
-const narrow = matchMedia('(max-width: 720px)');
+// Short landscape screens have space for the inspector beside the detector.
+const narrow = matchMedia('(max-width: 610px), (max-width: 720px) and (min-height: 481px)');
+const compact = matchMedia(`(max-height: 480px), (max-width: 720px) and (max-height: ${embedded ? 560 : 720}px)`);
 function placePlayback() {
   const playback = $('event-playback');
-  if (narrow.matches) $('sub').before(playback);
-  else $('badge').after(playback);
+  $('app').classList.toggle('compact-playback', compact.matches);
+  const anchor = narrow.matches
+    ? document.querySelector(compact.matches ? '.assembly-head' : '.legend')
+    : $('badge');
+  if (anchor.nextElementSibling === playback) return;
+  const focused = playback.contains(document.activeElement) ? document.activeElement : null;
+  anchor.after(playback);
+  focused?.focus({preventScroll:true});
 }
 narrow.addEventListener('change',placePlayback);
+compact.addEventListener('change',placePlayback);
 placePlayback();
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 if (embedded && options.has('parameters')) {

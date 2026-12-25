@@ -212,7 +212,7 @@ function apply(next, selection = selectedId, options = {}) {
     selectedId = itemFor(selection) ? selection : null;
     activePick = null;
     autosave(options.replace ? null : previous);
-    message('Applied survey R' + issue.revision + ' · ' + issue.state);
+    message(options.localFeedback ? '' : 'Applied survey R' + issue.revision + ' · ' + issue.state);
     render();
     return true;
   } catch (error) {
@@ -371,9 +371,9 @@ const events = createEvents(get('events'),{
     const zone = {id,name:'PoCA ROI '+(plan.zones.filter(z=>z.kind==='roi').length+1),
       kind:'roi',x,y,z,w:50,d:50,h:50,
       provenance:captureFit(event,pair,events.describeInstrument().inspection,plan.issue)};
-    if (apply({...plan,zones:[...plan.zones,zone]},id)) {
+    if (apply({...plan,zones:[...plan.zones,zone]},id,{action:'ROI addition',localFeedback:true})) {
       showPage('layout');
-      message('Added a 50 mm cubic ROI at the fitted PoCA. You can edit its size and position.');
+      editor.confirmRegion();
     }
   }
 });
@@ -649,6 +649,7 @@ function showPage(next, recordNavigation = true) {
   get('events').hidden = next !== 'events';
   get('editor').hidden = next !== 'layout';
   get('selection-strip').hidden = next !== 'layout';
+  if (next !== 'layout') editor.clearRegionFeedback();
   get('workspace-inspector').setAttribute('aria-label',next === 'events' ? 'Event inspector' : 'Layout editor');
   get('scene-title').textContent = next === 'events' ? 'Event display' : 'Survey volume';
   get('layout-key').hidden = next !== 'layout';
@@ -701,6 +702,7 @@ function undo() {
   if (!history.length || !allowChange()) return;
   const last = history.at(-1);
   if (last.replace && !canReplace()) return;
+  const fromRegion = get('roi-added').contains(document.activeElement);
   const previous = plan.issue;
   history.pop();
   selectedId = last.selectedId;
@@ -710,8 +712,9 @@ function undo() {
   activePick = null;
   message('Restored ' + plan.name + ' · R' + plan.issue.revision + '.');
   render();
+  if (fromRegion) editor.focusObject();
 }
-get('undo').onclick = get('undo-last').onclick = undo;
+get('undo').onclick = get('undo-last').onclick = get('undo-roi').onclick = undo;
 document.addEventListener('keydown',e=>{
   if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'z') return;
   if (e.target.isContentEditable || e.target.closest('input,textarea,select')) return;

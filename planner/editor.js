@@ -93,6 +93,8 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
   host.replaceChildren(root);
 
   const strip = document.getElementById('selection-strip');
+  const added = document.getElementById('roi-added');
+  const addedStatus = document.getElementById('roi-added-status');
   const phone = window.matchMedia('(max-width: 800px)');
   const bar = el('div', 'edi-quick-bar');
   const summary = el('div', 'edi-quick-summary');
@@ -123,6 +125,24 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
     back.hidden = !mode;
     addButton.setAttribute('aria-expanded', String(!addMenu.hidden));
     importButton.setAttribute('aria-expanded', String(!importer.hidden));
+  }
+  function clearRegionFeedback() {
+    added.hidden = true;
+  }
+  form.addEventListener('input', clearRegionFeedback);
+  function confirmRegion() {
+    setPanel(null);
+    addedStatus.querySelector('strong').textContent = 'Added ' + locate()[1].name;
+    added.hidden = false;
+    addedStatus.focus({ preventScroll: true });
+    if (phone.matches) strip.scrollIntoView({ block: 'end' });
+    else added.scrollIntoView({ block: 'nearest' });
+  }
+  function focusObject() {
+    setPanel(null);
+    const current = objectButtons.get(selection);
+    if (phone.matches) focusInView(current ? edit : add);
+    else focusInView(current ?? addButton);
   }
   function openPanel(mode, target) {
     setPanel(mode);
@@ -237,11 +257,12 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
     importButton.classList.toggle('edi-choice', phone.matches);
     if (phone.matches) {
       addMenu.append(importButton);
+      bar.before(added);
       strip.append(addMenu, importer, form);
     } else {
       commands.append(importButton);
       library.before(addMenu, importer);
-      library.after(form);
+      library.after(added, form);
     }
     setPanel(null);
   }
@@ -308,7 +329,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
       library.scrollTop = scroll;
     }
     for (const [id, row] of objectButtons) row.setAttribute('aria-pressed', String(id === selection));
-    if (selection !== lastListSelection) {
+    if (selection !== lastListSelection && !host.hidden) {
       const row = objectButtons.get(selection);
       if (row) {
         row.parentElement.open = true;
@@ -463,6 +484,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
     if (linked.length) onMessage('Removed ' + obj.name + ' and linked dimensions (' + linked.length + ').');
   }
   function render(nextPlan, id) {
+    if (nextPlan !== plan || id !== selection) clearRegionFeedback();
     plan = nextPlan; selection = id;
     listObjects();
     const [group, selected] = locate();
@@ -474,7 +496,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
     } else if (group === 'measurements') {
       position.textContent = `Distance ${+lengthOf(selected).toFixed(2)} mm`;
     } else {
-      position.textContent = AXES.map(axis => `${axis.toUpperCase()} ${+selected[axis].toFixed(3)}`).join('   ') + ' mm';
+      position.textContent = AXES.map(axis => `${axis.toUpperCase()} ${+selected[axis].toFixed(3)}`).join('   ') + '\u00a0mm';
     }
     const key = selected ? `${group}:${selected.id}:${typeOf(group, selected)[0]}:${!!selected.panelIds}:${!!selected.provenance}` : '';
     if (key !== formKey) {
@@ -484,5 +506,6 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
     }
     if (selected) bindings.forEach(sync => sync(selected));
   }
-  return { render, restorePick, enterCoordinates, focusSelection: () => openPanel('edit') };
+  return { render, restorePick, enterCoordinates, confirmRegion, clearRegionFeedback, focusObject,
+    focusSelection: () => openPanel('edit') };
 }

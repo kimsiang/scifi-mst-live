@@ -47,8 +47,8 @@ class Workspace(unittest.TestCase):
     def workspace(self, route="/", width=1440, height=900):
         page = self.browser.new_page(
             viewport={"width": width, "height": height},
-            is_mobile=width < 800,
-            has_touch=width < 800,
+            is_mobile=width <= 844,
+            has_touch=width <= 844,
             reduced_motion="reduce",
         )
         self.addCleanup(page.close)
@@ -122,6 +122,11 @@ class Workspace(unittest.TestCase):
         efficiency = page.locator(".exp-input").nth(2)
         efficiency.fill("120")
         efficiency.press("Tab")
+        expect(efficiency).to_have_attribute("aria-invalid", "true")
+        error = page.locator(".exp-error:visible")
+        expect(error).to_have_count(1)
+        expect(error).to_have_attribute("id", efficiency.get_attribute("aria-describedby"))
+        expect(error).to_contain_text("100")
         page.click("#drawing-tab")
         expect(page.locator("[data-act=svg]")).to_be_disabled()
         page.click("#survey-trigger")
@@ -132,6 +137,7 @@ class Workspace(unittest.TestCase):
         expect(efficiency).to_have_value("120")
         page.get_by_text("Restore applied values").click()
         expect(efficiency).to_have_value("100")
+        expect(error).to_have_count(0)
         page.click("#drawing-tab")
         page.click(".fd-details summary")
         north = page.locator("[data-key=northDeg]")
@@ -191,6 +197,61 @@ class Workspace(unittest.TestCase):
             keys.append(issue["revisionId"])
         self.assertNotEqual(*keys)
 
+    def test_short_screen_playback(self):
+        for width, height in [(320, 568), (667, 375), (844, 390)]:
+            with self.subTest(width=width):
+                page = self.workspace(width=width, height=height)
+                step = page.frame_locator("#live-frame").locator("#step")
+                expect(step).to_be_visible()
+                bounds = step.bounding_box()
+                self.assertGreaterEqual(bounds["y"], 0)
+                self.assertLessEqual(bounds["y"] + bounds["height"], height)
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                page.close()
+
+    def test_fit_to_sheet_on_touch_screens(self):
+        for width, height in [(320, 568), (390, 844), (667, 375)]:
+            with self.subTest(width=width):
+                page = self.workspace(width=width, height=height)
+                frame = page.frame_locator("#live-frame")
+                guide = frame.locator(".event-guide summary")
+                guide.press("Enter")
+                expect(frame.locator(".event-guide dl")).to_contain_text("Monte Carlo")
+                expect(frame.locator(".event-guide p")).to_contain_text("Add ROI at PoCA")
+                guide.press("Enter")
+                frame.locator("#step").tap()
+                page.tap("#survey-mode")
+                mark = page.locator(".evt-mark")
+                expect(mark).to_be_in_viewport(ratio=1)
+                mark.tap()
+                added = page.locator("#roi-added-status")
+                expect(added).to_be_focused()
+                expect(added).to_contain_text("Added PoCA ROI")
+                undo = page.locator("#undo-roi")
+                expect(undo).to_be_in_viewport(ratio=1)
+                page.keyboard.press("Tab")
+                expect(undo).to_be_focused()
+                undo.press("Enter")
+                expect(added).to_be_hidden()
+                page.tap("#events-tab")
+                page.tap("#survey-mode")
+                page.locator(".evt-controls select").last.select_option("geometry")
+                expect(mark).to_be_visible()
+                expect(mark).to_be_disabled()
+                expect(page.locator("#roi-eligibility")).to_contain_text("Add object in Layout")
+                page.tap("#exposure-tab")
+                inspect = page.locator(".exp-inspect").first
+                expect(inspect).to_be_visible()
+                self.assertGreaterEqual(inspect.bounding_box()["height"], 44)
+                page.tap("#drawing-tab")
+                expect(page.locator(".fd-issue")).to_contain_text("DRAFT")
+                page.locator(".fd-dimension-list button").first.press("Enter")
+                expect(page.locator(".fd-sheet")).to_be_focused()
+                expect(page.locator(".fd-locator")).to_be_visible()
+                expect(page.locator("[data-zoom]")).to_have_value("labels")
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                page.close()
+
     def test_phone_navigation_and_event_identity(self):
         for width, height in [(320, 720), (390, 844)]:
             with self.subTest(width=width):
@@ -204,6 +265,12 @@ class Workspace(unittest.TestCase):
                 selected = frame.locator("#evn").inner_text()
                 page.click("#survey-mode")
                 expect(page.locator(".evt-number")).to_have_text(selected)
+                controls = page.locator("#event-transport")
+                expect(controls.locator(".evt-mobile-number")).to_have_text(selected)
+                expect(controls.locator(".evt-mobile-fit")).to_contain_text("18.9 mrad")
+                mark = controls.locator(".evt-mark")
+                expect(mark).to_be_enabled()
+                self.assertGreaterEqual(mark.bounding_box()["height"], 44)
                 page.click("#instrument-mode")
                 expect(frame.locator("#evn")).to_have_text(selected)
                 page.click("#layout-tab")

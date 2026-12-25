@@ -94,15 +94,31 @@
 }
 
 #selection-strip { display: none; }
+#roi-added {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px var(--panel-padding);
+  scroll-margin-block: min(385px, 42vh) min(185px, 33vh);
+  background: var(--success-bg);
+  border-top: 1px solid var(--success-line);
+  color: var(--success);
+  font-size: .875rem;
+}
+#roi-added-status strong { display: block; font-size: .94rem; }
+#undo-roi { min-height: 44px; color: var(--teal-strong); border-color: var(--teal); }
 @media (max-width: 800px) {
   #scene-page #pick-instruction span { flex-basis: 100%; }
   #selection-strip {
     display: block;
     margin-top: 8px;
+    scroll-margin-bottom: 12px;
     overflow: visible;
     border: 1px solid var(--line);
     border-radius: var(--panel-radius);
   }
+  #roi-added { border-top: 0; border-bottom: 1px solid var(--success-line); padding: 8px 10px; }
   .edi-quick-bar {
     position: sticky;
     top: 0;

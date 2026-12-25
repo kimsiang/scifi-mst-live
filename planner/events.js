@@ -101,7 +101,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   const next = button('Next', () => { pause(); advance(); });
   const play = button('Play', () => timer !== null ? pause() : start(), 'evt-play');
   transport.append(previous, play, next);
-  const cadence = element('p', 'evt-note evt-cadence', 'Playback advances one sample every 1.2 seconds.');
+  const cadence = element('p', 'evt-note evt-cadence', 'Playback advances every 1.2 s.');
 
   const overlay = element('fieldset', 'evt-overlays');
   overlay.append(element('legend', '', 'Track overlays'));
@@ -123,7 +123,10 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   const actions = element('div', 'evt-actions');
   const mark = button('Add ROI at PoCA', () => {
     const event = history[cursor]?.event;
-    if (canMark(event)) onMarkROI(event, selection());
+    if (!markUnavailable(event)) {
+      pause();
+      onMarkROI(event, selection());
+    }
   }, 'evt-mark');
   mark.title = 'Add a region of interest (ROI) at the fitted point of closest approach';
   const detail = button('Instrument view', () => {
@@ -135,17 +138,31 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   const player = element('div', 'evt-player');
   const mobileNumber = element('output', 'evt-mobile-number');
   mobileNumber.setAttribute('aria-live','off');
-  player.append(mobileNumber, transport, cadence);
-  box.append(heading, status, values, mark, player);
+  const fitActions = element('div', 'evt-fit-actions');
+  const mobileFit = element('span', 'evt-mobile-fit');
+  const reason = element('p', 'evt-note evt-reason');
+  reason.id = 'roi-eligibility';
+  mark.setAttribute('aria-describedby', reason.id);
+  fitActions.append(mobileFit, mark);
+  player.append(mobileNumber, fitActions, transport, reason, cadence);
+  box.append(heading, status, values, player);
   const narrow = transportHost && window.matchMedia?.('(max-width: 800px)');
+  const compact = transportHost && window.matchMedia?.('(max-width: 950px) and (max-height: 690px)');
+  const normalPosition = transportHost?.nextElementSibling;
   function placeTransport() {
-    const mobile = Boolean(narrow?.matches);
+    const mobile = narrow.matches || compact.matches;
+    // Keep keyboard order aligned with the scene when playback moves above it.
+    if (normalPosition) {
+      if (compact.matches) transportHost.parentElement.prepend(transportHost);
+      else normalPosition.before(transportHost);
+    }
     player.className = mobile ? 'evt-player evt-mobile-player' : 'evt-player';
     const parent = mobile ? transportHost : box;
     if (player.parentNode !== parent) parent.append(player);
   }
   if (narrow) {
     narrow.addEventListener('change', placeTransport);
+    compact.addEventListener('change', placeTransport);
     placeTransport();
   }
   root.append(controls, box, overlay, locations, actions);
@@ -189,14 +206,26 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   function emitFrame() {
     if (active) onFrame(history[cursor]?.event ?? null, {...layers}, selection());
   }
-  function canMark(event) {
-    if (!onMarkROI || !event?.reconstructed || !Array.isArray(event.poca) || event.poca.length !== 3 || plan.zones.length >= LIMITS.zones) return false;
+  function markUnavailable(event) {
+    if (!onMarkROI) return 'Open the survey to place a region.';
+    if (plan?.zones.length >= LIMITS.zones) return 'Zone limit reached. Remove a zone in Layout first.';
+    const blocked = unavailable();
+    if (blocked) return blocked;
+    if (eventSource() === 'geometry') {
+      return 'Straight rays have no PoCA. Use Add object in Layout to place a region manually.';
+    }
+    if (!event?.reconstructed) return 'No track fit. Select Next to try another event.';
     const point = event.poca;
-    if (!point.every(v => Number.isFinite(v) && Math.abs(v) <= LIMITS.coordinate)) return false;
+    if (!Array.isArray(point) || point.length !== 3 ||
+        !point.every(v => Number.isFinite(v) && Math.abs(v) <= LIMITS.coordinate)) {
+      return 'No usable PoCA. Select Next to try another event.';
+    }
     const upper = plan.panels.find(p => p.id === selected.upperId);
     const lower = plan.panels.find(p => p.id === selected.lowerId);
-    if (point[2] < lower.z || point[2] > upper.z) return false;
-    return plan.parts.some(p => Math.abs(point[0]-p.x) <= p.w/2 && Math.abs(point[1]-p.y) <= p.d/2 && Math.abs(point[2]-p.z) <= p.h/2);
+    if (point[2] < lower.z || point[2] > upper.z) return 'PoCA is outside the detector gap. Select Next.';
+    const inside = plan.parts.some(p => Math.abs(point[0] - p.x) <= p.w / 2 &&
+      Math.abs(point[1] - p.y) <= p.d / 2 && Math.abs(point[2] - p.z) <= p.h / 2);
+    return inside ? '' : 'PoCA is outside the structure bounds. Select Next or use Add object in Layout.';
   }
   function paint() {
     const blocked = unavailable();
@@ -209,7 +238,10 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     automatic.textContent = hasFibre ? 'Automatic · SciFi fibres' : 'Automatic · geometric';
     detail.hidden = !hasFibre;
     detail.disabled = Boolean(blocked);
-    mark.hidden = !canMark(event);
+    reason.textContent = markUnavailable(event);
+    mark.disabled = Boolean(reason.textContent);
+    const angle = Number.isFinite(event?.thetaMrad) ? number.format(event.thetaMrad) + ' mrad' : 'No track fit';
+    mobileFit.textContent = simple ? 'Straight ray' : Number.isFinite(event?.thetaMrad) ? 'Fit ' + angle : angle;
     sourceInfo.textContent = !selected ? '' : simple
       ? `Straight rays sampled through both active panels. ${hasFibre ? 'Choose SciFi fibre simulation for readout and scattering.' : (inspection?.reason || 'This layout uses geometric coincidences.')}`
       : 'Next samples up to 400 muons for a track fit. The instrument view can also send individual trials, including misses.';
@@ -249,7 +281,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
         readout(values, 'Zenith angle', number.format(zenith) + '°');
         readout(values, 'Panel separation along ray', number.format(Math.hypot(...a.map((v,i) => b[i]-v))) + ' mm');
       } else {
-        readout(values, 'Fitted scattering angle', Number.isFinite(event.thetaMrad) ? number.format(event.thetaMrad) + ' mrad' : 'No track fit');
+        readout(values, 'Fitted scattering angle', angle);
         readout(values, 'Simulated momentum', Number.isFinite(event.momentumGeV) ? momentum.format(event.momentumGeV) + ' GeV/c' : 'Unavailable');
         readout(values, 'PoCA (x, y, z)', event.poca ? coords(event.poca) + ' mm' : 'No track fit');
         readout(values, event.hitLabel || 'Fibre hit positions', String(event.hits.length));

@@ -46,10 +46,13 @@ function field(labelText, unitText, config, update) {
   const feedback = element('span', 'exp-error');
   feedback.id = 'error-' + labelText.toLowerCase().replaceAll(' ', '-');
   input.setAttribute('aria-describedby', feedback.id);
+  input.setAttribute('aria-label', labelText + ' (' + unitText + ')');
+  feedback.setAttribute('role', 'alert');
   const check = () => {
     input.setCustomValidity(config.positive && input.valueAsNumber <= 0 ? 'Enter a duration greater than zero.' : '');
     input.setAttribute('aria-invalid', String(!input.validity.valid));
-    feedback.textContent = input.validity.valid ? '' : input.validationMessage;
+    const message = input.validity.valid ? '' : input.validationMessage;
+    if (feedback.textContent !== message) feedback.textContent = message;
   };
   input.addEventListener('input', check);
   input.addEventListener('change', () => {
@@ -155,9 +158,8 @@ export function createExposure(host, { onSettings, onInspectPair, onPending }) {
   });
   function pause() {
     tiles.hidden = results.hidden = true;
-    assumptions.textContent = inputs.querySelector(':invalid')
-      ? 'Forecast paused. Correct the highlighted value.'
-      : 'Press Enter or leave the field to recalculate.';
+    // The field announces its own error. Keep the forecast status quiet until valid.
+    assumptions.textContent = inputs.querySelector(':invalid') ? '' : 'Press Enter or leave the field to recalculate.';
     discard.hidden = false;
   }
   inputs.addEventListener('input', event => {

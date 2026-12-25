@@ -103,7 +103,12 @@
           <div class="event-key" id="event-key" hidden><span data-layer="truth"><i class="truth"></i>Simulated path</span><span data-layer="fits"><i class="fits"></i>Track fit</span><span data-layer="hits"><i class="hits"></i><span data-key-label>Fibre clusters</span></span><span data-layer="poca"><i class="poca"></i>PoCA</span></div>
           <div class="scene-key" id="layout-key"><span><i class="upper"></i>Upper panel</span><span><i class="lower"></i>Lower panel</span><span><i class="roi"></i>Region of interest (ROI)</span><span><i class="exclusion"></i>Exclusion</span></div>
         </section>
-        <div id="selection-strip" hidden></div>
+        <div id="selection-strip" hidden>
+          <div id="roi-added" hidden>
+            <div id="roi-added-status" role="status" tabindex="-1"><strong></strong>50 mm cube at the fitted point</div>
+            <button id="undo-roi" type="button" class="edi-btn" aria-label="Undo ROI addition">Undo</button>
+          </div>
+        </div>
         <div id="event-transport" class="mobile-event-transport" role="group" hidden aria-label="Event playback"></div>
         <div class="scene-controls">
           <label><input type="checkbox" id="coverage" checked> Pair coverage</label>

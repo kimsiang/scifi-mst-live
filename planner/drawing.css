@@ -5,7 +5,7 @@
 .field-drawing button,.field-drawing select,.field-drawing input:not([type="checkbox"]){font:inherit;font-size:.875rem;font-weight:550;color:var(--ink);border:1px solid var(--control-edge);background:var(--surface);border-radius:.4rem;min-height:2.4rem;padding:.38rem .6rem}
 .field-drawing select{min-width:5rem}
 .field-drawing button{cursor:pointer;line-height:1.2}
-.field-drawing button:hover,.field-drawing select:hover{border-color:var(--blue);background:var(--paper)}
+.field-drawing button:hover,.field-drawing select:hover{border-color:var(--blue);background-color:var(--paper)}
 .field-drawing button:disabled{opacity:.6;cursor:not-allowed}
 .field-drawing button[data-act="print"]{background:var(--heading);color:var(--surface);border-color:var(--heading)}
 .field-drawing :is(select,button,input,summary):focus-visible{outline:3px solid var(--focus);outline-offset:2px}
@@ -45,6 +45,13 @@
 .field-drawing .fd-reference{color:var(--teal);font-weight:650}
 .field-drawing .fd-length{text-align:right}
 .field-drawing .fd-projection{grid-column:2/-1;color:var(--slate)}
+.field-drawing .fd-dimension-list button{grid-column:2/-1;justify-self:start;color:var(--blue);margin-top:.4rem}
+.field-drawing .fd-location{font-size:1rem;font-weight:600;margin:0;padding:.55rem .85rem;background:var(--selected);color:var(--ink)}
+.field-drawing .fd-location:empty{display:none}
+.field-drawing .fd-issue{display:grid;gap:.15rem;padding-block:.7rem;border-top:1px solid var(--line);margin:.8rem 0;font-size:1rem;overflow-wrap:anywhere}
+.field-drawing .fd-issue strong{color:var(--teal-strong)}
+.field-drawing .fd-issue[data-state=draft] strong{color:var(--amber)}
+.field-drawing .fd-issue span:last-child{color:var(--slate);font-size:.875rem}
 @container (max-width:36rem){
   .field-drawing .fd-preview-views{order:1;width:100%}
   .field-drawing .fd-dimension-list li{grid-template-columns:auto 1fr}
