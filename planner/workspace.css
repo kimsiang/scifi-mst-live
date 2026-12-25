@@ -8,7 +8,7 @@
   color: var(--ink);
   background: var(--paper);
 }
-body { background: var(--paper); }
+body { background: var(--paper); container: workspace / inline-size; }
 .skip-link {
   position: absolute; left: 8px; top: 4px; z-index: 12; transform: translateY(-160%);
   padding: 9px 14px; color: var(--surface); background: var(--navy); border-radius: 3px;
@@ -50,7 +50,10 @@ body { background: var(--paper); }
 }
 .survey-file summary::-webkit-details-marker { display: none; }
 .survey-file[open] summary, .survey-file summary:hover { background: var(--raised); border-color: var(--viewport-edge); }
-#survey-label { max-width: 15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#survey-label { display: flex; align-items: center; column-gap: .45rem; }
+#survey-name { max-width: 15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#survey-id { display: none; font-family: var(--mono); }
+#survey-revision { color: var(--teal-strong); font-variant-numeric: tabular-nums; }
 .survey-file .chevron { height: 12px; width: 12px; }
 .survey-file[open] .chevron { transform: rotate(180deg); }
 .file-panel {
@@ -119,7 +122,6 @@ body :is(a, button, input, select, summary, textarea, [tabindex]):focus-visible 
 .intro p { margin: 5px 0 0; color: var(--slate); font-size: .97rem; }
 .instrument-primary {
   display: flex; flex-direction: column; height: 100vh; height: 100dvh;
-  container: workspace / inline-size;
 }
 .instrument-primary > main#workspace-content {
   flex: 1 0 0; display: flex; flex-direction: column; width: 100%; max-width: none; min-height: auto; padding: 0;
@@ -151,7 +153,6 @@ footer { max-width: 1664px; margin: 0 auto; padding: 15px 24px; color: var(--mut
   :root { --gutter: max(16px, env(safe-area-inset-left)); }
   .brand .product-name { font-size: 1.1rem; padding-left: 15px; margin-left: 0; }
   .mast-actions { gap: 8px; }
-  #survey-label { max-width: 9rem; }
   #workspace-content { padding-inline: 16px; }
 }
 @media (max-width: 760px) {
@@ -169,10 +170,10 @@ footer { max-width: 1664px; margin: 0 auto; padding: 15px 24px; color: var(--mut
   #workspace-content { padding-inline: var(--gutter); }
   #workspace-content .intro { padding: 17px 0 14px; }
   .mast-actions { gap: 4px; }
-  .guide-link, .survey-file summary { justify-content: center; height: 42px; }
-  .guide-link { width: 36px; }
+  .guide-link, .survey-file summary { justify-content: center; min-height: 42px; }
+  .guide-link { width: 44px; }
   .survey-file summary { gap: 4px; padding-inline: 9px; }
-  .guide-link span, #survey-label { display: none; }
+  .guide-link span { display: none; }
   .modes, .instrument-primary .modes {
     display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 0;
     padding-inline: 0; align-items: stretch;
@@ -271,14 +272,18 @@ footer { max-width: 1664px; margin: 0 auto; padding: 15px 24px; color: var(--mut
   .instrument-primary #workspace-content #edited-setup { padding-block: 2px; }
 }
 /* Container units follow the user's text size even with a fixed viewport. */
+@container workspace (max-width: 60rem) {
+  #survey-name { display: none; }
+  #survey-id { display: inline; }
+}
 @container workspace (max-width: 40rem) {
   .mast .brand { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; }
   .brand img { grid-row: 1 / 3; width: 32px; height: 37px; }
   .lab-identity { grid-column: 2; grid-row: 2; min-width: 0; overflow-wrap: anywhere; }
   .lab-identity strong { font-size: .78rem; font-weight: 520; }
-  .lab-identity > span, .guide-link span, #survey-label { display: none; }
+  .lab-identity > span, .guide-link span { display: none; }
   .brand .product-name { grid-column: 2; grid-row: 1; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
-  .instrument-primary .modes {
+  .modes, .instrument-primary .modes {
     display: grid; grid-template-columns: .85fr .85fr 1fr 1.3fr;
     gap: 0; padding-inline: 0; align-items: stretch;
   }
@@ -288,10 +293,21 @@ footer { max-width: 1664px; margin: 0 auto; padding: 15px 24px; color: var(--mut
   #edited-setup button { font-size: .85rem; }
   #live-pair-label, .file-panel .project-actions, .issue-controls { flex-wrap: wrap; }
 }
+@container workspace (max-width: 27rem) {
+  .survey-file summary { padding-inline: 6px; gap: 4px; }
+  .survey-file .chevron { display: none; }
+  #survey-label { display: grid; font-size: .8125rem; }
+  #survey-revision { max-width: 8ch; overflow-wrap: anywhere; }
+}
+@container workspace (max-width: 25rem) {
+  .mast .brand { display: flex; }
+  .lab-identity { display: none; }
+  .brand .product-name { font-size: 1.04rem; }
+}
 @container workspace (max-width: 19.9rem) {
-  .instrument-primary > .mast { flex-wrap: wrap; }
+  .mast, .instrument-primary > .mast { flex-wrap: wrap; }
   .mast-actions { margin-left: auto; }
-  .instrument-primary .modes { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .modes, .instrument-primary .modes { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .modes > button, #display-switch button { overflow-wrap: anywhere; }
   #display-switch:not([hidden]) { margin-inline: 0; padding-inline: 0; }
   #setup-comparison table { table-layout: fixed; overflow-wrap: anywhere; }

@@ -2,7 +2,7 @@ import { crossedRegions, sampleGeometricEvent } from './event-geometry.js';
 import { displayEventId, FIRST_SEED, SEED_STEP } from './event-id.js';
 import { inspectInstrument, nextInstrumentEvent, replayFit } from './instrument-events.js';
 import { insidePanel, panelGeometry } from './physics.js';
-import { formatMm, LIMITS, zoneLabel } from './model.js';
+import { formatMm, formatMrad, LIMITS, zoneLabel } from './model.js';
 
 const MEMORY = 64;
 const INTERVAL_MS = 1200;
@@ -76,6 +76,7 @@ function hasFlux(plan) {
 export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onDetail, onMarkROI, existingROI, transportHost, allowPairChange = () => true }) {
   let plan = null, pairs = [], selected = null, pendingPair = null, inspection = null, needsInspection = true;
   let history = [], cursor = -1, timer = null, active = false;
+  let nextSeed = FIRST_SEED;
   const layers = { truth: true, fits: true, hits: true, poca: true };
   const root = element('section', 'evt-inspector');
   const controls = element('div', 'evt-controls');
@@ -141,7 +142,10 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     const entry = eventSource() === 'instrument' ? history[cursor] : null;
     onDetail?.(selection(), entry?.event ?? null, entry?.seed ?? null);
   });
-  actions.append(button('Edit layout', () => onEdit?.(selection())), button('Exposure', () => onExposure?.(selection())),
+  const editLayout = () => onEdit?.(selection());
+  const edit = button('Edit layout', editLayout);
+  const openLayout = button('Open Layout', editLayout, 'evt-open-layout');
+  actions.append(edit, button('Exposure', () => onExposure?.(selection())),
     button('Field drawing', () => onDrawing?.(selection())), detail);
   const player = element('div', 'evt-player');
   const mobileNumber = element('output', 'evt-mobile-number');
@@ -151,8 +155,9 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   const reason = element('p', 'evt-note evt-reason');
   reason.id = 'roi-eligibility';
   mark.setAttribute('aria-describedby', reason.id);
+  openLayout.setAttribute('aria-describedby', reason.id);
   fitActions.append(mobileFit, mark);
-  player.append(mobileNumber, fitActions, transport, reason, cadence, announcement);
+  player.append(mobileNumber, fitActions, transport, reason, cadence, openLayout, announcement);
   box.append(heading, status, values, player);
   const narrow = transportHost && window.matchMedia?.('(max-width: 800px)');
   const compact = transportHost && window.matchMedia?.('(max-width: 950px) and (max-height: 690px)');
@@ -196,8 +201,9 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     else if (active && !history.length) displayFirst();
   });
   window.addEventListener('pagehide', pause);
-  function resetHistory() { pause(); history = []; cursor = -1; }
-  function appendEntry(event, seed, message = '') {
+  function resetHistory() { pause(); history = []; cursor = -1; nextSeed = FIRST_SEED; }
+  function appendEntry(event, seed, message = '', replay = false) {
+    if (!replay || !history.length) nextSeed = (seed + SEED_STEP) >>> 0;
     history.push({ event, seed, message });
     if (history.length > MEMORY) history.shift();
     cursor = history.length - 1;
@@ -217,10 +223,10 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     onFrame(history[cursor]?.event ?? null, {...layers}, selection(), label);
   }
   function markUnavailable(event) {
-    if (!onMarkROI) return 'Open the survey to place a region.';
-    if (plan?.zones.length >= LIMITS.zones) return 'Zone limit reached. Remove a zone in Layout first.';
     const blocked = unavailable();
     if (blocked) return blocked;
+    if (!onMarkROI) return 'Open the survey to place a region.';
+    if (plan?.zones.length >= LIMITS.zones) return 'Zone limit reached. Remove a zone in Layout first.';
     if (eventSource() === 'geometry') {
       return 'Straight rays have no PoCA. Use Add object in Layout to place a region manually.';
     }
@@ -244,7 +250,10 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     const entry = history[cursor];
     const event = entry?.event;
     const hasFibre = Boolean(inspection?.supported);
-    sources.disabled = !selected;
+    for (const control of [controls, heading, values, overlay, edit, mobileNumber, fitActions, transport]) {
+      control.hidden = !selected;
+    }
+    openLayout.hidden = Boolean(selected);
     instrument.disabled = !hasFibre;
     automatic.textContent = hasFibre ? 'Automatic · SciFi fibres' : 'Automatic · geometric';
     detail.hidden = !hasFibre;
@@ -254,7 +263,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     mark.title = existing ? 'Select the existing region in Layout' : 'Add a region of interest (ROI) at the fitted point of closest approach';
     reason.textContent = existing ? 'This fit already has a region. Use Duplicate in Layout for a copy.' : markUnavailable(event);
     mark.disabled = !existing && Boolean(reason.textContent);
-    const angle = Number.isFinite(event?.thetaMrad) ? number.format(event.thetaMrad) + ' mrad' : 'No track fit';
+    const angle = Number.isFinite(event?.thetaMrad) ? formatMrad(event.thetaMrad) + ' mrad' : 'No track fit';
     mobileFit.textContent = simple ? 'Straight ray' : Number.isFinite(event?.thetaMrad) ? 'Fit ' + angle : angle;
     sourceInfo.textContent = !selected ? '' : simple
       ? `Straight rays sampled through both active panels. ${hasFibre ? 'Choose SciFi fibre simulation for readout and scattering.' : (inspection?.reason || 'This layout uses geometric coincidences.')}`
@@ -264,8 +273,10 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     next.disabled = play.disabled = Boolean(blocked);
     displayEventId(eventNumber, selected, event);
     displayEventId(mobileNumber, selected, event);
-    status.textContent = blocked || entry?.message || event?.status || 'Ready to sample';
-    status.dataset.kind = blocked || entry?.message ? 'empty' : 'event';
+    // Blocking messages travel with the player so they stay visible on phones.
+    status.hidden = Boolean(blocked);
+    status.textContent = blocked ? '' : entry?.message || event?.status || 'Ready to sample';
+    status.dataset.kind = entry?.message ? 'empty' : 'event';
     values.replaceChildren(); points.replaceChildren();
     locations.hidden = !event;
     layerFields.truth.name.textContent = simple ? 'Straight ray' : 'Simulated path';
@@ -312,7 +323,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   function advance() {
     if (!active || unavailable()) { paint(); return false; }
     if (cursor < history.length - 1) { cursor++; paint(); return true; }
-    const seed = history.length ? (history.at(-1).seed + SEED_STEP) >>> 0 : FIRST_SEED;
+    const seed = nextSeed;
     let event = null, message = '';
     try {
       const source = eventSource();
@@ -341,7 +352,8 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
       if (existingROI?.(event, selected, inspection)) roiAction = 'View ROI in survey';
       else if (!markUnavailable(event)) roiAction = 'Mark ROI in survey';
     }
-    return { pair: selection(), inspection, blocked, seed: event?.seed ?? FIRST_SEED, event, roiAction };
+    return { pair: selection(), inspection, blocked, seed: event?.seed ?? FIRST_SEED,
+      resumeSeed: event ? nextSeed : undefined, event, roiAction };
   }
   function focusMark() {
     if (!active || mark.disabled) return;
@@ -349,7 +361,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     mark.focus({preventScroll:true});
     mark.scrollIntoView({block:'nearest'});
   }
-  function adoptInstrumentEvent(event, pair) {
+  function adoptInstrumentEvent(event, pair, replay = false) {
     if (keyOf(pair) !== keyOf(selected) || unavailable() || !describeInstrument()?.inspection.supported) return false;
     if (!Number.isInteger(event?.seed) || event.seed < 0 || event.seed > 0xffffffff ||
         !Number.isInteger(event.tries) || event.tries < 1 ||
@@ -361,7 +373,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     // A reconstructed-only replay and a first-trial miss can share a seed.
     // For fixed deployment physics the seed and trial index identify the actual muon.
     const index = history.findIndex(entry => entry.seed === event.seed && entry.event?.tries === event.tries);
-    if (index < 0) appendEntry({ ...event, source: 'instrument' }, event.seed);
+    if (index < 0) appendEntry({ ...event, source: 'instrument' }, event.seed, '', replay);
     else if (index !== cursor) cursor = index;
     else return true;
     if (active) paint();
@@ -432,7 +444,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     const event = replayFit(setup,fit);
     pause();
     preparePair(pair.upperId,pair.lowerId);
-    if (!adoptInstrumentEvent(event,pair)) throw Error('The source event is unavailable for this layout.');
+    if (!adoptInstrumentEvent(event,pair,true)) throw Error('The source event is unavailable for this layout.');
   }
   function reset() {
     pendingPair = null; sources.value = 'auto';

@@ -1,4 +1,4 @@
-import { formatMm, importMeshes, makeId, LIMITS, roundMm, zoneLabel } from './model.js';
+import { formatMm, formatMrad, importMeshes, makeId, LIMITS, roundMm, zoneLabel } from './model.js';
 import { clearanceEnvelope, placeNewPanel } from './clearance.js';
 import { displayEventId } from './event-id.js';
 
@@ -380,7 +380,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
       revision.textContent = 'Setup R' + issue.revision + ' · ' + issue.revisionId.slice(0,8);
       if (issue.id !== plan.issue.id) revision.textContent += ' · Survey ' + issue.id;
       const original = fit.poca.map(roundMm);
-      point.textContent = 'Survey PoCA (' + original.map(formatMm).join(', ') + ')\u00a0mm · ' + +fit.thetaMrad.toFixed(2) + '\u00a0mrad';
+      point.textContent = 'Survey PoCA (' + original.map(formatMm).join(', ') + ')\u00a0mm · ' + formatMrad(fit.thetaMrad) + '\u00a0mrad';
       const offset = Math.hypot(...AXES.map((axis,i) => item[axis] - original[i]));
       shift.textContent = 'Centre offset ' + formatMm(offset) + ' mm';
       warning.textContent = '';

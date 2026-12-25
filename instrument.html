@@ -87,7 +87,7 @@
           <div id="event-playback" class="event-playback">
             <details class="event-guide">
               <summary class="event-id">
-                <span>Event ID<span class="sr"> guide to MC, PoCA and survey regions</span></span>
+                <span>Event ID and terms</span>
                 <b id="evn" role="status" aria-live="off">—</b>
               </summary>
               <dl>
@@ -102,7 +102,8 @@
             <span class="sr" role="status" id="step-status"></span>
             <div class="transport">
               <button class="btn primary" id="play" type="button" title="Toggle playback (Space with detector focused)" aria-pressed="true">Pause</button>
-              <button class="btn" id="step" type="button" title="Next event (N with detector focused)">Next event</button>
+              <button class="btn" id="previous" type="button" aria-label="Previous event" disabled>Previous</button>
+              <button class="btn" id="step" type="button" aria-label="Next event" title="Next event (N with detector focused)">Next</button>
               <div class="pace"><label class="sr" for="playback-rate">Playback rate</label><select id="playback-rate" title="Playback rate, in events per second"><option value="2000">0.5 event/s</option><option value="1000">1 event/s</option><option value="500" selected>2 events/s</option><option value="150">6.7 events/s</option></select></div>
             </div>
             <div class="event-actions">
@@ -115,11 +116,14 @@
               <button type="button" class="plain-button" id="focus-detector">Focus detector</button>
             </div>
           </div>
-          <table class="event-table">
+          <table class="event-table" id="kv" aria-label="Event measurements">
             <thead><tr><th scope="col">Quantity</th><th scope="col">Readout</th><th scope="col"><abbr title="Monte Carlo simulation">MC</abbr> reference</th></tr></thead>
-            <tbody id="kv"></tbody>
+            <tbody id="trajectory-rows"></tbody>
+            <tbody id="poca-rows"></tbody>
+            <tbody id="material-rows"></tbody>
+            <tbody id="readout-rows"></tbody>
           </table>
-          <p class="table-note">Positions use slab-local coordinates. The survey adds the slab origin. MC position is the simulated centroid weighted by squared angular kicks.</p>
+          <p class="table-note">Add the slab origin for survey coordinates. The MC centroid weights each deflection by its squared angle.</p>
           <details class="log-section"><summary>Recent events</summary><div class="log" id="log" aria-live="off"></div></details>
         </div>
       </section>
@@ -206,7 +210,7 @@
 <script type="module">
 import { SIM, DEF, slabGeometryError } from './planner/instrument-core.js';
 import { physicalParameters } from './planner/instrument-parameters.js';
-import { formatMm, fromLiveGeometry } from './planner/model.js';
+import { formatMm, formatMrad, fromLiveGeometry } from './planner/model.js';
 import { createScene } from './planner/scene.js';
 import { displayPath, projectEvent } from './planner/instrument-events.js';
 import { DEFAULT_PAIR, displayEventId, FIRST_SEED, SEED_STEP } from './planner/event-id.js';
@@ -271,7 +275,7 @@ function reportSetupChange(applied = false) {
       setPlaying(false);
     }
     for (const id of ['play', 'step', 'burst', 'reset']) $(id).disabled = changed;
-    $('log').inert = changed;
+    syncReplayControls();
     IMG.dirty = true;
     scheduleFrame();
     $('run-status').textContent = changed ? 'Run paused for review' : 'Playback paused';
@@ -1024,6 +1028,7 @@ if (embedded) {
       rebuildAll();
     } else if (primary && message?.type === 'scifi:live-active' && typeof message.active === 'boolean') {
       workspaceActive = message.active;
+      if (workspaceActive && isUint32(message.resumeSeed)) nextSeed = message.resumeSeed;
       syncActivity();
     } else if (primary && message?.type === 'scifi:live-seek' && isUint32(message.seed)) {
       // A recorded single trial can be a miss even if the current filter skips misses.
@@ -1061,6 +1066,22 @@ if (primary) $('survey-roi').addEventListener('click', () => {
   setPlaying(false);
   parent.postMessage({type:'scifi:focus-roi',seed:event.seed,tries:event.tries}, location.origin);
 });
+function renderMeasurements(id, title, rows) {
+  const heading = `<tr><th colspan="3" scope="rowgroup">${title}</th></tr>`;
+  $(id).innerHTML = heading + rows.map(([label, unit, readout, reference]) =>
+    `<tr><th scope="row" class="k">${label}<small>${unit}</small></th><td class="v">${readout || '—'}</td><td class="t">${reference || '—'}</td></tr>`
+  ).join('');
+}
+function selectedTrace() {
+  return $('log').querySelector('[aria-pressed=true]');
+}
+function syncReplayControls() {
+  $('log').inert = $('step').disabled;
+  $('previous').disabled = $('step').disabled || !selectedTrace()?.nextElementSibling;
+}
+function announceStep() {
+  $('step-status').textContent = $('evn').textContent + ' · ' + $('badgeTxt').textContent;
+}
 function showEvent(ev, seed, tries, replay) {
   displayEventId($('evn'), pair, {seed,tries});
   const b = $('badge'); b.classList.toggle('miss', !ev.ok);
@@ -1068,44 +1089,52 @@ function showEvent(ev, seed, tries, replay) {
   $('badgeTxt').textContent = replay ? 'Replay · ' + outcome : outcome;
   const nfib = ev.fired.reduce((a, [, f]) => a + f.size, 0), ncl = ev.clu.reduce((a, c) => a + (c ? c.length : 0), 0);
   const nTop = G.layers.filter(L => L.trk === 0 && ev.clu[L.id] && ev.clu[L.id].length).length, nBot = G.layers.filter(L => L.trk === 1 && ev.clu[L.id] && ev.clu[L.id].length).length;
-  const rows = [
+  renderMeasurements('trajectory-rows', 'Trajectory', [
     ['Momentum at structure', 'GeV/c', '', nf(ev.pObj / 1000, 2)],
     ['Zenith / azimuth', '°', '', `${nf(Math.acos(ev.cosT) * 57.2958, 1)} · ${nf(ev.phi * 57.2958 % 360, 0)}`],
-    ['Scattering angle', 'mrad', ev.ok ? nf(ev.th, 2) : '–', ev.trig ? nf(ev.thT, 2) : '–'],
+    ['Scattering angle', 'mrad', ev.ok ? formatMrad(ev.th) : '–', ev.trig ? formatMrad(ev.thT) : '–'],
     ['θx / θy', 'mrad', ev.ok ? `${nf(ev.thx, 1)} · ${nf(ev.thy, 1)}` : '–', ev.trig ? `${nf(ev.thxT, 1)} · ${nf(ev.thyT, 1)}` : '–'],
+  ]);
+  renderMeasurements('poca-rows', 'PoCA', [
     ['PoCA x · slab', 'mm', ev.poca ? formatMm(ev.poca.x) : '–', ev.trueC ? formatMm(ev.trueC[0]) : '–'],
     ['PoCA y · slab', 'mm', ev.poca ? formatMm(ev.poca.y) : '–', ev.trueC ? formatMm(ev.trueC[1]) : '–'],
     ['PoCA z · slab', 'mm', ev.poca ? formatMm(ev.poca.z) : '–', ev.trueC ? formatMm(ev.trueC[2]) : '–'],
     ['Closest approach', 'mm', ev.ok ? nf(ev.dca,1) : '–', ''],
+  ]);
+  renderMeasurements('material-rows', 'Material', [
     ['Path in concrete / steel / void', 'mm', '', `${nf(ev.len[0])} · ${nf(ev.len[1])} · ${nf(ev.len[2])}`],
     ['Energy loss', 'MeV', '', nf(ev.dE, 0)],
+  ]);
+  renderMeasurements('readout-rows', 'Readout', [
     ['Fibres / clusters', '', `${nfib} · ${ncl}`, ''],
     ['Layers, upper / lower', '', `${nTop}/${G.layers.length / 2} · ${nBot}/${G.layers.length / 2}`, ''],
-  ];
-  $('kv').innerHTML = rows.map(r => `<tr><th scope="row" class="k">${r[0]}<small>${r[1]}</small></th><td class="v">${r[2] || '—'}</td><td class="t">${r[3] || '—'}</td></tr>`).join('');
+  ]);
   const log = $('log');
   const current = $('evn').dataset.eventId;
   for (const item of log.children) item.setAttribute('aria-pressed', String(item.dataset.eventId === current));
-  if (replay && log.querySelector('[aria-pressed=true]')) return;
+  if (replay && selectedTrace()) {
+    syncReplayControls();
+    return;
+  }
   const line = document.createElement('button');
   line.type = 'button';
   line.dataset.eventId = current;
   line.setAttribute('aria-pressed','true');
   line.setAttribute('aria-label','Replay ' + current);
   line.addEventListener('click', () => {
-    if (geometryPending) return;
+    if (geometryPending || log.inert) return;
     setPlaying(false);
     // Replaying a stored trace must neither add tracks nor rewind the run.
-    const resumeSeed = nextSeed;
     pendingSeek = {seed, tries, replay:true};
     nextEvent(false);
-    nextSeed = resumeSeed;
+    announceStep();
   });
   const result = document.createElement('span');
   result.className = ev.ok ? 'ok' : 'no';
-  result.textContent = ev.ok ? 'θ ' + nf(ev.th, 1) + ' mrad' : ev.why;
+  result.textContent = ev.ok ? 'θ ' + formatMrad(ev.th) + ' mrad' : ev.why;
   line.append(current + ' · ' + nf(ev.pObj / 1000, 2) + ' GeV/c · ', result);
   log.prepend(line); while (log.children.length > 3) log.lastChild.remove();
+  syncReplayControls();
 }
 function robustSigma(arr, n) {
   const m = Math.min(n, arr.length); if (m < 30) return NaN; const a = Array.from(arr.subarray(0, m)).sort((x, y) => x - y);
@@ -1214,6 +1243,7 @@ function recoverDetector(event) {
   status.textContent = 'Graphics interrupted. Playback paused while the detector is redrawn.';
   const transport = [$('play'), $('step'), $('burst')];
   for (const button of transport) button.disabled = true;
+  syncReplayControls();
   warmupTrials = 0;
   if (burst) finishBurst('Graphics interrupted. Batch stopped and tracks kept.');
   else setPlaying(false);
@@ -1222,6 +1252,7 @@ function recoverDetector(event) {
   startFallback(() => {
     status.textContent = 'WebGL interrupted. Portable view active.';
     for (const button of transport) button.disabled = changedSetup;
+    syncReplayControls();
     if (focused) shortcutCanvas.focus({preventScroll:true});
   });
   bindShortcuts();
@@ -1795,7 +1826,7 @@ function updateLabels() {
 }
 function setPocaLabel(ev) {
   if (!pocaLbl) return;
-  if (ev.poca) { pocaLbl.hidden = false; pocaLbl.textContent = `PoCA · θ ${nf(ev.th, 1)} mrad`; pocaLbl._p = V3(ev.poca.x, ev.poca.y, ev.poca.z + 26); } else pocaLbl.hidden = true;
+  if (ev.poca) { pocaLbl.hidden = false; pocaLbl.textContent = `PoCA · θ ${formatMrad(ev.th)} mrad`; pocaLbl._p = V3(ev.poca.x, ev.poca.y, ev.poca.z + 26); } else pocaLbl.hidden = true;
 }
 let hlBox = null, hlT0 = 0;
 function selectPart(n, fly = true) {
@@ -2129,8 +2160,10 @@ function nextEvent(animate = true) {
     if (limit <= 0 || S.acc - burst.firstTrack >= burst.size) return;
   }
   pendingSeek = null;
-  if (!replay) SIM.seed(seed);
-  nextSeed = (seed + SEED_STEP) >>> 0;
+  if (!replay) {
+    SIM.seed(seed);
+    nextSeed = (seed + SEED_STEP) >>> 0;
+  }
   lastEv = performance.now();
   let tries = 0;
   function generate() {
@@ -2236,6 +2269,7 @@ function rebuildAll() {
   geometryPending = false;
   setBatch(null);
   $('log').replaceChildren();
+  syncReplayControls();
   pendingSeek = null;
   G = SIM.build(P); resetStats(); imgReset(); ptsRebuild(); buildScene(); renderBudget(); subline();
   vox3dDirty = true; toast('Geometry updated · image reset');
@@ -2243,10 +2277,14 @@ function rebuildAll() {
   if (!embedded && playing && !reducedMotion.matches) runBurst(20000);
 }
 $('play').onclick = () => setPlaying(!playing);
+$('previous').onclick = () => selectedTrace()?.nextElementSibling?.click();
 $('step').onclick = () => {
+  // Recent events are newest first. Step through them before generating another trial.
+  const newer = selectedTrace()?.previousElementSibling;
+  if (newer) return newer.click();
   setPlaying(false);
   nextEvent(true);
-  $('step-status').textContent = $('evn').textContent + ' · ' + $('badgeTxt').textContent;
+  announceStep();
 };
 $('burst').onclick = () => {
   if (burst) finishBurst('Batch stopped. Tracks kept.');
@@ -2406,7 +2444,11 @@ function updateMotionControls() {
     const seed = Number(options.get('seed'));
     nextSeed = options.has('seed') && Number.isInteger(seed) ? seed >>> 0 : FIRST_SEED;
     const tries = Number(options.get('tries'));
-    if (primary && isTrialCount(tries)) pendingSeek = {seed:nextSeed, tries, replay:true};
+    if (primary && isTrialCount(tries)) {
+      pendingSeek = {seed:nextSeed, tries, replay:true};
+      const resumeSeed = Number(options.get('resumeSeed'));
+      nextSeed = options.has('resumeSeed') && isUint32(resumeSeed) ? resumeSeed : (nextSeed + SEED_STEP) >>> 0;
+    }
     SIM.seed(nextSeed);
     setPlaying(primary && !pendingSeek && !reducedMotion.matches);
     nextEvent(false);

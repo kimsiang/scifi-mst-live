@@ -99,6 +99,7 @@ Run `node tests/verify-transport.mjs` for a longer comparison of display and bat
 - **v2.9.0-alpha.2** — Transport rejects backward layer intersections. Region classification uses every simulated step, with fewer points drawn for interactive rendering. The path estimator clips each fitted arm to the grid and integrates the exact chord between voxel faces.
 - **v2.9.0-beta.1** — Plan and Section share a colour scale by default, with independent ranges available for inspection. Each slice reports its qualifying bins and actual thickness. Empty slices offer accumulation. The minimum point count applies to a pooled slice bin or a single 3D voxel.
 - **v2.9.0-beta.2** — Layout shows conflicts and undo controls at the edited field. Invalid entries stay available for correction or restoration. Review and issued sheets show the valid pair count and scope. Exposure distinguishes a missing pair from a computed zero. Read labels centres the selected dimension or Plan, schedules paginate without truncating names, and enlarged controls leave the instrument reachable.
+- **v2.9.0-rc.1** — Previous and Next walk the last three instrument events before Next generates a fresh event. Replay preserves run totals. Fitted angles use two decimals across views and retain full precision in the survey. The inspector groups measurements by task and exposes the event glossary. Mobile headers show the survey ID and revision. Empty plans link to Layout and survey switches have a consistent Undo action.
 
 ### Browser acceptance
 

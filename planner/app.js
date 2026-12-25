@@ -39,11 +39,14 @@ document.querySelector('.skip-link').addEventListener('click', e => {
   e.preventDefault();
   get('workspace-content').focus();
 });
+function undoLabel() {
+  return history.length ? 'Undo ' + history.at(-1).action : 'Undo';
+}
 function message(text, error = false, undoable = false) {
-  const last = undoable && history.at(-1);
+  const showUndo = undoable && history.length > 0;
   notice.querySelector('span').textContent = text;
-  get('undo-last').hidden = !last || error;
-  get('undo-last').textContent = last ? 'Undo ' + last.action : '';
+  get('undo-last').hidden = !showUndo;
+  get('undo-last').textContent = showUndo ? undoLabel() : '';
   notice.dataset.error = String(error);
   notice.hidden = !text;
 }
@@ -732,16 +735,18 @@ try {
 function render() {
   get('plan-name').value = plan.name;
   const {id,revision,datum,state,date} = plan.issue;
-  get('survey-label').textContent = plan.name + ' · R' + revision;
+  get('survey-name').textContent = plan.name;
+  get('survey-id').textContent = id.slice(0,8);
+  get('survey-revision').textContent = 'R' + revision;
   get('datum').value = datum;
   const key = plan.issue.revisionId.slice(0,8);
   const scope = reviewScope(plan);
   get('issue-details').textContent = `R${revision} · ${key}\n${state} · ${date}\n${id}\n${scope.label}`;
   get('forecast-revision').textContent = 'Applied survey · ' + plan.name + ' · ' + id + ' · R' + revision + ' · ' + key;
   get('review-plan').textContent = scope.action;
-  fileTrigger.setAttribute('aria-label','Survey file: '+plan.name);
+  fileTrigger.setAttribute('aria-label',`Survey file: ${plan.name} · ${id} · R${revision}`);
   get('undo').disabled = !history.length;
-  get('undo').textContent = history.length ? 'Undo ' + history.at(-1).action : 'Undo edit';
+  get('undo').textContent = undoLabel();
   if (editorPlan !== plan || page === 'layout') {
     editor.render(plan,selectedId);
     editorPlan = plan;
@@ -827,9 +832,13 @@ function undo() {
   const previous = plan.issue;
   history.pop();
   selectedId = last.selectedId;
-  // Edits always advance the local revision, including a reversal.
-  plan = last.replace ? last.plan : {...last.plan,issue:issueFor(previous,{datum:last.plan.issue.datum})};
-  autosave(last.replace ? null : previous);
+  // A reopened survey can have acquired newer local revisions since the switch.
+  // Reversing an edit within that survey must advance its existing write base.
+  const sameSurvey = last.plan.issue.id === previous.id;
+  const returnToSaved = last.replace && (!sameSurvey || saveFailure ||
+    previous.revisionId === last.plan.issue.revisionId);
+  plan = returnToSaved ? last.plan : {...last.plan,issue:issueFor(previous,{datum:last.plan.issue.datum})};
+  autosave(returnToSaved ? null : previous);
   activePick = null;
   message('Restored ' + plan.name + ' · R' + plan.issue.revision + '.');
   render();
@@ -909,7 +918,7 @@ get('new-plan').onclick = () => {
     fileMenu.open = true;
     get('plan-name').focus();
     get('plan-name').select();
-    message('Started an empty plan. Add detectors or import a structure. Undo edit restores your previous layout.');
+    message('Started an empty plan. Add detectors or import a structure.', false, true);
   }
 };
 get('open-plan').onclick = () => get('plan-file').click();
@@ -931,7 +940,7 @@ get('plan-file').onchange = async event => {
         select(pair.upperId);
       }
       const downgraded = imported !== replacement;
-      message('Opened '+file.name+'.' + (downgraded ? ' ' + reviewReminder : ''),downgraded);
+      message('Opened '+file.name+'.' + (downgraded ? ' ' + reviewReminder : ''), downgraded, true);
     }
   } catch (error) {
     const reason = error instanceof SyntaxError ? 'Choose a .plan.json file saved from SciFi Muography.' : error.message;
@@ -960,7 +969,7 @@ get('use-live').onclick = () => {
   if (!livePlan) return;
   if (replaceSurvey(livePlan)) {
     livePlan = null; get('offered-setup').hidden = true;
-    message('Loaded the active telescope. Undo edit restores your previous layout.');
+    message('Loaded the active telescope.', false, true);
   }
 };
 get('dismiss-live').onclick = () => {livePlan=null;get('offered-setup').hidden=true;};
@@ -983,7 +992,9 @@ fileMenu.addEventListener('toggle', () => {
 get('recover-plan').onclick = () => {
   try {
     const source = store.read(get('recover-list').value);
-    if (replaceSurvey(asCopy(source))) message('Recovered ' + source.name + ' R' + source.issue.revision + ' as a separate survey.');
+    if (replaceSurvey(asCopy(source))) {
+      message('Recovered ' + source.name + ' R' + source.issue.revision + ' as a separate survey.', false, true);
+    }
   } catch (error) {
     message('Could not recover that revision. ' + error.message,true);
     recentSurveys();
