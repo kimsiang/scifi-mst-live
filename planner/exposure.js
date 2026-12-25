@@ -48,7 +48,9 @@ function field(labelText, unitText, config, update) {
   input.addEventListener('input', check);
   input.addEventListener('change', () => {
     check();
-    if (input.reportValidity()) update(input.valueAsNumber);
+    if (!input.validity.valid) return;
+    delete input.dataset.pending;
+    update(input.valueAsNumber);
   });
   input.addEventListener('keydown', event => {
     if (event.key === 'Enter') input.blur();
@@ -59,13 +61,14 @@ function field(labelText, unitText, config, update) {
 }
 
 function setValue(input, value) {
+  if (input.hasAttribute('data-pending')) return;
   if (input.valueAsNumber !== value) input.value = String(value);
   input.setCustomValidity('');
   input.removeAttribute('aria-invalid');
   input.closest('label').querySelector('.exp-error').textContent = '';
 }
 
-export function createExposure(host, { onSettings, onInspectPair }) {
+export function createExposure(host, { onSettings, onInspectPair, onPending }) {
   const section = element('section', 'exp-workspace');
   const inputs = element('section', 'exp-settings');
   inputs.append(element('h2', 'exp-settings-heading', 'Exposure parameters'));
@@ -77,7 +80,10 @@ export function createExposure(host, { onSettings, onInspectPair }) {
   const presetButtons = [[1, '1 day'], [14, '2 weeks'], [30, '30 days']].map(([days, text]) => {
     const button = element('button', 'exp-preset', text);
     button.type = 'button';
-    button.addEventListener('click', () => onSettings({ days }));
+    button.addEventListener('click', () => {
+      delete durationField.input.dataset.pending;
+      onSettings({ days });
+    });
     presets.append(button);
     return { button, days };
   });
@@ -123,15 +129,38 @@ export function createExposure(host, { onSettings, onInspectPair }) {
   method.append(summary, description);
   const assumptions = element('div', 'exp-assumptions');
   assumptions.setAttribute('role', 'status');
-  inputs.addEventListener('input', () => {
+  const discard = element('button', 'exp-preset', 'Restore applied values');
+  discard.type = 'button';
+  discard.hidden = true;
+  inputs.append(discard);
+  function pendingField() {
+    return inputs.querySelector('[data-pending]');
+  }
+  function reset() {
+    for (const input of inputs.querySelectorAll('[data-pending]')) delete input.dataset.pending;
+    discard.hidden = true;
+  }
+  discard.addEventListener('click', () => {
+    const field = pendingField();
+    reset();
+    onPending(true);
+    field?.focus();
+  });
+  function pause() {
     tiles.hidden = results.hidden = true;
     assumptions.textContent = inputs.querySelector(':invalid')
       ? 'Forecast paused. Correct the highlighted value.'
       : 'Press Enter or leave the field to recalculate.';
+    discard.hidden = false;
+  }
+  inputs.addEventListener('input', event => {
+    event.target.dataset.pending = '';
+    pause();
+    onPending(false);
   });
   inputs.addEventListener('focusout', event => {
     const field = event.target;
-    if (field.matches('.exp-input:valid') && tiles.hidden && !inputs.querySelector(':invalid')) {
+    if (field.matches('.exp-input:valid[data-pending]')) {
       // Restoring the original value before blur does not fire a change event.
       field.dispatchEvent(new Event('change'));
     }
@@ -151,6 +180,11 @@ export function createExposure(host, { onSettings, onInspectPair }) {
     setValue(transmissionField.input, Number((transmission * 100).toPrecision(12)));
     for (const option of presetButtons) option.button.setAttribute('aria-pressed', String(option.days === days));
 
+    if (pendingField()) {
+      pause();
+      return;
+    }
+    discard.hidden = true;
     const seconds = days * DAY_IN_SECONDS;
     const duration = days === 1 ? '1 day' : format(days) + ' days';
     const rois = plan.zones.filter(zone => zone.kind === 'roi');
@@ -234,5 +268,5 @@ export function createExposure(host, { onSettings, onInspectPair }) {
       chart.append(bar);
     }
   }
-  return { render };
+  return { render, reset, pendingField };
 }

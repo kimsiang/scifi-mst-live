@@ -118,7 +118,24 @@ export function validateIssue(value) {
   }
   const label = text(datum, 'Coordinate datum');
   if (label.length > 48) fail('Coordinate datum can have up to 48 characters.');
-  return {id, revision, date, datum:label, state:oneOf(state, ['draft', 'reviewed'], 'Issue state')};
+  const issue = {id, revision, date, datum:label, state:oneOf(state, ['draft', 'reviewed'], 'Issue state')};
+  // Surveys exported before v2.7 only have a survey-wide ID and a revision number.
+  if (!('revisionId' in value) && !('parentRevisionId' in value)) return issue;
+  const {revisionId, parentRevisionId} = value;
+  const validKey = key => typeof key === 'string' && /^[A-F0-9]{16}$/.test(key);
+  if (!validKey(revisionId)) fail('Revision ID needs 16 uppercase hexadecimal characters.');
+  if (parentRevisionId !== null && !validKey(parentRevisionId)) fail('Invalid parent revision ID.');
+  if (parentRevisionId === revisionId) fail('A revision cannot be its own parent.');
+  if (revision === 1 && parentRevisionId !== null) fail('The first revision cannot have a parent.');
+  return {...issue, revisionId, parentRevisionId};
+}
+
+// Only the original instrument arms share its stack by definition. Extra
+// panels have their own surveyed spans and can still be used geometrically.
+export function linkedStackSpan(panel, plan) {
+  if (panel.id !== 'upper-arm' && panel.id !== 'lower-arm') return undefined;
+  const setup = plan?.instrument?.parameters ?? (plan?.parts && instrumentCompatibility(plan).parameters);
+  return setup ? (setup.nsl - 1) * setup.lever : undefined;
 }
 
 export function validatePlan(raw) {
@@ -214,15 +231,12 @@ export function validatePlan(raw) {
       days: number(s.days, 'Exposure days', 0, 36525, true) },
     drawing: drawingSettings(raw.drawing)
   };
-  // Older surveys without instrument metadata can use the default stack
-  // only when the saved structure matches the laboratory reference model.
-  const missingSpan = panels.filter(p => p.stackSpan === undefined &&
-    (p.id === 'upper-arm' || p.id === 'lower-arm'));
-  if (missingSpan.length) {
-    const { parameters } = instrument ?? instrumentCompatibility(plan);
-    if (parameters) {
-      for (const panel of missingSpan) panel.stackSpan = (parameters.nsl - 1) * parameters.lever;
-    }
+  // Fill missing legacy spans. Preserve any explicit mismatch for operator
+  // correction while the clearance check uses the instrument's actual span.
+  for (const panel of panels) {
+    if (panel.stackSpan !== undefined) continue;
+    const span = linkedStackSpan(panel, plan);
+    if (span !== undefined) panel.stackSpan = span;
   }
   return plan;
 }

@@ -116,6 +116,80 @@ class Workspace(unittest.TestCase):
             self.assertIn(label, svg)
         self.assertNotIn("754 mm", svg)
 
+    def test_review_requires_applied_inputs_and_visible_detectors(self):
+        page = self.workspace("/planner/#exposure")
+        efficiency = page.locator(".exp-input").nth(2)
+        efficiency.fill("120")
+        efficiency.press("Tab")
+        page.click("#drawing-tab")
+        expect(page.locator("[data-act=svg]")).to_be_disabled()
+        page.click("#survey-trigger")
+        for selector in ("#save-plan", "#review-plan"):
+            expect(page.locator(selector)).to_be_disabled()
+        page.click("#fix-review")
+        expect(efficiency).to_be_focused()
+        expect(efficiency).to_have_value("120")
+        page.get_by_text("Restore applied values").click()
+        expect(efficiency).to_have_value("100")
+        page.click("#drawing-tab")
+        page.click(".fd-details summary")
+        north = page.locator("[data-key=northDeg]")
+        north.fill("45")
+        north.press("Tab")
+        north.fill("")
+        north.press("Tab")
+        for action in ("svg", "png", "print"):
+            expect(page.locator(f"[data-act={action}]")).to_be_disabled()
+        page.click("#survey-trigger")
+        expect(page.locator("#review-plan")).to_be_disabled()
+        page.click("#fix-review")
+        expect(north).to_be_focused()
+        page.click("[data-act=restore-north]")
+        expect(north).to_have_value("45")
+        page.uncheck("[data-layer=panels]")
+        page.click("#survey-trigger")
+        expect(page.locator("#review-plan")).to_be_disabled()
+        page.keyboard.press("Escape")
+        svg = self.download(page, "[data-act=svg]").decode()
+        self.assertIn("Hidden layers · Detectors", svg)
+        self.assertIn("DRAFT", svg)
+        self.assertNotIn(">Upper</text>", svg)
+        page.click("#survey-trigger")
+        page.click("#new-plan")
+        expect(page.locator("#review-plan")).to_be_disabled()
+
+    def test_independent_handoffs_have_distinct_sheet_keys(self):
+        page = self.workspace("/planner/#layout")
+        page.click("#survey-trigger")
+        original = self.download(page, "#save-plan")
+        keys = []
+        for angle in ("45", "60"):
+            other = self.workspace("/planner/#layout")
+            other.on("dialog", lambda d: d.accept())
+            other.set_input_files("#plan-file", {
+                "name": "survey.json", "mimeType": "application/json", "buffer": original,
+            })
+            expect(other.locator("#message")).to_contain_text("Opened")
+            other.click("#drawing-tab")
+            other.click(".fd-details summary")
+            other.fill("[data-key=northDeg]", angle)
+            other.press("[data-key=northDeg]", "Tab")
+            other.click("#survey-trigger")
+            other.click("#review-plan")
+            saved = json.loads(self.download(other, "#save-plan"))
+            issue = saved["issue"]
+            self.assertEqual(issue["revision"], 3)
+            self.assertEqual(issue["state"], "reviewed")
+            with other.expect_download() as result:
+                other.click("[data-act=svg]")
+            svg = result.value.path().read_text()
+            self.assertIn(issue["revisionId"], result.value.suggested_filename)
+            self.assertIn(issue["revisionId"], svg)
+            self.assertIn(issue["parentRevisionId"], svg)
+            self.assertIn(f"North {angle}°", svg)
+            keys.append(issue["revisionId"])
+        self.assertNotEqual(*keys)
+
     def test_phone_navigation_and_event_identity(self):
         for width, height in [(320, 720), (390, 844)]:
             with self.subTest(width=width):

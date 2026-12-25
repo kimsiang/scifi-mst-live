@@ -304,7 +304,8 @@ function dimensionSchedule(svg,rows,x,y,width,spacing){
 
 function drawingFilename(name,issue,status){
   const safe=value=>value.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').trim();
-  const suffix=`-set-out-${issue.id}-R${issue.revision}-${issue.date}-${safe(issue.datum)}-${status}`;
+  const key=issue.revisionId ? '-'+issue.revisionId : '';
+  const suffix=`-set-out-${issue.id}-R${issue.revision}${key}-${issue.date}-${safe(issue.datum)}-${status}`;
   // Keep the issue fields intact even for long, multibyte survey names.
   const encoder=new TextEncoder();
   let remaining=250-encoder.encode(suffix).length;
@@ -315,6 +316,12 @@ function drawingFilename(name,issue,status){
     prefix+=ch;
   }
   return prefix+suffix;
+}
+
+export function reviewContent(plan) {
+  if (!plan.panels.length) return 'Add a detector in Layout before field review.';
+  if (plan.drawing.layers?.panels === false) return 'Show the Detectors layer before field review.';
+  return '';
 }
 
 export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
@@ -338,13 +345,16 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
   const clipped=views.map((v,i)=>v.clipped?(i?'section':'plan'):null).filter(Boolean);
   const warning=clipped.length?'Selected scale exceeds the '+clipped.join(' and ')+' frame. Choose Auto or a larger denominator.':'';
   const issue=plan.issue ?? {id:'Unassigned',revision:'—',date:'Undated',datum:'Unspecified',state:'draft'};
-  const reasons=[];
+  const contentWarning = reviewContent(plan);
+  const hiddenLayers = Object.entries(layerNames).filter(([key]) => !cfg.layers[key]).map(([,name]) => name);
+  const reasons=contentWarning ? ['Detector geometry missing'] : [];
   if(clipped.length)reasons.push('Clipped '+clipped.join(' and '));
   if(conflicts.length)reasons.push(conflicts.length+' unresolved · '+shortText(conflicts[0],62));
   const draft=issue.state!=='reviewed' || reasons.length>0;
   const status=draft?'DRAFT':'REVIEWED';
   const filename=drawingFilename(plan.name,issue,status);
-  const issueText=[plan.name,'ID '+issue.id,'Rev '+issue.revision,issue.date,'Datum '+issue.datum,status].join(' · ');
+  const issueText=[plan.name,'ID '+issue.id,'Rev '+issue.revision,issue.revisionId,
+    issue.parentRevisionId && 'Parent '+issue.parentRevisionId,issue.date,'Datum '+issue.datum,status].filter(Boolean).join(' · ');
   const marks=[];
   function newPage(title,page){
     const description=title+' · '+issueText;
@@ -354,6 +364,7 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     marks.push(appendDrawingMark(svg,m,6.5,15));
     label(svg,m+16,11,'Muon Technology Laboratory',3.8,{'font-weight':700,fill:colors.upper});
     label(svg,m+16,20.5,title,6.5,{'font-weight':700});
+    if (issue.revisionId) label(svg,W/2,10,'Key '+issue.revisionId,3.2,{'text-anchor':'middle',fill:colors.muted});
     label(svg,W/2,17,status,5.8,{fill:draft?colors.cut:colors.lower,'font-weight':700,'text-anchor':'middle'});
     const folio=appendix?' · Sheet '+page+' of 2':'';
     label(svg,W-m,11,'SciFi Muography'+folio,3.4,{'text-anchor':'end',fill:colors.muted});
@@ -363,6 +374,8 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     label(svg,m+86,27,issue.date);
     label(svg,m+109,27,'Datum '+issue.datum);
     rule(svg,[m,30],[W-m,30],{stroke:colors.ink,'stroke-width':0.5});
+    if (hiddenLayers.length) label(svg,m,H-8.7,'Hidden layers · '+hiddenLayers.join(', '),3.2,{fill:colors.cut});
+    if (issue.parentRevisionId) label(svg,W-m,H-8.7,'Parent '+issue.parentRevisionId,3.2,{'text-anchor':'end',fill:colors.muted});
     if(reasons.length)label(svg,m,H-5,reasons.join('  /  '),3.2,{fill:colors.cut,'font-weight':700});
     if(conflicts.length)svgNode('desc',{},svg,conflicts.join('\n'));
     return svg;
@@ -434,7 +447,11 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
   const y=footer;
   if(scheduleHeight)dimensionSchedule(svg,measurements,m,y-scheduleHeight+1,W-2*m,6);
   rule(svg,[m,y+1],[W-m,y+1],{stroke:colors.ink,'stroke-width':0.45});
-  const symbolSet=[['Upper',colors.upper],['Lower',colors.lower],['ROI',colors.roi],['Exclusion',colors.exclusion]];
+  const symbolSet=[
+    ['Upper',colors.upper, 'upper'], ['Lower',colors.lower, 'lower'],
+    ['ROI',colors.roi, 'roi'], ['Exclusion',colors.exclusion, 'exclusion']
+  ].filter(([, , key]) => records.some(({type,o}) =>
+    (type==='panels' && o.role===key) || (type==='zones' && o.kind===key)));
   let xpos=m;
   for(const [text,stroke] of symbolSet){
     svgNode('rect',{x:xpos,y:y+4.8,width:3.4,height:2.6,stroke,fill:'white','stroke-width':0.55,'stroke-dasharray':text==='Exclusion'?'1.2 0.45':undefined},svg);
@@ -461,7 +478,7 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     pages.push(list);
   }
   return {
-    svg,pages,warning,clipped,draft,filename,issueText,W,H,brandReady:Promise.all(marks),
+    svg,pages,warning,clipped,draft,contentWarning,filename,issueText,W,H,brandReady:Promise.all(marks),
     measurements:allMeasurements, frames:{plan:boxes[0],section:boxes[1]}
   };
 }
@@ -609,10 +626,12 @@ export function createDrawing(host,{onChange,onPick,onPending}){
           </fieldset>
           <fieldset><legend>Orientation and linework</legend>
             <div class="fd-fields">
-              <label>North clockwise from +Y (°)<input type="number" step="any" data-key="northDeg"></label>
+              <label>North clockwise from +Y (°)<input type="number" step="any" required data-key="northDeg"></label>
               <label>Structure ink<input type="color" data-key="ink"></label>
               <label>Line weight<select data-key="weight"><option value="standard">Standard</option><option value="bold">Bold</option></select></label>
             </div>
+            <p class="fd-invalid" role="alert" hidden></p>
+            <button type="button" data-act="restore-north" hidden>Restore applied north</button>
             <button type="button" data-act="pick-north">Pick north on scene</button>
           </fieldset>
         </div>
@@ -670,12 +689,24 @@ export function createDrawing(host,{onChange,onPick,onPending}){
     preview.scrollTop=view==='sheet'?0:(preview.scrollHeight-preview.clientHeight)/2;
   });
   function report(s){$('.fd-status').textContent=s;}
+  const northField = $('[data-key="northDeg"]');
+  function northPending() {
+    return northField.hasAttribute('data-pending');
+  }
+  function setNorthPending(pending) {
+    northField.toggleAttribute('data-pending',pending);
+    const invalid=pending && !northField.validity.valid;
+    northField.setAttribute('aria-invalid',String(invalid));
+    $('.fd-invalid').hidden=!invalid;
+    $('.fd-invalid').textContent=invalid ? 'Enter a numeric north angle. Applied value '+fmt(cfg.northDeg)+'°.' : '';
+    $('[data-act="restore-north"]').hidden=!pending;
+  }
   function sectionPending(){
     if(!cfg)return false;
     const applied=cfg.section.flat();
     return inputs.some((field,i)=>field.valueAsNumber!==applied[i]);
   }
-  function blocked(){return exportBlock || sectionPending() || (sheet.warning && !draft.checked);}
+  function blocked(){return exportBlock || northPending() || sectionPending() || (sheet.warning && !draft.checked);}
   function refreshActions(){
     const pending=sectionPending();
     $('.fd-pending').hidden=!pending;
@@ -690,12 +721,19 @@ export function createDrawing(host,{onChange,onPick,onPending}){
   function reset(){
     draft.checked=false;
     if(!cfg)return;
+    setNorthPending(false);
+    northField.value=String(cfg.northDeg);
     cfg.section.flat().forEach((v,i)=>{inputs[i].value=String(v);});
     report('');
     refreshActions();
   }
   root.addEventListener('input',e=>{
     if(e.target.hasAttribute('data-xy'))refreshActions();
+    if(e.target===northField){
+      setNorthPending(!northField.validity.valid || northField.valueAsNumber!==cfg.northDeg);
+      refreshActions();
+      onPending?.();
+    }
   });
   root.addEventListener('change',e=>{
     const key=e.target.dataset.key, val=e.target.value;
@@ -711,7 +749,10 @@ export function createDrawing(host,{onChange,onPick,onPending}){
     if(e.target.dataset.layer){
       onChange({layers:{...cfg.layers,[e.target.dataset.layer]:e.target.checked}});
     }else if(key){
-      if(key==='northDeg' && (!val.trim()||!Number.isFinite(Number(val)))){report('Enter a numeric north angle.');return;}
+      if(key==='northDeg'){
+        if(!northField.validity.valid) return;
+        setNorthPending(false);
+      }
       const numeric=key==='northDeg'||(key.endsWith('Scale')&&val!=='auto');
       onChange({[key]:numeric?Number(val):val});report('');
     }
@@ -722,7 +763,21 @@ export function createDrawing(host,{onChange,onPick,onPending}){
     const output=sheet, base=output.filename;
     const exporting=['svg','png','print'].includes(action);
     try{
-      if(action==='discard'){reset();inputs[0].focus();return;}
+      if(action==='restore-north'){
+        northField.value=String(cfg.northDeg);
+        setNorthPending(false);
+        refreshActions();
+        onPending?.();
+        northField.focus();
+        return;
+      }
+      if(action==='discard'){
+        cfg.section.flat().forEach((v,i)=>{inputs[i].value=String(v);});
+        report('');
+        refreshActions();
+        inputs[0].focus();
+        return;
+      }
       if(action==='review'){$('.fd-details').open=true;inputs[0].focus();return;}
       if(action==='auto-fit'){
         onChange(Object.fromEntries(output.clipped.map(view=>[view+'Scale','auto'])));
@@ -734,7 +789,7 @@ export function createDrawing(host,{onChange,onPick,onPending}){
         }
         const [ax,ay,bx,by]=inputs.map(i=>Number(i.value));
         if(Math.hypot(ax-bx,ay-by)<1e-6){report('Use two distinct section points.');return;}
-        if(onChange({section:[[ax,ay],[bx,by]]})!==false)reset();
+        if(onChange({section:[[ax,ay],[bx,by]]})!==false)refreshActions();
         return;
       }
       if(action==='pick-section'||action==='pick-north')onPick(action==='pick-section'?'section':'north');
@@ -755,7 +810,7 @@ export function createDrawing(host,{onChange,onPick,onPending}){
     }catch(error){report(error?.message || 'The export could not be completed on this device.');}
     finally{if(exporting){preparing=false;refreshActions();}}
   });
-  return {reset,sectionPending,render(plan,conflictMessages=[],blockedReason=''){
+  return {reset,sectionPending,northPending,render(plan,conflictMessages=[],blockedReason=''){
     const pending=sectionPending();
     cfg=defaults(plan);sheet=drawSheet(plan,cfg,conflictMessages);
     exportBlock=blockedReason;
@@ -764,6 +819,7 @@ export function createDrawing(host,{onChange,onPick,onPending}){
     draft.checked=false;
     report('');
     for(const key of keys){
+      if(key==='northDeg' && northPending())continue;
       const el=$(`[data-key="${key}"]`), value=String(cfg[key]);
       if(key.endsWith('Scale') && !Array.from(el.options).some(opt=>opt.value===value))el.add(new Option('1 : '+value,value));
       el.value=value;
@@ -772,7 +828,8 @@ export function createDrawing(host,{onChange,onPick,onPending}){
     root.querySelectorAll('[data-layer]').forEach(el=>{el.checked=cfg.layers[el.dataset.layer];});
     $('.fd-warn').hidden=!sheet.warning;
     $('.fd-warn span').textContent=sheet.warning;
-    $('.fd-draft').hidden=!conflictMessages.length;
+    $('.fd-draft').hidden=!conflictMessages.length && !sheet.contentWarning;
+    $('.fd-draft').textContent=(sheet.contentWarning || 'Unresolved clearance conflicts.')+' Every export is marked DRAFT.';
     $('[data-paper]').textContent=cfg.paper;
     showView();
     $('.fd-dimensions').hidden=!sheet.measurements.length;

@@ -1,6 +1,6 @@
 import { DEF, SIM } from './instrument-core.js';
 import { physicalParameters } from './instrument-parameters.js';
-import { instrumentCompatibility } from './model.js';
+import { instrumentCompatibility, linkedStackSpan } from './model.js';
 
 const MAX_ATTEMPTS = 400;
 const near = (a, b) => Math.abs(a - b) <= 1e-7;
@@ -35,7 +35,13 @@ export function inspectInstrument(plan, upperId, lowerId) {
   if (!near(upper.t, thickness) || !near(lower.t, thickness)) {
     return unsupported('Panel thickness differs from the superlayer thickness in the saved fibre setup.');
   }
-  const gap = halfSpan - (parameters.objZ + thickness + (parameters.nsl - 1) * parameters.lever) / 2;
+  const span = (parameters.nsl - 1) * parameters.lever;
+  for (const panel of [upper, lower]) {
+    if (!near(panel.stackSpan ?? linkedStackSpan(panel, plan), span)) {
+      return unsupported(`${panel.name} needs a verified ${span} mm stack span for the saved fibre setup.`);
+    }
+  }
+  const gap = halfSpan - (parameters.objZ + thickness + span) / 2;
   try {
     const mapped = physicalParameters({ ...parameters, detX: upper.w, detY: upper.d, gap });
     const complete = { ...DEF, ...mapped };

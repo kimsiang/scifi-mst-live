@@ -84,6 +84,8 @@ The tests cover registered CAD assemblies, finite-area numerical reference calcu
 - **v2.5** — Focus the detector canvas to use shortcuts. Reset requires confirmation. Keyboard users can enter coordinates during any pick and return to the trigger with Escape. Both instrument entry points respect reduced motion. A paused, settled view sleeps until an interaction, simulation update or resize requires another frame.
 - **v2.6** — Portable plans restore the selected detector pair. Review checks the sheet bounds. A storage failure during conflict recovery preserves the separate copy and keeps drawing export on hold.
 
+- **v2.7.1** — Field review checks detector visibility, pending north and exposure edits, stack spans and clearance against structures. Overlapping mesh bounds require a clearance check and keep the drawing in draft. Revisions carry a unique key and parent reference. Compare the full keys when two teams edit separate copies of the same survey.
+
 ### Browser acceptance
 
 With Python Playwright and Chromium installed, run `python tests/workspace.py`. Set `CHROMIUM_PATH` to use an existing Chromium executable. The tests serve the repository on loopback and exercise the portable renderer in isolated browser profiles. They cover a second operator reopening a survey, invalid inputs, blocked exports, detector pair selection, event identity, keyboard recovery and concurrent edits when storage fills.
