@@ -12,7 +12,7 @@
 .exp-workspace *, .exp-workspace *::before, .exp-workspace *::after { box-sizing: border-box; }
 .exp-workspace [hidden] { display: none; }
 .exp-assumptions { border-left: 3px solid var(--teal); padding: .35rem .8rem; font-size: .92rem; color: var(--ink); }
-.exp-error:empty { display: none; }
+.exp-assumptions:empty, .exp-error:empty { display: none; }
 .exp-error { font-size: .88rem; color: var(--danger); }
 .exp-input-line:has([aria-invalid=true]) { outline: 2px solid var(--danger); }
 .exp-pairs td { overflow-wrap: anywhere; }

@@ -1,5 +1,6 @@
-import { importMeshes, makeId, LIMITS } from './model.js';
+import { importMeshes, makeId, LIMITS, zoneLabel } from './model.js';
 import { clearanceEnvelope, placeNewPanel } from './clearance.js';
+import { displayEventId } from './event-id.js';
 
 const GROUPS = [
   ['panels', 'Detectors'], ['zones', 'ROI and exclusions'],
@@ -60,9 +61,9 @@ function labelledField(title, control) {
   label.append(el('span', '', title), control);
   return label;
 }
-function distinctName(objects, base) {
+export function distinctName(objects, base, start = 1) {
   const existing = new Set(objects.map(obj => obj.name));
-  let n = 1;
+  let n = start;
   while (existing.has(`${base} ${n}`)) n++;
   return `${base} ${n}`;
 }
@@ -72,7 +73,7 @@ export function focusInView(control) {
   control.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
-export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
+export function createEditor(host, { onChange, onSelect, onPick, onMessage, onReplay }) {
   let plan, selection, formKey, listKey, bindings = [], importPending = false;
   const objectButtons = new Map();
   let lastListSelection = null;
@@ -92,6 +93,8 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
   host.replaceChildren(root);
 
   const strip = document.getElementById('selection-strip');
+  const added = document.getElementById('roi-added');
+  const addedStatus = document.getElementById('roi-added-status');
   const phone = window.matchMedia('(max-width: 800px)');
   const bar = el('div', 'edi-quick-bar');
   const summary = el('div', 'edi-quick-summary');
@@ -122,6 +125,24 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
     back.hidden = !mode;
     addButton.setAttribute('aria-expanded', String(!addMenu.hidden));
     importButton.setAttribute('aria-expanded', String(!importer.hidden));
+  }
+  function clearRegionFeedback() {
+    added.hidden = true;
+  }
+  form.addEventListener('input', clearRegionFeedback);
+  function confirmRegion() {
+    setPanel(null);
+    addedStatus.querySelector('strong').textContent = 'Added ' + locate()[1].name;
+    added.hidden = false;
+    addedStatus.focus({ preventScroll: true });
+    if (phone.matches) strip.scrollIntoView({ block: 'end' });
+    else added.scrollIntoView({ block: 'nearest' });
+  }
+  function focusObject() {
+    setPanel(null);
+    const current = objectButtons.get(selection);
+    if (phone.matches) focusInView(current ? edit : add);
+    else focusInView(current ?? addButton);
   }
   function openPanel(mode, target) {
     setPanel(mode);
@@ -236,11 +257,12 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
     importButton.classList.toggle('edi-choice', phone.matches);
     if (phone.matches) {
       addMenu.append(importButton);
+      bar.before(added);
       strip.append(addMenu, importer, form);
     } else {
       commands.append(importButton);
       library.before(addMenu, importer);
-      library.after(form);
+      library.after(added, form);
     }
     setPanel(null);
   }
@@ -290,8 +312,9 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
         for (const obj of plan[group]) {
           const [key, label] = typeOf(group, obj);
           const row = el('button', `edi-object edi-${key}`);
-          row.type = 'button'; row.setAttribute('aria-label', `${obj.name}, ${label}`);
-          row.append(icon(key), el('span', '', obj.name));
+          const name = group === 'zones' ? zoneLabel(plan.zones, obj) : obj.name;
+          row.type = 'button'; row.setAttribute('aria-label', `${name}, ${label}`);
+          row.append(icon(key), el('span', '', name));
           row.addEventListener('click', () => {
             onSelect(obj.id);
             openPanel(phone.matches ? 'edit' : null);
@@ -307,7 +330,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
       library.scrollTop = scroll;
     }
     for (const [id, row] of objectButtons) row.setAttribute('aria-pressed', String(id === selection));
-    if (selection !== lastListSelection) {
+    if (selection !== lastListSelection && !host.hidden) {
       const row = objectButtons.get(selection);
       if (row) {
         row.parentElement.open = true;
@@ -317,6 +340,39 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
       }
       lastListSelection = selection;
     }
+  }
+
+  function sourceFit() {
+    const panel = el('div','edi-source');
+    const id = el('output');
+    id.setAttribute('aria-live','off');
+    const revision = el('span');
+    const point = el('span');
+    const shift = el('span');
+    const warning = el('span','edi-replay-warning');
+    warning.setAttribute('role','alert');
+    const replay = button('Replay source event', () => {
+      try {
+        onReplay(locate()[1].provenance);
+      } catch (error) {
+        warning.textContent = error.message;
+        warning.scrollIntoView({block:'nearest'});
+      }
+    });
+    panel.append(el('strong','','Source fit'), id, revision, point, shift, replay, warning);
+    form.append(panel);
+    bindings.push(item => {
+      const fit = item.provenance;
+      const issue = fit.setupIssue;
+      displayEventId(id,fit,fit);
+      revision.textContent = 'Setup R' + issue.revision + ' · ' + issue.revisionId.slice(0,8);
+      if (issue.id !== plan.issue.id) revision.textContent += ' · Survey ' + issue.id;
+      const original = fit.poca.map(v => +v.toFixed(3));
+      point.textContent = 'PoCA (' + original.join(', ') + ')\u00a0mm · ' + +fit.thetaMrad.toFixed(2) + '\u00a0mrad';
+      const offset = Math.hypot(...AXES.map((axis,i) => item[axis] - original[i]));
+      shift.textContent = 'Centre offset ' + +offset.toFixed(3) + ' mm';
+      warning.textContent = '';
+    });
   }
 
   function inspector(group, obj) {
@@ -381,6 +437,8 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
       form.append(value, button('Pick a new dimension', event => startPick('measure', event.currentTarget), 'measurements'));
     } else {
       line('Centre position (mm)', AXES.map(axis => prop(axis, axis.toUpperCase(), { number: true, fullLabel: `Centre ${axis.toUpperCase()} (mm)` })));
+      if (obj.provenance) sourceFit();
+      else if (obj.kind === 'roi') form.append(el('p','edi-hint','No source event recorded.'));
       const thickness = group === 'panels' ? 't' : 'h';
       line(obj.vertices ? 'Mesh bounds (mm)' : group === 'panels' ? 'Panel dimensions (mm)' : 'Dimensions (mm)',
         [['w', 'Width'], ['d', 'Depth'], [thickness, group === 'panels' ? 'Thickness' : 'Height']].map(([key, label]) =>
@@ -394,7 +452,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
         });
         form.append(prop('yaw', 'Rotation about Z (°)', { number: true, angle: true }),
           input('Clearance margin per face (mm)', item => item.margin ?? 0, margin => ({margin}), {number:true, nonnegative:true}),
-          envelope, el('p', 'edi-hint', 'Dashed outlines include the detector stack. Enter measured allowances for frames, electronics and cables.'));
+          envelope, el('p', 'edi-hint', 'Dashed outlines include the stack. Add measured clearance for frames, electronics and cabling.'));
       }
       form.append(button('Place in scene', event => startPick('place', event.currentTarget), 'place'));
     }
@@ -427,20 +485,21 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
     if (linked.length) onMessage('Removed ' + obj.name + ' and linked dimensions (' + linked.length + ').');
   }
   function render(nextPlan, id) {
+    if (nextPlan !== plan || id !== selection) clearRegionFeedback();
     plan = nextPlan; selection = id;
     listObjects();
     const [group, selected] = locate();
     edit.disabled = !selected;
-    selectedName.textContent = selected?.name ?? 'No object selected';
+    selectedName.textContent = group === 'zones' && selected ? zoneLabel(plan.zones, selected) : selected?.name ?? 'No object selected';
     if (!selected) {
       position.textContent = objectButtons.size ? 'Select in scene or list' : 'Add an object to start';
       if (!form.hidden && phone.matches) setPanel(null);
     } else if (group === 'measurements') {
       position.textContent = `Distance ${+lengthOf(selected).toFixed(2)} mm`;
     } else {
-      position.textContent = AXES.map(axis => `${axis.toUpperCase()} ${+selected[axis].toFixed(3)}`).join('   ') + ' mm';
+      position.textContent = AXES.map(axis => `${axis.toUpperCase()} ${+selected[axis].toFixed(3)}`).join('   ') + '\u00a0mm';
     }
-    const key = selected ? `${group}:${selected.id}:${typeOf(group, selected)[0]}:${!!selected.panelIds}` : '';
+    const key = selected ? `${group}:${selected.id}:${typeOf(group, selected)[0]}:${!!selected.panelIds}:${!!selected.provenance}` : '';
     if (key !== formKey) {
       formKey = key; bindings = []; form.replaceChildren();
       if (selected) inspector(group, selected);
@@ -448,5 +507,6 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
     }
     if (selected) bindings.forEach(sync => sync(selected));
   }
-  return { render, restorePick, enterCoordinates, focusSelection: () => openPanel('edit') };
+  return { render, restorePick, enterCoordinates, confirmRegion, clearRegionFeedback, focusObject,
+    focusSelection: () => openPanel('edit') };
 }

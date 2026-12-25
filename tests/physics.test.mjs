@@ -54,6 +54,61 @@ test('finite rectangular acceptance agrees with independent quadrature within 1%
   for (const p of configs) close(estimate(p).summedHz, referenceRate(p), 0.01, 'pair rate');
 });
 
+test('reflected pairs match independent short-gap integrals and full ROIs inherit pair error', () => {
+  // For equal squares, integrate (500−|u|)(500−|v|) H⁴/r⁶ with SciPy
+  // dblquad over the four quadrants of [-500,500]², r² = H²+(u+x)²+v².
+  // For unequal rotated panels use direct 4D Gauss–Legendre quadrature
+  // (64 and 96 nodes per axis agree to the precision quoted here).
+  const cases = [
+    {h:754, x:0, daily:468068.110392},
+    {h:100, x:550, daily:33866.314635},
+    {h:300, x:550, daily:152506.861629},
+    {h:12, x:550, daily:42.525016},
+    {h:100, x:310, y:-207, upper:{d:325, yaw:-18}, lower:{w:420, d:640, yaw:31}, daily:543226.863906},
+    {h:40, x:275, y:105, upper:{w:125, d:710, yaw:7}, lower:{w:365, d:155, yaw:-45}, daily:385.465139},
+  ];
+  for (const {h, x, y = 0, upper, lower, daily} of cases) {
+    const p = plan([panel('U', 'upper', h/2, {t:4, ...upper}),
+                    panel('L', 'lower', -h/2, {t:4, x, y, ...lower})],
+                   [zone('bundle', 'roi', {w:2000, d:2000, h:10})]);
+    p.settings = {intensity:70, efficiency:1, transmission:1};
+    const [pair] = estimate(p).pairs;
+    close(pair.hz * 86400, daily, 0.01, 'daily coincidences');
+    assert.ok(pair.errorHz > 0 && pair.errorHz <= 0.01 * pair.hz);
+    assert.equal(pair.roiRates.bundle, pair.hz);
+    assert.equal(pair.roiErrorsHz.bundle, pair.errorHz);
+    for (const arm of p.panels) {
+      arm.x *= -1;
+      arm.yaw *= -1;
+    }
+    const mirrored = estimate(p);
+    close(mirrored.summedHz, pair.hz, 1e-8, 'reflected coincidence rate');
+    p.settings.transmission = 0.5;
+    assert.equal(estimate(p).pairs[0].errorHz, 0.5 * mirrored.pairs[0].errorHz);
+  }
+});
+
+test('an unresolved grazing pair propagates through totals without overriding physical zeroes', () => {
+  const p = plan([panel('U', 'upper', 0.1), panel('edge', 'lower', 0, {x:501}),
+                  panel('valid', 'lower', -500)],
+                 [zone('wide', 'roi', {w:2000}), zone('beyond', 'roi', {z:1000})]);
+  const result = estimate(p);
+  const [edge, valid] = result.pairs;
+  assert.equal(edge.hz, null);
+  assert.equal(edge.errorHz, null);
+  assert.equal(edge.roiRates.wide, null);
+  assert.equal(edge.roiErrorsHz.wide, null);
+  assert.equal(edge.roiRates.beyond, 0);
+  assert.ok(valid.hz > 0);
+  assert.equal(result.summedHz, null);
+  assert.equal(result.summedRoiHz, null);
+  p.settings.transmission = 0;
+  const dark = estimate(p);
+  assert.equal(dark.summedHz, 0);
+  assert.equal(dark.summedRoiHz, 0);
+  assert.equal(dark.pairs[0].errorHz, 0);
+});
+
 test('very close aligned planes approach the hemisphere limit of the smaller panel', () => {
   const p = plan([panel('U', 'upper', 0.02, { d: 250 }), panel('L', 'lower', 0)]);
   const limit = 0.5 * 0.25 * Math.PI / 2 * p.settings.intensity * p.settings.efficiency ** 2;

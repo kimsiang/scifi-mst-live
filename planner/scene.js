@@ -1,5 +1,6 @@
 // Orthographic, Z-up survey viewer. Model coordinates are in millimetres.
 // The same projection drives rendering, hit testing, placement and dragging.
+import { zoneLabel } from './model.js';
 import { buildHardwareView } from './hardware-render.js';
 import { clearanceEnvelope } from './clearance.js';
 
@@ -294,7 +295,7 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
       labels.push({ anchor: midpoint(a, b), text: fmt(length) + ' mm', color: tint, id: measure.id, dx: 7 });
     }
     const selectedZone = !view.readOnly && plan.zones.find(z => z.id === view.selectedId);
-    if (selectedZone) labels.push({ anchor: p(point(selectedZone)), text: selectedZone.name, color: PALETTE[selectedZone.kind][2], id: selectedZone.id, dx: -16 });
+    if (selectedZone) labels.push({ anchor: p(point(selectedZone)), text: zoneLabel(plan.zones, selectedZone), color: PALETTE[selectedZone.kind][2], id: selectedZone.id, dx: -16 });
     // Keep selected equipment labelled even with many imported components.
     const shown = detectors.length <= 6 ? detectors : detectors.filter(d => d.obj.id === view.selectedId);
     for (const det of shown) {

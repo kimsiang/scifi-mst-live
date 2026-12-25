@@ -74,14 +74,29 @@ h2, .panel > summary { font-weight: 650; font-size: 1.04rem; letter-spacing: -.0
 .spec-strip dt { font-size: .77rem; color: var(--dim); }
 .spec-strip dd { margin: .15rem 0 0; font-weight: 630; color: var(--ink); font-size: .96rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .event-id, .meta, .image-meta, .cap, .note { font-size: .81rem; color: var(--dim); }
-.event-id { display: flex; flex-wrap: wrap; gap: .2rem .55rem; align-items: baseline; justify-content: space-between; }
-.event-id b { font: 620 .875rem/1.4 var(--mono); color: var(--ink); overflow-wrap: anywhere; }
-.event-playback { padding-block: .55rem .85rem; }
+.event-id {
+  display: flex; align-items: center; gap: .4rem; min-height: 36px;
+  color: var(--blue); list-style: none;
+}
+.event-id::-webkit-details-marker { display: none; }
+.event-id::before {
+  content: ""; width: .45rem; height: .45rem; flex: none; margin-inline: .1rem;
+  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg);
+}
+.event-guide[open] .event-id::before { transform: rotate(45deg); }
+.event-id > span { text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.event-id b { margin-left: auto; font: 620 .875rem/1.4 var(--mono); color: var(--ink); overflow-wrap: anywhere; text-align: right; }
+.event-guide dl, .event-guide p { padding: .6rem; font-size: .875rem; color: var(--slate); }
+.event-guide dl { display: grid; grid-template-columns: auto 1fr; gap: .45rem .65rem; background: var(--subtle); }
+.event-guide dt, .event-guide strong { font-weight: 630; color: var(--ink); }
+.event-guide dd { margin: 0; }
+.event-guide p { background: var(--success-bg); margin-bottom: .6rem; }
+.event-playback { padding-bottom: .85rem; }
 .inspector-body, .run-body, .tune-body, .performance-body, #slice-data { padding: .8rem 1rem; }
 .badge { display: flex; gap: .5rem; align-items: center; color: var(--teal); font-size: .86rem; font-weight: 600; }
 .badge i { width: .45rem; height: .45rem; flex: none; background: currentColor; border-radius: 1px; }
 .badge.miss { color: var(--amber); }
-.transport { display: flex; gap: .43rem; align-items: center; flex-wrap: wrap; margin-top: .45rem; }
+.transport { display: flex; gap: .43rem; align-items: center; flex-wrap: wrap; }
 .btn, .plain-button, select, .presets button,.pitem,.seg button,.tabs button { min-height: 32px; font-size: .875rem; }
 .btn, .presets button, .pitem, select { border: 1px solid var(--control); color: var(--ink); background: var(--surface); border-radius: 4px; padding: .28rem .65rem; }
 .btn { font-weight: 620; }
@@ -106,13 +121,21 @@ select { appearance: none; background: var(--surface) url("data:image/svg+xml,%3
 .log-section { border-top: 0; margin-top: .15rem; }
 .log-section > summary, .control-detail > summary { color: var(--heading); font-size: .875rem; }
 .log { font: .78rem/1.6 var(--mono); color: var(--mute); margin-top: .4rem; }
+.log button {
+  display: block; width: 100%; padding: .55rem; min-height: 44px; text-align: left;
+  background: var(--surface); color: var(--blue); border: 0; border-top: 1px solid var(--line);
+  font: inherit; font-size: .85rem; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer;
+}
+.log button:hover { background: var(--raised); }
+.log button[aria-pressed=true] { background: var(--selected); color: var(--ink); font-weight: 700; }
+#angle-feedback { color: var(--amber); background: var(--warning-bg); padding: .55rem .7rem; }
 .log .no { color: var(--amber); }
 .row, .seg, .imgtools { display: flex; flex-wrap: wrap; align-items: center; gap: .38rem .6rem; }
 .lab, .vol, .chk { font-size: .875rem; color: var(--mute); }
 .chk, .vol { display: inline-flex; align-items: center; gap: .37rem; }
 input[type=checkbox], input[type=range] { accent-color: var(--teal); }
 input[type=checkbox] { width: 15px; height: 15px; margin: 0; }
-input[type=range] { min-width: 0; }
+input[type=range] { min-width: 0; min-height: 24px; }
 .seg, .tabs { display: inline-flex; gap: 0; flex-wrap: nowrap; align-items: stretch; border: 1px solid var(--control); border-radius: 4px; overflow: hidden; max-width: 100%; }
 .seg button, .tabs button { border: 0; border-radius: 0; padding: .25rem .55rem; background: var(--surface); color: var(--mute); font-weight: 550; }
 .seg button:hover, .tabs button:hover { background: var(--paper); }
@@ -160,7 +183,7 @@ input[type=range] { min-width: 0; }
 .expo > div { display: flex; justify-content: space-between; gap: .5rem; padding-top: .35rem; }
 .expo dd { margin: 0; color: var(--ink); }
 .imgtools .chk { color: var(--mute); }
-.image-meta { margin-bottom: .65rem; }
+.image-meta { margin-bottom: .65rem; text-wrap: balance; }
 .slices { align-items: start; }
 .slice { min-width: 0; }
 .sh { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem .5rem; font-size: .875rem; margin-bottom: .35rem; }
@@ -177,7 +200,7 @@ input[type=range] { min-width: 0; }
   .camera button { padding-inline: .42rem; }
   .app { padding-inline: 12px; }
 }
-@media (max-width: 720px) {
+@media (max-width: 610px), (max-width: 720px) and (min-height: 481px) {
   .app { padding: .65rem max(10px,env(safe-area-inset-right)) 1.6rem max(10px,env(safe-area-inset-left)); }
   .page-head { display: grid; grid-template-columns: 1fr auto; gap: .1rem .3rem; margin-bottom: .65rem; }
   .page-head > div { display: contents; }
@@ -189,7 +212,7 @@ input[type=range] { min-width: 0; }
   .imgp { order: 4; } .tune { order: 5; } .performance { order: 6; }
   .assembly-head { padding-block: .5rem; }
   .stagebox { height: clamp(210px,43dvh,460px); }
-  .event-playback { padding: .5rem .65rem .6rem; border-bottom: 1px solid var(--line); }
+  .event-playback { padding: 0 .65rem .6rem; border-bottom: 1px solid var(--line); }
   .transport .btn, .transport select { min-height: 44px; }
   .transport .btn { flex: 1; padding-inline: .35rem; }
   .spec-strip div { padding: .5rem .43rem; }
@@ -205,15 +228,33 @@ input[type=range] { min-width: 0; }
   .camera { width: 100%; }
   .camera button { flex: 1; }
 }
+@media (max-width: 383px) {
+  .legend { display: grid; grid-template-columns: 1fr 1fr; padding-block: .3rem; }
+}
 @media (max-width: 359px) {
   .page-head h1 { font-size: 1.45rem; }
   .stagebox { height: clamp(200px,39dvh,380px); }
-  .legend { display: grid; grid-template-columns: 1fr 1fr; padding-block: .3rem; }
   .transport { gap: .3rem; }
   .transport .btn { flex: auto; }
   .event-id b { font-size: .83rem; }
 }
+/* Use the available height for the instrument on compact phones. */
+.compact-playback { padding-top: .25rem; }
+.compact-playback .page-head { margin-bottom: .25rem; }
+.compact-playback .page-head p { display: none; }
+.compact-playback .assembly-head { padding-block: .25rem; }
+.compact-playback .assembly-head h2 { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.compact-playback .camera { width: 100%; }
+.compact-playback .camera button { flex: 1; }
+@media (min-width: 611px) and (max-height: 480px) {
+  .page-head h1 { font-size: 1.25rem; }
+  .stagebox { height: clamp(178px,calc(100dvh - 155px),343px); }
+  html[data-embedded] .stagebox { height: clamp(178px,calc(100dvh - 87px),343px); }
+  .transport .btn { min-width: 44px; padding-inline: .35rem; }
+  .inspect .panel-head { padding-block: .45rem; }
+}
 @media (pointer: coarse) {
-  .seg button, .btn, select, .plain-button, .tabs button, .presets button, .chk, .vol, summary { min-height: 44px; }
+  .seg button, .btn, select, .plain-button, .tabs button, .presets button, .chk, .vol, summary, .event-id { min-height: 44px; }
   .log-section > summary, .control-detail > summary { padding-block: .6rem; }
+  input[type=range] { min-height: 44px; }
 }

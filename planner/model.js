@@ -5,9 +5,16 @@ import { physicalParameters } from './instrument-parameters.js';
 // mesh vertex is relative to the part's bounding-box centre.
 export const LIMITS = Object.freeze({
   panels: 12, parts: 128, zones: 24, measurements: 64,
-  triangles: 12_000, coordinate: 10_000_000, text: 100,
+  triangles: 12_000, coordinate: 10_000_000, text: 100, eventTrials: 400,
   fileBytes: 8 * 1024 * 1024, batchBytes: 16 * 1024 * 1024
 });
+
+// Keep names in portable plans intact, including duplicates from older surveys.
+// Prefix only ambiguous labels with the position in this revision's zone list.
+export function zoneLabel(zones, zone) {
+  const duplicate = zones.some(other => other.id !== zone.id && other.name === zone.name);
+  return duplicate ? `Z${zones.findIndex(other => other.id === zone.id) + 1} · ${zone.name}` : zone.name;
+}
 
 let serial = 0;
 export function makeId(prefix = 'item') {
@@ -118,7 +125,46 @@ export function validateIssue(value) {
   }
   const label = text(datum, 'Coordinate datum');
   if (label.length > 48) fail('Coordinate datum can have up to 48 characters.');
-  return {id, revision, date, datum:label, state:oneOf(state, ['draft', 'reviewed'], 'Issue state')};
+  const issue = {id, revision, date, datum:label, state:oneOf(state, ['draft', 'reviewed'], 'Issue state')};
+  // Surveys exported before v2.7 only have a survey-wide ID and a revision number.
+  if (!('revisionId' in value) && !('parentRevisionId' in value)) return issue;
+  const {revisionId, parentRevisionId} = value;
+  const validKey = key => typeof key === 'string' && /^[A-F0-9]{16}$/.test(key);
+  if (!validKey(revisionId)) fail('Revision ID needs 16 uppercase hexadecimal characters.');
+  if (parentRevisionId !== null && !validKey(parentRevisionId)) fail('Invalid parent revision ID.');
+  if (parentRevisionId === revisionId) fail('A revision cannot be its own parent.');
+  if (revision === 1 && parentRevisionId !== null) fail('The first revision cannot have a parent.');
+  return {...issue, revisionId, parentRevisionId};
+}
+
+// Only the original instrument arms share its stack by definition. Extra
+// panels have their own surveyed spans and can still be used geometrically.
+export function linkedStackSpan(panel, plan) {
+  if (panel.id !== 'upper-arm' && panel.id !== 'lower-arm') return undefined;
+  const setup = plan?.instrument?.parameters ?? (plan?.parts && instrumentCompatibility(plan).parameters);
+  return setup ? (setup.nsl - 1) * setup.lever : undefined;
+}
+
+function validItemId(id) {
+  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/.test(id) &&
+    !['__proto__', 'constructor', 'prototype'].includes(id);
+}
+
+// A fitted point is historical evidence. Retain it when the operator moves
+// the zone, copies the survey, or removes one of the original detectors.
+function fitProvenance(value) {
+  const fit = record(value, 'ROI source fit');
+  const {upperId, lowerId, seed, tries} = fit;
+  if (!validItemId(upperId) || !validItemId(lowerId) || upperId === lowerId) fail('Invalid source detector pair.');
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) fail('Invalid source event seed.');
+  if (!Number.isInteger(tries) || tries < 1 || tries > LIMITS.eventTrials) fail('Invalid source event trial.');
+  const setupIssue = validateIssue(fit.setupIssue);
+  if (!setupIssue.revisionId) fail('A source fit needs its original revision ID.');
+  return {
+    source:oneOf(fit.source, ['instrument'], 'Source model'), upperId, lowerId, seed, tries,
+    poca:point(fit.poca, 3, 'Original PoCA'), thetaMrad:number(fit.thetaMrad, 'Fitted angle', 0, Math.PI * 1000),
+    setupIssue, origin:point(fit.origin, 3, 'Source instrument origin'), parameters:physicalParameters(fit.parameters)
+  };
 }
 
 export function validatePlan(raw) {
@@ -128,8 +174,7 @@ export function validatePlan(raw) {
   function identity(item) {
     record(item, 'Plan item');
     const id = item.id;
-    if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/.test(id) ||
-        ['__proto__', 'constructor', 'prototype'].includes(id) || ids.has(id)) fail('Plan items need unique, valid IDs.');
+    if (!validItemId(id) || ids.has(id)) fail('Plan items need unique, valid IDs.');
     ids.add(id);
     return { id, name: text(item.name, 'Item name') };
   }
@@ -171,7 +216,8 @@ export function validatePlan(raw) {
     return part;
   });
   const zones = list(raw.zones, LIMITS.zones, 'Zones').map(z => ({
-    ...box(z), kind: oneOf(z.kind, ['roi', 'exclusion'], 'Zone type')
+    ...box(z), kind: oneOf(z.kind, ['roi', 'exclusion'], 'Zone type'),
+    ...('provenance' in z ? {provenance:fitProvenance(z.provenance)} : {})
   }));
   const measurements = [];
   for (const m of list(raw.measurements, LIMITS.measurements, 'Measurements')) {
@@ -214,15 +260,12 @@ export function validatePlan(raw) {
       days: number(s.days, 'Exposure days', 0, 36525, true) },
     drawing: drawingSettings(raw.drawing)
   };
-  // Older surveys without instrument metadata can use the default stack
-  // only when the saved structure matches the laboratory reference model.
-  const missingSpan = panels.filter(p => p.stackSpan === undefined &&
-    (p.id === 'upper-arm' || p.id === 'lower-arm'));
-  if (missingSpan.length) {
-    const { parameters } = instrument ?? instrumentCompatibility(plan);
-    if (parameters) {
-      for (const panel of missingSpan) panel.stackSpan = (parameters.nsl - 1) * parameters.lever;
-    }
+  // Fill missing legacy spans. Preserve any explicit mismatch for operator
+  // correction while the clearance check uses the instrument's actual span.
+  for (const panel of panels) {
+    if (panel.stackSpan !== undefined) continue;
+    const span = linkedStackSpan(panel, plan);
+    if (span !== undefined) panel.stackSpan = span;
   }
   return plan;
 }

@@ -65,6 +65,8 @@ body { background: var(--paper); }
   font: 500 .95rem var(--sans);
 }
 .file-status { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-height: 41px; }
+#plan-error:empty { display: none; }
+#plan-error { margin: 0; color: var(--danger); font-size: .9rem; overflow-wrap: anywhere; }
 #draft-state { color: var(--slate); font-size: .8rem; }
 #undo { color: var(--blue); background: none; padding: 5px 0; border: 0; font-size: .85rem; text-decoration: underline; }
 #undo:disabled { opacity: 1; color: var(--muted); text-decoration: none; }
@@ -213,7 +215,9 @@ footer { max-width: 1664px; margin: 0 auto; padding: 15px 24px; color: var(--mut
   margin-top: 15px; border-block: 1px solid var(--line); padding: 12px 0;
   display: flex; align-items: center; gap: 10px; font-size: .85rem;
 }
-.issue-controls output { flex: 1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#review-hold { padding: 10px; color: var(--amber); background: var(--warning-bg); font-size: .875rem; }
+#review-hold button { display: block; min-height: 40px; margin-top: 6px; }
+.issue-controls output { flex: 1; white-space: pre-line; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .issue-controls button, #recover-plan { font-size: .85rem; min-height: 36px; padding: 6px 9px; }
 #message:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 #message span { overflow-wrap: anywhere; }

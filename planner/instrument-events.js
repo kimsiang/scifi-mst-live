@@ -1,8 +1,8 @@
 import { DEF, SIM } from './instrument-core.js';
 import { physicalParameters } from './instrument-parameters.js';
-import { instrumentCompatibility } from './model.js';
+import { instrumentCompatibility, linkedStackSpan, LIMITS } from './model.js';
 
-const MAX_ATTEMPTS = 400;
+const MAX_ATTEMPTS = LIMITS.eventTrials;
 const near = (a, b) => Math.abs(a - b) <= 1e-7;
 const hitLabel = '1D fibre clusters';
 const hitDescription = 'Markers show the measured cluster centroid and the simulated position along the fibre.';
@@ -35,7 +35,13 @@ export function inspectInstrument(plan, upperId, lowerId) {
   if (!near(upper.t, thickness) || !near(lower.t, thickness)) {
     return unsupported('Panel thickness differs from the superlayer thickness in the saved fibre setup.');
   }
-  const gap = halfSpan - (parameters.objZ + thickness + (parameters.nsl - 1) * parameters.lever) / 2;
+  const span = (parameters.nsl - 1) * parameters.lever;
+  for (const panel of [upper, lower]) {
+    if (!near(panel.stackSpan ?? linkedStackSpan(panel, plan), span)) {
+      return unsupported(`${panel.name} needs a verified ${span} mm stack span for the saved fibre setup.`);
+    }
+  }
+  const gap = halfSpan - (parameters.objZ + thickness + span) / 2;
   try {
     const mapped = physicalParameters({ ...parameters, detX: upper.w, detY: upper.d, gap });
     const complete = { ...DEF, ...mapped };
@@ -80,6 +86,30 @@ export function projectEvent(raw, geometry, origin, seed, tries) {
   event.thetaMrad = raw.th;
   event.reconstructed = true;
   event.status = 'Reconstructed SciFi track';
+  return event;
+}
+
+export function captureFit(event, pair, inspection, setupIssue) {
+  return {
+    source:event.source, upperId:pair.upperId, lowerId:pair.lowerId, seed:event.seed, tries:event.tries,
+    poca:event.poca, thetaMrad:event.thetaMrad, setupIssue, origin:inspection.origin,
+    parameters:physicalParameters(inspection.parameters, {live:true})
+  };
+}
+
+// Replay against the applied instrument, without replacing survey geometry.
+// A later revision can still match after an ROI move or an exposure edit.
+export function replayFit(inspection, fit) {
+  if (!inspection.supported) throw Error(inspection.reason);
+  if (!fit.origin.every((value,i) => near(value,inspection.origin[i])) ||
+      !Object.entries(fit.parameters).every(([key,value]) => inspection.parameters[key] === value)) {
+    throw Error('The instrument setup has changed. Open the source revision to replay this fit.');
+  }
+  const event = SIM.withSeed(fit.seed, () => nextInstrumentEvent(inspection,fit.seed));
+  if (!event.reconstructed || event.tries !== fit.tries || !near(event.thetaMrad,fit.thetaMrad) ||
+      !event.poca.every((value,i) => near(value,fit.poca[i]))) {
+    throw Error('This simulation could not reproduce the saved trial, angle and PoCA.');
+  }
   return event;
 }
 

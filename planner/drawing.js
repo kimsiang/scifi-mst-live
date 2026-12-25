@@ -1,3 +1,4 @@
+import { zoneLabel } from './model.js';
 import { appendDrawingMark } from './drawing-mark.js';
 import { clearanceEnvelope } from './clearance.js';
 
@@ -304,7 +305,8 @@ function dimensionSchedule(svg,rows,x,y,width,spacing){
 
 function drawingFilename(name,issue,status){
   const safe=value=>value.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').trim();
-  const suffix=`-set-out-${issue.id}-R${issue.revision}-${issue.date}-${safe(issue.datum)}-${status}`;
+  const key=issue.revisionId ? '-'+issue.revisionId : '';
+  const suffix=`-set-out-${issue.id}-R${issue.revision}${key}-${issue.date}-${safe(issue.datum)}-${status}`;
   // Keep the issue fields intact even for long, multibyte survey names.
   const encoder=new TextEncoder();
   let remaining=250-encoder.encode(suffix).length;
@@ -315,6 +317,12 @@ function drawingFilename(name,issue,status){
     prefix+=ch;
   }
   return prefix+suffix;
+}
+
+export function reviewContent(plan) {
+  if (!plan.panels.length) return 'Add a detector in Layout before field review.';
+  if (plan.drawing.layers?.panels === false) return 'Show the Detectors layer before field review.';
+  return '';
 }
 
 export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
@@ -335,16 +343,30 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
   const inPlane=measurements.filter(m=>m.inSection);
   for(const {a,b} of inPlane)secPts.push([cut.station(a),a[2]],[cut.station(b),b[2]]);
   const views=[viewTransform(bounds(topPts),boxes[0],cfg.planScale),viewTransform(bounds(secPts),boxes[1],cfg.sectionScale)];
+  // The locator follows the same projections as the dimension leaders. A
+  // vertical off-section distance has a single XY position in the plan.
+  for (const row of measurements) {
+    const mid = plus(row.a, row.b).map(value => value / 2);
+    const view = views[row.inSection ? 1 : 0];
+    const [x, y] = view.map(row.inSection ? [cut.station(mid), mid[2]] : mid);
+    const box = view.box;
+    if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) {
+      row.anchor = {x, y, view:row.inSection ? 'section' : 'plan'};
+    }
+  }
   const clipped=views.map((v,i)=>v.clipped?(i?'section':'plan'):null).filter(Boolean);
   const warning=clipped.length?'Selected scale exceeds the '+clipped.join(' and ')+' frame. Choose Auto or a larger denominator.':'';
   const issue=plan.issue ?? {id:'Unassigned',revision:'—',date:'Undated',datum:'Unspecified',state:'draft'};
-  const reasons=[];
+  const contentWarning = reviewContent(plan);
+  const hiddenLayers = Object.entries(layerNames).filter(([key]) => !cfg.layers[key]).map(([,name]) => name);
+  const reasons=contentWarning ? ['Detector geometry missing'] : [];
   if(clipped.length)reasons.push('Clipped '+clipped.join(' and '));
   if(conflicts.length)reasons.push(conflicts.length+' unresolved · '+shortText(conflicts[0],62));
   const draft=issue.state!=='reviewed' || reasons.length>0;
   const status=draft?'DRAFT':'REVIEWED';
   const filename=drawingFilename(plan.name,issue,status);
-  const issueText=[plan.name,'ID '+issue.id,'Rev '+issue.revision,issue.date,'Datum '+issue.datum,status].join(' · ');
+  const issueText=[plan.name,'ID '+issue.id,'Rev '+issue.revision,issue.revisionId,
+    issue.parentRevisionId && 'Parent '+issue.parentRevisionId,issue.date,'Datum '+issue.datum,status].filter(Boolean).join(' · ');
   const marks=[];
   function newPage(title,page){
     const description=title+' · '+issueText;
@@ -354,6 +376,7 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     marks.push(appendDrawingMark(svg,m,6.5,15));
     label(svg,m+16,11,'Muon Technology Laboratory',3.8,{'font-weight':700,fill:colors.upper});
     label(svg,m+16,20.5,title,6.5,{'font-weight':700});
+    if (issue.revisionId) label(svg,W/2,10,'Key '+issue.revisionId,3.2,{'text-anchor':'middle',fill:colors.muted});
     label(svg,W/2,17,status,5.8,{fill:draft?colors.cut:colors.lower,'font-weight':700,'text-anchor':'middle'});
     const folio=appendix?' · Sheet '+page+' of 2':'';
     label(svg,W-m,11,'SciFi Muography'+folio,3.4,{'text-anchor':'end',fill:colors.muted});
@@ -363,6 +386,8 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     label(svg,m+86,27,issue.date);
     label(svg,m+109,27,'Datum '+issue.datum);
     rule(svg,[m,30],[W-m,30],{stroke:colors.ink,'stroke-width':0.5});
+    if (hiddenLayers.length) label(svg,m,H-8.7,'Hidden layers · '+hiddenLayers.join(', '),3.2,{fill:colors.cut});
+    if (issue.parentRevisionId) label(svg,W-m,H-8.7,'Parent '+issue.parentRevisionId,3.2,{'text-anchor':'end',fill:colors.muted});
     if(reasons.length)label(svg,m,H-5,reasons.join('  /  '),3.2,{fill:colors.cut,'font-weight':700});
     if(conflicts.length)svgNode('desc',{},svg,conflicts.join('\n'));
     return svg;
@@ -394,7 +419,10 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
         const b=bounds(s.points.length?s.points:s.segments.flat());
         pos=view.map([j%2===0?b.hi[0]:b.lo[0],(b.lo[1]+b.hi[1])/2]);
       }
-      if(cfg.layers.labels && type!=='clearance')pending.push({pos,name:o.name || o.id});
+      if (cfg.layers.labels && type !== 'clearance') {
+        const name = type === 'zones' ? zoneLabel(plan.zones, o) : o.name;
+        pending.push({pos, name:name || o.id});
+      }
     });
     const leaders=svgNode('g',{},group);
     view.captions=svgNode('g',{},group);
@@ -434,7 +462,11 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
   const y=footer;
   if(scheduleHeight)dimensionSchedule(svg,measurements,m,y-scheduleHeight+1,W-2*m,6);
   rule(svg,[m,y+1],[W-m,y+1],{stroke:colors.ink,'stroke-width':0.45});
-  const symbolSet=[['Upper',colors.upper],['Lower',colors.lower],['ROI',colors.roi],['Exclusion',colors.exclusion]];
+  const symbolSet=[
+    ['Upper',colors.upper, 'upper'], ['Lower',colors.lower, 'lower'],
+    ['ROI',colors.roi, 'roi'], ['Exclusion',colors.exclusion, 'exclusion']
+  ].filter(([, , key]) => records.some(({type,o}) =>
+    (type==='panels' && o.role===key) || (type==='zones' && o.kind===key)));
   let xpos=m;
   for(const [text,stroke] of symbolSet){
     svgNode('rect',{x:xpos,y:y+4.8,width:3.4,height:2.6,stroke,fill:'white','stroke-width':0.55,'stroke-dasharray':text==='Exclusion'?'1.2 0.45':undefined},svg);
@@ -461,7 +493,7 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     pages.push(list);
   }
   return {
-    svg,pages,warning,clipped,draft,filename,issueText,W,H,brandReady:Promise.all(marks),
+    svg,pages,warning,clipped,draft,status,issue,contentWarning,filename,issueText,W,H,brandReady:Promise.all(marks),
     measurements:allMeasurements, frames:{plan:boxes[0],section:boxes[1]}
   };
 }
@@ -531,7 +563,7 @@ function previewFrame(sheet,frame){
   svg.setAttribute('height',h+7);
   return svg;
 }
-function dimensionList(list,rows){
+function dimensionList(list,rows,locate,visible){
   list.replaceChildren();
   for(const row of rows){
     const item=document.createElement('li');
@@ -547,11 +579,21 @@ function dimensionList(list,rows){
     projection.className='fd-projection';
     projection.textContent='Plan XY '+fmt(row.xy)+' mm · '+(row.inSection?'On':'Off')+' section A–A′';
     item.append(code,name,length,projection);
+    if (row.anchor) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Locate in ' + row.anchor.view;
+      button.setAttribute('aria-label', button.textContent + ' · ' + row.code + ' ' + row.name);
+      button.onclick = () => locate(row);
+      item.append(button);
+    } else if (visible) {
+      projection.append(' · Outside frame. Choose Auto fit.');
+    }
     list.appendChild(item);
   }
 }
 
-export function createDrawing(host,{onChange,onPick,onPending}){
+export function createDrawing(host,{onChange,onPick,onPending,onReview}){
   if(!document.querySelector('link[data-scifi-drawing]')){
     const css=document.createElement('link');
     css.rel='stylesheet';css.href=new URL('./drawing.css',import.meta.url).href;
@@ -582,7 +624,9 @@ export function createDrawing(host,{onChange,onPick,onPending}){
           <option value="4">400%</option>
         </select></label>
       </div>
-      <div class="fd-sheet" role="region" tabindex="0" aria-label="Drawing preview"></div>
+      <p class="fd-pan" hidden>Drag the scrollbars or swipe to read the full drawing.</p>
+      <p class="fd-location" id="fd-location" role="status"></p>
+      <div class="fd-sheet" role="region" tabindex="0" aria-label="Drawing preview" aria-describedby="fd-location"></div>
       <details class="fd-dimensions" open>
         <summary>Dimensions (<span data-count></span>)</summary>
         <ol class="fd-dimension-list" tabindex="0" aria-label="Dimension values"></ol>
@@ -609,10 +653,12 @@ export function createDrawing(host,{onChange,onPick,onPending}){
           </fieldset>
           <fieldset><legend>Orientation and linework</legend>
             <div class="fd-fields">
-              <label>North clockwise from +Y (°)<input type="number" step="any" data-key="northDeg"></label>
+              <label>North clockwise from +Y (°)<input type="number" step="any" required data-key="northDeg"></label>
               <label>Structure ink<input type="color" data-key="ink"></label>
               <label>Line weight<select data-key="weight"><option value="standard">Standard</option><option value="bold">Bold</option></select></label>
             </div>
+            <p class="fd-invalid" role="alert" hidden></p>
+            <button type="button" data-act="restore-north" hidden>Restore applied north</button>
             <button type="button" data-act="pick-north">Pick north on scene</button>
           </fieldset>
         </div>
@@ -622,6 +668,8 @@ export function createDrawing(host,{onChange,onPick,onPending}){
       <p class="fd-blocked" role="status" hidden></p>
       <p class="fd-draft" hidden>Unresolved clearance conflicts. Every export is marked DRAFT.</p>
       <p class="fd-print-guide">Print <strong data-paper></strong> landscape at 100% with zero margins and browser headers and footers off. Check the printed scale bar.</p>
+      <p class="fd-issue" role="status"><strong></strong><span></span><span></span></p>
+      <button type="button" class="fd-review">Review survey</button>
       <div class="fd-actions fd-export" role="group" aria-label="Drawing exports">
         <button type="button" data-act="svg">Download SVG</button>
         <button type="button" data-act="png">Download PNG</button>
@@ -632,6 +680,7 @@ export function createDrawing(host,{onChange,onPick,onPending}){
   host.appendChild(root);
   const $=q=>root.querySelector(q);
   const keys=['paper','planScale','sectionScale','northDeg','ink','weight'];
+  $('.fd-review').onclick = onReview;
   const layers=$('.fd-layer-list');
   for(const [key,name] of Object.entries(layerNames)){
     const lab=document.createElement('label'), input=document.createElement('input');
@@ -649,33 +698,62 @@ export function createDrawing(host,{onChange,onPick,onPending}){
   let view='sheet';
   function setZoom(){
     const readable=zoom.value==='labels';
+    $('.fd-pan').hidden = zoom.value === '1';
     const width=sheet.frames[view]?sheet.frames[view].w+2:sheet.W;
     preview.style.setProperty('--fd-zoom',readable?'1':zoom.value);
     preview.style.setProperty('--fd-label-width',readable?width*16/printLabelMm+'px':'0px');
   }
   function showView(){
+    $('.fd-location').textContent = '';
     const frame=sheet.frames[view];
     if(frame)preview.replaceChildren(previewFrame(sheet,frame));
     else preview.replaceChildren(...sheet.pages);
     setZoom();
   }
-  $('.fd-preview-views').addEventListener('click',e=>{
-    const selected=e.target.closest('[data-view]');
-    if(!selected || !sheet)return;
-    view=selected.dataset.view;
-    for(const button of root.querySelectorAll('[data-view]'))button.setAttribute('aria-pressed',String(button===selected));
+  function selectView(next){
+    view=next;
+    for(const button of root.querySelectorAll('[data-view]'))button.setAttribute('aria-pressed',String(button.dataset.view===view));
     zoom.value=view==='sheet'?'1':'labels';
     showView();
     preview.scrollLeft=(preview.scrollWidth-preview.clientWidth)/2;
     preview.scrollTop=view==='sheet'?0:(preview.scrollHeight-preview.clientHeight)/2;
+  }
+  function locateDimension(row) {
+    const {x, y, view} = row.anchor;
+    selectView(view);
+    // Only the cloned, cropped preview receives a marker. The physical sheet
+    // and its appendix stay identical across image and print exports.
+    const marker = svgNode('g', {class:'fd-locator', 'aria-hidden':'true'}, preview.firstElementChild);
+    svgNode('circle', {cx:x, cy:y, r:2.3, fill:'none', stroke:'white', 'stroke-width':1.35}, marker);
+    svgNode('circle', {cx:x, cy:y, r:2.3, fill:'none', stroke:colors.upper, 'stroke-width':0.7}, marker);
+    const position = row.inSection ? 'Section A–A′' : 'Plan position';
+    $('.fd-location').textContent = position + ' · ' + row.code + ' · ' + row.mode + ' ' + fmt(row.length) + ' mm';
+    preview.focus({preventScroll:true});
+    marker.scrollIntoView({block:'center', inline:'center'});
+  }
+  $('.fd-preview-views').addEventListener('click',e=>{
+    const selected=e.target.closest('[data-view]');
+    if(selected && sheet)selectView(selected.dataset.view);
   });
   function report(s){$('.fd-status').textContent=s;}
+  const northField = $('[data-key="northDeg"]');
+  function northPending() {
+    return northField.hasAttribute('data-pending');
+  }
+  function setNorthPending(pending) {
+    northField.toggleAttribute('data-pending',pending);
+    const invalid=pending && !northField.validity.valid;
+    northField.setAttribute('aria-invalid',String(invalid));
+    $('.fd-invalid').hidden=!invalid;
+    $('.fd-invalid').textContent=invalid ? 'Enter a numeric north angle. Applied value '+fmt(cfg.northDeg)+'°.' : '';
+    $('[data-act="restore-north"]').hidden=!pending;
+  }
   function sectionPending(){
     if(!cfg)return false;
     const applied=cfg.section.flat();
     return inputs.some((field,i)=>field.valueAsNumber!==applied[i]);
   }
-  function blocked(){return exportBlock || sectionPending() || (sheet.warning && !draft.checked);}
+  function blocked(){return exportBlock || northPending() || sectionPending() || (sheet.warning && !draft.checked);}
   function refreshActions(){
     const pending=sectionPending();
     $('.fd-pending').hidden=!pending;
@@ -690,12 +768,19 @@ export function createDrawing(host,{onChange,onPick,onPending}){
   function reset(){
     draft.checked=false;
     if(!cfg)return;
+    setNorthPending(false);
+    northField.value=String(cfg.northDeg);
     cfg.section.flat().forEach((v,i)=>{inputs[i].value=String(v);});
     report('');
     refreshActions();
   }
   root.addEventListener('input',e=>{
     if(e.target.hasAttribute('data-xy'))refreshActions();
+    if(e.target===northField){
+      setNorthPending(!northField.validity.valid || northField.valueAsNumber!==cfg.northDeg);
+      refreshActions();
+      onPending?.();
+    }
   });
   root.addEventListener('change',e=>{
     const key=e.target.dataset.key, val=e.target.value;
@@ -711,7 +796,10 @@ export function createDrawing(host,{onChange,onPick,onPending}){
     if(e.target.dataset.layer){
       onChange({layers:{...cfg.layers,[e.target.dataset.layer]:e.target.checked}});
     }else if(key){
-      if(key==='northDeg' && (!val.trim()||!Number.isFinite(Number(val)))){report('Enter a numeric north angle.');return;}
+      if(key==='northDeg'){
+        if(!northField.validity.valid) return;
+        setNorthPending(false);
+      }
       const numeric=key==='northDeg'||(key.endsWith('Scale')&&val!=='auto');
       onChange({[key]:numeric?Number(val):val});report('');
     }
@@ -722,7 +810,21 @@ export function createDrawing(host,{onChange,onPick,onPending}){
     const output=sheet, base=output.filename;
     const exporting=['svg','png','print'].includes(action);
     try{
-      if(action==='discard'){reset();inputs[0].focus();return;}
+      if(action==='restore-north'){
+        northField.value=String(cfg.northDeg);
+        setNorthPending(false);
+        refreshActions();
+        onPending?.();
+        northField.focus();
+        return;
+      }
+      if(action==='discard'){
+        cfg.section.flat().forEach((v,i)=>{inputs[i].value=String(v);});
+        report('');
+        refreshActions();
+        inputs[0].focus();
+        return;
+      }
       if(action==='review'){$('.fd-details').open=true;inputs[0].focus();return;}
       if(action==='auto-fit'){
         onChange(Object.fromEntries(output.clipped.map(view=>[view+'Scale','auto'])));
@@ -734,7 +836,7 @@ export function createDrawing(host,{onChange,onPick,onPending}){
         }
         const [ax,ay,bx,by]=inputs.map(i=>Number(i.value));
         if(Math.hypot(ax-bx,ay-by)<1e-6){report('Use two distinct section points.');return;}
-        if(onChange({section:[[ax,ay],[bx,by]]})!==false)reset();
+        if(onChange({section:[[ax,ay],[bx,by]]})!==false)refreshActions();
         return;
       }
       if(action==='pick-section'||action==='pick-north')onPick(action==='pick-section'?'section':'north');
@@ -755,7 +857,7 @@ export function createDrawing(host,{onChange,onPick,onPending}){
     }catch(error){report(error?.message || 'The export could not be completed on this device.');}
     finally{if(exporting){preparing=false;refreshActions();}}
   });
-  return {reset,sectionPending,render(plan,conflictMessages=[],blockedReason=''){
+  return {reset,sectionPending,northPending,render(plan,conflictMessages=[],blockedReason=''){
     const pending=sectionPending();
     cfg=defaults(plan);sheet=drawSheet(plan,cfg,conflictMessages);
     exportBlock=blockedReason;
@@ -764,6 +866,7 @@ export function createDrawing(host,{onChange,onPick,onPending}){
     draft.checked=false;
     report('');
     for(const key of keys){
+      if(key==='northDeg' && northPending())continue;
       const el=$(`[data-key="${key}"]`), value=String(cfg[key]);
       if(key.endsWith('Scale') && !Array.from(el.options).some(opt=>opt.value===value))el.add(new Option('1 : '+value,value));
       el.value=value;
@@ -772,12 +875,19 @@ export function createDrawing(host,{onChange,onPick,onPending}){
     root.querySelectorAll('[data-layer]').forEach(el=>{el.checked=cfg.layers[el.dataset.layer];});
     $('.fd-warn').hidden=!sheet.warning;
     $('.fd-warn span').textContent=sheet.warning;
-    $('.fd-draft').hidden=!conflictMessages.length;
+    $('.fd-draft').hidden=!conflictMessages.length && !sheet.contentWarning;
+    $('.fd-draft').textContent=(sheet.contentWarning || 'Unresolved clearance conflicts.')+' Every export is marked DRAFT.';
     $('[data-paper]').textContent=cfg.paper;
+    const issue = $('.fd-issue');
+    issue.dataset.state = sheet.draft ? 'draft' : 'reviewed';
+    $('.fd-review').hidden = !sheet.draft || !onReview;
+    issue.querySelector('strong').textContent = sheet.status + ' · R' + sheet.issue.revision;
+    issue.querySelector('span').textContent = plan.name;
+    issue.lastElementChild.textContent = 'Key ' + (sheet.issue.revisionId || sheet.issue.id);
     showView();
     $('.fd-dimensions').hidden=!sheet.measurements.length;
     $('[data-count]').textContent=sheet.measurements.length;
-    dimensionList($('.fd-dimension-list'),sheet.measurements);
+    dimensionList($('.fd-dimension-list'),sheet.measurements,locateDimension,cfg.layers.dimensions);
     refreshActions();
   }};
 }

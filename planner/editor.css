@@ -72,6 +72,16 @@
 .edi-actions .edi-btn { min-height: 32px; border: 0; padding: 4px 6px; }
 .edi-delete { color: var(--danger); }
 .edi-hint { margin: 0; color: var(--edi-muted); font-size: .875rem; line-height: 1.45; }
+.edi-source {
+  display: grid; gap: 3px; padding: 8px 11px; min-width: 0;
+  background: var(--subtle); border-left: 3px solid var(--teal);
+  color: var(--slate); font-size: .875rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.edi-source strong { color: var(--heading); }
+.edi-source output { font-weight: 650; color: var(--teal-strong); }
+.edi-source .edi-btn { margin-top: 5px; justify-self: start; }
+.edi-replay-warning { color: var(--danger); }
+.edi-replay-warning:empty { display: none; }
 .edi-distance { font-variant-numeric: tabular-nums; color: var(--dimension); font-size: .95rem; font-weight: 650; }
 #scene-page #scene canvas:focus-visible { outline-offset: -3px; }
 #scene-page #pick-instruction { flex-wrap: wrap; }
@@ -84,15 +94,31 @@
 }
 
 #selection-strip { display: none; }
+#roi-added {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px var(--panel-padding);
+  scroll-margin-block: min(385px, 42vh) min(185px, 33vh);
+  background: var(--success-bg);
+  border-top: 1px solid var(--success-line);
+  color: var(--success);
+  font-size: .875rem;
+}
+#roi-added-status strong { display: block; font-size: .94rem; }
+#undo-roi { min-height: 44px; color: var(--teal-strong); border-color: var(--teal); }
 @media (max-width: 800px) {
   #scene-page #pick-instruction span { flex-basis: 100%; }
   #selection-strip {
     display: block;
     margin-top: 8px;
+    scroll-margin-bottom: 12px;
     overflow: visible;
     border: 1px solid var(--line);
     border-radius: var(--panel-radius);
   }
+  #roi-added { border-top: 0; border-bottom: 1px solid var(--success-line); padding: 8px 10px; }
   .edi-quick-bar {
     position: sticky;
     top: 0;

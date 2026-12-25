@@ -41,9 +41,14 @@
           <button id="save-plan" class="primary" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2.5v9m-3.7-3.7L10 11.5l3.7-3.7M3 12.5v4h14v-4"/></svg>Save plan</button>
           <input id="plan-file" type="file" hidden accept=".json,application/json">
         </div>
+        <p id="plan-error" role="alert"></p>
         <div class="issue-controls">
           <output id="issue-details"></output>
           <button id="review-plan" type="button">Mark reviewed</button>
+        </div>
+        <div id="review-hold" tabindex="-1" hidden>
+          <span role="status"></span>
+          <button type="button" id="fix-review">Check input</button>
         </div>
         <label for="recover-list">Recent local revisions</label>
         <select id="recover-list"></select>
@@ -99,7 +104,12 @@
           <div class="event-key" id="event-key" hidden><span data-layer="truth"><i class="truth"></i>Simulated path</span><span data-layer="fits"><i class="fits"></i>Track fit</span><span data-layer="hits"><i class="hits"></i><span data-key-label>Fibre clusters</span></span><span data-layer="poca"><i class="poca"></i>PoCA</span></div>
           <div class="scene-key" id="layout-key"><span><i class="upper"></i>Upper panel</span><span><i class="lower"></i>Lower panel</span><span><i class="roi"></i>Region of interest (ROI)</span><span><i class="exclusion"></i>Exclusion</span></div>
         </section>
-        <div id="selection-strip" hidden></div>
+        <div id="selection-strip" hidden>
+          <div id="roi-added" hidden>
+            <div id="roi-added-status" role="status" tabindex="-1"><strong></strong>50 mm cube at the fitted point</div>
+            <button id="undo-roi" type="button" class="edi-btn" aria-label="Undo ROI addition">Undo</button>
+          </div>
+        </div>
         <div id="event-transport" class="mobile-event-transport" role="group" hidden aria-label="Event playback"></div>
         <div class="scene-controls">
           <label><input type="checkbox" id="coverage" checked> Pair coverage</label>

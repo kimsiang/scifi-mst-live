@@ -19,7 +19,7 @@ function radicalInverse(index, base) {
 // A fixed four-dimensional Halton sequence makes redraws and saved plans reproducible.
 // Two coordinates choose the anchor point. The other two sample the opposite aperture
 // and a second, hemisphere-based proposal. Reusing them does not change either integral.
-function makeSamples(shift = [0, 0, 0, 0], signs = [1]) {
+function makeSamples(shift) {
   const samples = [];
   for (let i = 32; samples.length < SAMPLE_COUNT; i++) {
     const u = (radicalInverse(i, 5) + shift[2]) % 1;
@@ -31,7 +31,7 @@ function makeSamples(shift = [0, 0, 0, 0], signs = [1]) {
     const slopeX = slope * Math.cos(azimuth), slopeY = slope * Math.sin(azimuth);
     // Mirrored endpoint/direction pairs preserve reflection symmetry of the
     // detector pair without assuming that any individual ray has that symmetry.
-    for (const sx of signs) for (const sy of signs) {
+    for (const sx of [1, -1]) for (const sy of [1, -1]) {
       samples.push({
         a: sx * a, b: sy * b, c: sx * (u - 0.5), d: sy * (v - 0.5),
         slopeX: sx * slopeX, slopeY: sy * slopeY,
@@ -40,7 +40,6 @@ function makeSamples(shift = [0, 0, 0, 0], signs = [1]) {
   }
   return samples;
 }
-const samples = makeSamples();
 
 // Fixed random shifts make the between-replicate spread measurable and replays
 // deterministic. Use the same blocks for every ROI, including identical boxes.
@@ -50,7 +49,7 @@ function shiftedReplicates() {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
     return (state + 0.5) / 4294967296;
   }
-  return Array.from({length: 8}, () => makeSamples([shift(), shift(), shift(), shift()], [1, -1]));
+  return Array.from({length: 8}, () => makeSamples([shift(), shift(), shift(), shift()]));
 }
 let replicates;
 
@@ -102,43 +101,106 @@ function intersectsZone(zone, x, y, dx, dy) {
   return Math.max(first, Math.min(a, b)) <= Math.min(last, Math.max(a, b));
 }
 
-// This returns the geometric rate coefficient (m² sr). For midplanes separated by H,
-// the integral at unit intensity is ∫∫ H⁴ / |r|⁶ dA1 dA2. Direct endpoint quadrature is
-// stable at long range but has a narrow peak at short range. Conversely, sampling
-// directions from cos³(theta) dΩ is efficient at short range and rarely hits a
-// distant receiver. Combine both proposals with equal-proportion balance weights.
-// Their density ratio at the receiver is q_direction / q_aperture
-// = (2/pi) A_receiver H⁴ / |r|⁶. All length ratios below use mm consistently.
+// Gauss–Legendre quadrature on [-1, 1]. Keep reflected nodes together to give
+// mirrored deployments the same integration rule.
+const gauss8 = [
+  [0.1834346424956498, 0.3626837833783620], [0.5255324099163290, 0.3137066458778873],
+  [0.7966664774136267, 0.2223810344533745], [0.9602898564975363, 0.1012285362903763],
+];
+const gauss4 = [[0.3399810435848563, 0.6521451548625461], [0.8611363115940526, 0.3478548451374539]];
+
+function edges({x, y, w, d, c, s}) {
+  const result = [];
+  for (const sign of [-1, 1]) {
+    result.push({x:x + sign*c*w/2, y:y + sign*s*w/2, nx:sign*c, ny:sign*s, length:d});
+    result.push({x:x - sign*s*d/2, y:y + sign*c*d/2, nx:-sign*s, ny:sign*c, length:w});
+  }
+  return result;
+}
+
+// For XY distance r and separation H, the kernel H⁴/(H²+r²)³ is the 2D
+// Laplacian of F = [log(1+r²/H²) + r²/(H²+r²)] / 8. Applying the divergence
+// theorem on both panels gives -∮∮ (n₁·n₂) F ds₁ ds₂. Integrate one edge
+// analytically, leaving a smooth 1D integral even at small separations.
+function edgeIntegral(top, bottom, height2, segments) {
+  let sum = 0, magnitude = 0;
+  for (const a of top) for (const b of bottom) {
+    const cosine = a.nx*b.nx + a.ny*b.ny;
+    if (cosine === 0) continue;
+    const sine = a.nx*b.ny - a.ny*b.nx;
+    const dx = a.x - b.x, dy = a.y - b.y;
+    const along = dy*b.nx - dx*b.ny;
+    const normal = dx*b.nx + dy*b.ny;
+    function integrateBottom(position) {
+      const offset = normal + position*sine;
+      const centre = along + position*cosine;
+      const radius = Math.sqrt(height2 + offset*offset);
+      function primitive(t) {
+        return t * (Math.log1p((offset*offset + t*t) / height2) - 1)
+          + (2*radius - height2/radius) * Math.atan(t/radius);
+      }
+      return primitive(centre + b.length/2) - primitive(centre - b.length/2);
+    }
+    const half = a.length / (2*segments);
+    let integral = 0;
+    for (let i = 1 - segments; i < segments; i += 2) {
+      for (const [node, weight] of gauss8) {
+        integral += weight * (integrateBottom(half*(i-node)) + integrateBottom(half*(i+node)));
+      }
+    }
+    const term = -cosine * half * integral / 8;
+    sum += term;
+    magnitude += Math.abs(term);
+  }
+  return {sum, magnitude};
+}
+
+// At long range, edge terms nearly cancel. Direct aperture quadrature has
+// positive weights and the kernel varies slowly over both rectangles.
+function directIntegral(upper, lower, height2, rule) {
+  const nodes = rule.flatMap(([x, weight]) => [[-x, weight], [x, weight]]);
+  function aperture(panel) {
+    return nodes.flatMap(([u, wu]) => nodes.map(([v, wv]) => ({
+      x:panel.x + (u*panel.w*panel.c - v*panel.d*panel.s)/2,
+      y:panel.y + (u*panel.w*panel.s + v*panel.d*panel.c)/2,
+      weight:wu*wv,
+    })));
+  }
+  const top = aperture(upper), bottom = aperture(lower);
+  let sum = 0;
+  for (const a of top) for (const b of bottom) {
+    const r2 = height2 + (a.x-b.x)**2 + (a.y-b.y)**2;
+    sum += a.weight * b.weight * height2**2 / r2**3;
+  }
+  return sum * upper.area * lower.area / 16;
+}
+
 function integrateApertures(upper, lower) {
-  const [anchor, receiver] = upper.area <= lower.area ? [upper, lower] : [lower, upper];
-  const height = Math.abs(upper.z - lower.z);
-  const height2 = height * height;
-  const ratioAtNormal = receiver.area / (HALF_PI * height2);
-  let summed = 0;
-
-  function record(dx, dy) {
-    // Each of the two proposals contributes rho/(1+rho) per sequence point.
-    const cos2 = height2 / (height2 + dx * dx + dy * dy);
-    const rho = ratioAtNormal * cos2 * cos2 * cos2;
-    summed += rho / (1 + rho);
+  const height = upper.z - lower.z;
+  const distance = Math.hypot(upper.x-lower.x, upper.y-lower.y, height);
+  const limit = HALF_PI * Math.min(upper.area, lower.area);
+  let total, error;
+  if (distance > Math.hypot(upper.w, upper.d) + Math.hypot(lower.w, lower.d)) {
+    const coarse = directIntegral(upper, lower, height*height, gauss4);
+    total = directIntegral(upper, lower, height*height, gauss8);
+    error = Math.max(2 * Math.abs(total-coarse), 64 * Number.EPSILON * total);
+  } else {
+    const top = edges(upper), bottom = edges(lower);
+    let previous = 0;
+    for (let segments = 1; segments <= 32; segments *= 2) {
+      const {sum, magnitude} = edgeIntegral(top, bottom, height*height, segments);
+      total = sum;
+      // A difference between refinements can miss loss of significance
+      // when large opposing edges cancel. Also estimate that roundoff.
+      error = Math.max(2 * Math.abs(sum-previous), 64 * Number.EPSILON * magnitude);
+      if (error <= 0.0001 * total) break;
+      previous = sum;
+    }
   }
-
-  for (const s of samples) {
-    const x = anchor.x + anchor.c * anchor.w * s.a - anchor.s * anchor.d * s.b;
-    const y = anchor.y + anchor.s * anchor.w * s.a + anchor.c * anchor.d * s.b;
-
-    const hitX = receiver.x + receiver.c * receiver.w * s.c - receiver.s * receiver.d * s.d;
-    const hitY = receiver.y + receiver.s * receiver.w * s.c + receiver.c * receiver.d * s.d;
-    record(hitX - x, hitY - y);
-
-    const dx = height * (anchor.c * s.slopeX - anchor.s * s.slopeY);
-    const dy = height * (anchor.s * s.slopeX + anchor.c * s.slopeY);
-    if (insidePanel(receiver, x + dx, y + dy)) record(dx, dy);
+  if (!Number.isFinite(total) || total <= 0 || total > limit + error || error > 0.01 * total) {
+    return {total:null, error:null};
   }
-
-  // A finite numerical sample can slightly exceed the full-hemisphere single-panel
-  // limit. Clamp to that physical bound.
-  return anchor.area / MM2_PER_M2 * HALF_PI * Math.min(1, summed / SAMPLE_COUNT);
+  return {total:Math.min(total, limit) / MM2_PER_M2, error:error / MM2_PER_M2};
 }
 
 function bounds(panel) {
@@ -165,17 +227,18 @@ function projectedBounds(panel, zone, first, last, opposite) {
   };
 }
 
-function integrateZone(upper, lower, zone, active, total) {
+function integrateZone(upper, lower, zone, active, total, pairError) {
   const top = bounds(upper), bottom = bounds(lower);
   const start = projectedBounds(top, zone, zone.first, zone.last, bottom);
   const width = start.right - start.left, depth = start.top - start.bottom;
   if (width <= 0 || depth <= 0) return {rate: 0, error: 0, share: 0};
+  if (total === null) return {rate: null, error: null, share: 0};
   // A whole cross-section of the ray bundle fits inside the ROI.
   const t = (zone.first + zone.last) / 2;
   const at = edge => (1 - t) * top[edge] + t * bottom[edge];
   if (at('left') >= zone.left && at('right') <= zone.right &&
       at('bottom') >= zone.bottom && at('top') <= zone.top) {
-    return {rate: total, error: 0, share: total};
+    return {rate: total, error: pairError, share: total};
   }
 
   replicates ??= shiftedReplicates();
@@ -184,8 +247,8 @@ function integrateZone(upper, lower, zone, active, total) {
   const scale = width * depth * HALF_PI / MM2_PER_M2;
   let union = 0, squares = 0;
 
-  // Both proposals share the same endpoint-density balance rule as the pair
-  // integral, but use the area of the conditional receiver box. Split each
+  // Balance a uniform aperture proposal against a cos³(theta) directional
+  // proposal using the area of the conditional receiver box. Split each
   // coincidence among the ROIs it crosses so their shares sum to the union.
   function contribution(x, y, dx, dy, ratioAtNormal) {
     if (!insidePanel(lower, x + dx, y + dy) || !intersectsZone(zone, x, y, dx, dy)) return 0;
@@ -242,7 +305,7 @@ function integrateZone(upper, lower, zone, active, total) {
 }
 
 function integratePair(upper, lower, zones) {
-  const total = integrateApertures(upper, lower);
+  const {total, error} = integrateApertures(upper, lower);
   const unique = new Map();
   for (const {index, ...zone} of clipZones(zones, upper.z, lower.z)) {
     const key = JSON.stringify(zone);
@@ -254,7 +317,7 @@ function integratePair(upper, lower, zones) {
   const errors = Array(zones.length).fill(0);
   let union = 0;
   for (const zone of active) {
-    const result = integrateZone(upper, lower, zone, active, total);
+    const result = integrateZone(upper, lower, zone, active, total, error);
     for (const index of zone.indices) {
       byZone[index] = result.rate;
       errors[index] = result.error;
@@ -265,8 +328,8 @@ function integratePair(upper, lower, zones) {
   // the exact subset bounds and preserve full coverage and duplicate ROIs.
   const largest = Math.max(0, ...byZone);
   union = active.length < 2 ? largest : Math.min(total, Math.max(largest, union));
-  if (byZone.includes(null) && largest < total) union = null;
-  return { total, union, byZone, errors };
+  if (byZone.includes(null) && (total === null || largest < total)) union = null;
+  return { total, error, union, byZone, errors };
 }
 
 // UI edits to names, exposure, flux, efficiencies or visibility reuse the same geometric
@@ -283,7 +346,7 @@ export function estimate(plan) {
   const zoneKey = zones.map(zone => [zone.x, zone.y, zone.z, zone.w, zone.d, zone.h]);
   const { intensity, efficiency, transmission = 1 } = plan.settings;
   const factor = intensity * transmission * efficiency ** 2;
-  const rate = coefficient => coefficient === null && factor > 0 ? null : factor * coefficient;
+  const rate = coefficient => coefficient === null ? (factor > 0 ? null : 0) : factor * coefficient;
   const nextGeometry = new Map();
   const pairs = [];
   let summedHz = 0;
@@ -293,12 +356,14 @@ export function estimate(plan) {
       const key = JSON.stringify([geometryKey(upper), geometryKey(lower), zoneKey]);
       const coefficient = previousGeometry.get(key) || nextGeometry.get(key) || integratePair(upper, lower, zones);
       nextGeometry.set(key, coefficient);
-      const hz = factor * coefficient.total;
+      const hz = rate(coefficient.total);
+      const errorHz = rate(coefficient.error);
       const roiHz = rate(coefficient.union);
       const roiRates = Object.fromEntries(zones.map((zone, i) => [zone.id, rate(coefficient.byZone[i])]));
       const roiErrorsHz = Object.fromEntries(zones.map((zone, i) => [zone.id, rate(coefficient.errors[i])]));
-      pairs.push({ upperId: upper.id, lowerId: lower.id, hz, roiHz, roiRates, roiErrorsHz });
-      summedHz += hz;
+      pairs.push({ upperId: upper.id, lowerId: lower.id, hz, errorHz, roiHz, roiRates, roiErrorsHz });
+      if (hz === null) summedHz = null;
+      else if (summedHz !== null) summedHz += hz;
       if (roiHz === null) summedRoiHz = null;
       else if (summedRoiHz !== null) summedRoiHz += roiHz;
     }

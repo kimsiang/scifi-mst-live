@@ -24,23 +24,85 @@ test('issue metadata is validated, retained and returned to draft after an edit'
   const first = issueFor();
   assert.match(first.id,/^[0-9A-F]{16}$/);
   assert.equal(first.revision,1);
+  assert.match(first.revisionId,/^[0-9A-F]{16}$/);
+  assert.equal(first.parentRevisionId,null);
   assert.equal(first.datum,'Local XYZ · mm');
   assert.equal(first.state,'draft');
   assert.equal(first.date,new Date().toISOString().slice(0,10));
   const reviewed = issueFor(first,{datum:'Bench B',state:'reviewed'});
   assert.equal(reviewed.revision,2);
   assert.equal(reviewed.state,'reviewed');
+  assert.equal(reviewed.parentRevisionId,first.revisionId);
+  assert.notEqual(reviewed.revisionId,first.revisionId);
   const third = issueFor(reviewed);
-  assert.deepEqual(third,{...first,revision:3,datum:'Bench B'});
+  assert.notEqual(third.revisionId,reviewed.revisionId);
+  assert.deepEqual(third,{...first,revision:3,datum:'Bench B',revisionId:third.revisionId,parentRevisionId:reviewed.revisionId});
   const plan = survey();
   for (const patch of [
     {id:'123'}, {id:'abcdefabcdef'}, {revision:0}, {revision:1.5}, {revision:2**53},
-    {date:'2025-02-29'}, {date:'2026-1-2'}, {datum:' '}, {datum:'a'.repeat(49)}, {state:'approved'}
+    {date:'2025-02-29'}, {date:'2026-1-2'}, {datum:' '}, {datum:'a'.repeat(49)}, {state:'approved'},
+    {revisionId:'ABC'}, {revisionId:null}, {parentRevisionId:reviewed.revisionId},
+    {revision:2,parentRevisionId:first.revisionId}, {revision:2,parentRevisionId:'ABC'}
   ]) {
     assert.throws(() => validatePlan({...plan,issue:{...first,...patch}}));
   }
   const issue = {...first, date:'2024-02-29',id:'ABCDEF123456'};
   assert.deepEqual(validatePlan({...plan,issue}).issue,issue);
+});
+
+test('independent reviews of one portable survey keep separate revision histories', () => {
+  const plan = survey();
+  function branch(northDeg) {
+    const store = createStore(new MemoryStorage());
+    store.write(JSON.parse(JSON.stringify(plan)));
+    const next = {...plan, issue:issueFor(plan.issue), drawing:{...plan.drawing, northDeg}};
+    store.write(next,plan.issue);
+    const reviewed = {...next,issue:issueFor(next.issue,{state:'reviewed'})};
+    store.write(reviewed,next.issue);
+    assert.deepEqual(store.load(),reviewed);
+    assert.equal(reviewed.issue.parentRevisionId,next.issue.revisionId);
+    assert.equal(next.issue.parentRevisionId,plan.issue.revisionId);
+    return {store,reviewed};
+  }
+  const a = branch(45), b = branch(60);
+  assert.equal(a.reviewed.issue.id,b.reviewed.issue.id);
+  assert.equal(a.reviewed.issue.revision,b.reviewed.issue.revision);
+  assert.notEqual(a.reviewed.issue.revisionId,b.reviewed.issue.revisionId);
+  assert.equal(a.store.isCurrent(b.reviewed.issue),false);
+  assert.throws(() => a.store.write(edit(b.reviewed,'Foreign'),a.reviewed.issue),{code:'conflict'});
+  assert.throws(() => a.store.write(edit(b.reviewed,'Foreign'),b.reviewed.issue),{code:'conflict'});
+  assert.throws(() => a.store.write(b.reviewed),{code:'conflict'});
+  assert.deepEqual(a.store.load(),a.reviewed);
+});
+
+test('legacy imports and existing snapshots gain stable IDs without rewriting the old snapshot', () => {
+  const storage = new MemoryStorage(), store = createStore(storage);
+  const legacy = survey();
+  delete legacy.issue.revisionId;
+  delete legacy.issue.parentRevisionId;
+  const bytes = JSON.stringify(legacy);
+  const key = 'scifi.planner.survey.v2.'+legacy.issue.id+'.1.123.0123456789ABCDEF';
+  storage.setItem('scifi.planner.active.v2',legacy.issue.id);
+  storage.setItem(key,bytes);
+  const loaded = store.load();
+  assert.equal(loaded.issue.revisionId,'0123456789ABCDEF');
+  assert.deepEqual(createStore(storage).load(),loaded);
+  const imported = store.identify(validatePlan(legacy));
+  assert.deepEqual(imported,loaded);
+  store.write(imported);
+  assert.equal(storage.getItem(key),bytes);
+  assert.equal(store.list().length,1);
+  const changed = store.identify(validatePlan({...legacy,name:'Different'}));
+  assert.notEqual(changed.issue.revisionId,loaded.issue.revisionId);
+  const next = edit(loaded,'Edited');
+  store.write(next,loaded.issue);
+  assert.equal(store.load().issue.parentRevisionId,loaded.issue.revisionId);
+
+  const clean = createStore(new MemoryStorage());
+  const portable = clean.identify(validatePlan(legacy));
+  clean.write(portable);
+  assert.deepEqual(clean.identify(validatePlan(legacy)),portable);
+  assert.deepEqual(clean.load(),portable);
 });
 
 test('legacy survey load has no side effects and can be upgraded before starting a new one', () => {

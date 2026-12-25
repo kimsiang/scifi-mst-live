@@ -14,6 +14,8 @@ export function issueFor(previousIssue = null, patch = {}) {
   return validateIssue({
     id:previous?.id ?? randomId(),
     revision:(previous?.revision ?? 0) + 1,
+    revisionId:randomId(),
+    parentRevisionId:previous?.revisionId ?? null,
     date:new Date().toISOString().slice(0, 10),
     datum:patch.datum ?? previous?.datum ?? 'Local XYZ · mm',
     state:patch.state ?? 'draft'
@@ -52,6 +54,11 @@ function decode(key, json) {
   if (!plan.issue || !key.startsWith(prefix + plan.issue.id + '.' + plan.issue.revision + '.')) {
     throw new Error('The saved survey ID or revision does not match the record.');
   }
+  // Existing v2.6 snapshot keys already include a unique, random 16-digit suffix.
+  // Reuse it so two tabs reopening a legacy survey agree on the same parent.
+  if (!plan.issue.revisionId) {
+    plan.issue = validateIssue({...plan.issue, revisionId:key.split('.').at(-1), parentRevisionId:null});
+  }
   return plan;
 }
 
@@ -67,6 +74,25 @@ export function createStore(backend) {
     return decode(key, json);
   }
 
+  function identify(plan) {
+    if (!plan.issue || plan.issue.revisionId) return plan;
+    // A legacy file can be a copy of a local snapshot or an independent edit.
+    // Only reuse a local ID if the entire validated survey matches.
+    const {id, revision} = plan.issue;
+    try {
+      const record = snapshots(getStorage(), id).find(item => item.revision === revision);
+      if (record) {
+        const local = read(record.key);
+        const {revisionId, parentRevisionId} = local.issue;
+        const candidate = {...plan, issue:{...plan.issue, revisionId, parentRevisionId}};
+        if (JSON.stringify(candidate) === JSON.stringify(local)) return local;
+      }
+    } catch {
+      // Keep file import available without storage. The subsequent write reports errors.
+    }
+    return {...plan, issue:{...plan.issue, revisionId:randomId(), parentRevisionId:null}};
+  }
+
   function load() {
     const storage = getStorage();
     const id = storage.getItem(activeKey);
@@ -78,13 +104,13 @@ export function createStore(backend) {
     }
     observedKey = null;
     const legacy = storage.getItem(legacyKey);
-    return legacy === null ? null : validatePlan(JSON.parse(legacy));
+    return legacy === null ? null : identify(validatePlan(JSON.parse(legacy)));
   }
 
   function isCurrent(issue) {
     const [head, previous] = snapshots(getStorage(), issue.id);
     return Boolean(head) && head.key === observedKey && head.revision === issue.revision &&
-      head.revision !== previous?.revision;
+      head.revision !== previous?.revision && read(head.key).issue.revisionId === issue.revisionId;
   }
 
   function list() {
@@ -106,20 +132,22 @@ export function createStore(backend) {
 
   function write(plan, previousIssue = null) {
     const storage = getStorage();
-    const checked = validatePlan(plan);
+    const checked = identify(validatePlan(plan));
     if (!checked.issue) throw new Error('Assign a survey ID before saving.');
-    const {id,revision} = checked.issue;
+    const {id,revision,parentRevisionId} = checked.issue;
     const json = JSON.stringify(checked);
     const history = snapshots(storage,id);
     const head = latest(history);
-    if (head && storage.getItem(head) === json) {
+    const current = head && read(head);
+    if (current && current.issue.revision === revision && JSON.stringify(current) === json) {
       storage.setItem(activeKey,id);
       observedKey = head;
       return;
     }
     if (previousIssue) {
-      if (!head || observedKey !== head || previousIssue.id !== id || previousIssue.revision !== history[0].revision ||
-          revision !== previousIssue.revision + 1) conflict();
+      if (!current || observedKey !== head || previousIssue.id !== id ||
+          previousIssue.revision !== current.issue.revision || revision !== previousIssue.revision + 1 ||
+          previousIssue.revisionId !== current.issue.revisionId || parentRevisionId !== current.issue.revisionId) conflict();
     } else if (head) {
       // An imported file can have the same issue fields as a local edit.
       // Further edits of that file must never inherit the local write base.
@@ -142,5 +170,5 @@ export function createStore(backend) {
     // Never remove keys created by another tab during this write.
     for (const older of history.slice(1)) storage.removeItem(older.key);
   }
-  return {load,list,read,write,isCurrent};
+  return {load,list,read,write,isCurrent,identify};
 }

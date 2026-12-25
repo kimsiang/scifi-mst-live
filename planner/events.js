@@ -1,8 +1,8 @@
 import { crossedRegions, sampleGeometricEvent } from './event-geometry.js';
 import { displayEventId, FIRST_SEED, SEED_STEP } from './event-id.js';
-import { inspectInstrument, nextInstrumentEvent } from './instrument-events.js';
+import { inspectInstrument, nextInstrumentEvent, replayFit } from './instrument-events.js';
 import { insidePanel, panelGeometry } from './physics.js';
-import { LIMITS } from './model.js';
+import { LIMITS, zoneLabel } from './model.js';
 
 const MEMORY = 64;
 const INTERVAL_MS = 1200;
@@ -50,7 +50,7 @@ function midplane(path, panel) {
 
 // Classification boxes, labels and exposure duration do not change the sampled ray.
 // Compare transport geometry once per immutable plan edit, including local mesh topology.
-const panelFields = ['id', 'role', 'x', 'y', 'z', 'w', 'd', 't', 'yaw'];
+const panelFields = ['id', 'role', 'x', 'y', 'z', 'w', 'd', 't', 'yaw', 'stackSpan'];
 const partFields = ['x', 'y', 'z', 'w', 'd', 'h'];
 function sameRows(a, b) {
   return a === b || Boolean(a && b && a.length === b.length && a.every((row, i) =>
@@ -73,7 +73,7 @@ function hasFlux(plan) {
     (plan.settings.transmission ?? 1) > 0);
 }
 
-export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onDetail, onMarkROI, transportHost, allowPairChange = () => true }) {
+export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onDetail, onMarkROI, existingROI, transportHost, allowPairChange = () => true }) {
   let plan = null, pairs = [], selected = null, pendingPair = null, inspection = null, needsInspection = true;
   let history = [], cursor = -1, timer = null, active = false;
   const layers = { truth: true, fits: true, hits: true, poca: true };
@@ -97,11 +97,19 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   const status = element('p', 'evt-status');
   const values = element('dl', 'evt-values');
   const transport = element('div', 'evt-transport');
-  const previous = button('Previous', () => { pause(); if (cursor > 0) { cursor--; paint(); } });
-  const next = button('Next', () => { pause(); advance(); });
+  const announcement = element('span', 'sr');
+  announcement.setAttribute('role', 'status');
+  function announceStep() {
+    announcement.textContent = eventNumber.textContent + ' · ' + status.textContent;
+  }
+  const previous = button('Previous', () => {
+    pause();
+    if (cursor > 0) { cursor--; paint(); announceStep(); }
+  });
+  const next = button('Next', () => { pause(); advance(); announceStep(); });
   const play = button('Play', () => timer !== null ? pause() : start(), 'evt-play');
   transport.append(previous, play, next);
-  const cadence = element('p', 'evt-note evt-cadence', 'Playback advances one sample every 1.2 seconds.');
+  const cadence = element('p', 'evt-note evt-cadence', 'Playback advances every 1.2 s.');
 
   const overlay = element('fieldset', 'evt-overlays');
   overlay.append(element('legend', '', 'Track overlays'));
@@ -123,9 +131,12 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   const actions = element('div', 'evt-actions');
   const mark = button('Add ROI at PoCA', () => {
     const event = history[cursor]?.event;
-    if (canMark(event)) onMarkROI(event, selection());
+    const existing = existingROI?.(event, selected);
+    if (existing || !markUnavailable(event)) {
+      pause();
+      onMarkROI(event, selection(), existing);
+    }
   }, 'evt-mark');
-  mark.title = 'Add a region of interest (ROI) at the fitted point of closest approach';
   const detail = button('Instrument view', () => {
     const entry = eventSource() === 'instrument' ? history[cursor] : null;
     onDetail?.(selection(), entry?.event ?? null, entry?.seed ?? null);
@@ -135,17 +146,31 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   const player = element('div', 'evt-player');
   const mobileNumber = element('output', 'evt-mobile-number');
   mobileNumber.setAttribute('aria-live','off');
-  player.append(mobileNumber, transport, cadence);
-  box.append(heading, status, values, mark, player);
+  const fitActions = element('div', 'evt-fit-actions');
+  const mobileFit = element('span', 'evt-mobile-fit');
+  const reason = element('p', 'evt-note evt-reason');
+  reason.id = 'roi-eligibility';
+  mark.setAttribute('aria-describedby', reason.id);
+  fitActions.append(mobileFit, mark);
+  player.append(mobileNumber, fitActions, transport, reason, cadence, announcement);
+  box.append(heading, status, values, player);
   const narrow = transportHost && window.matchMedia?.('(max-width: 800px)');
+  const compact = transportHost && window.matchMedia?.('(max-width: 950px) and (max-height: 690px)');
+  const normalPosition = transportHost?.nextElementSibling;
   function placeTransport() {
-    const mobile = Boolean(narrow?.matches);
+    const mobile = narrow.matches || compact.matches;
+    // Keep keyboard order aligned with the scene when playback moves above it.
+    if (normalPosition) {
+      if (compact.matches) transportHost.parentElement.prepend(transportHost);
+      else normalPosition.before(transportHost);
+    }
     player.className = mobile ? 'evt-player evt-mobile-player' : 'evt-player';
     const parent = mobile ? transportHost : box;
     if (player.parentNode !== parent) parent.append(player);
   }
   if (narrow) {
     narrow.addEventListener('change', placeTransport);
+    compact.addEventListener('change', placeTransport);
     placeTransport();
   }
   root.append(controls, box, overlay, locations, actions);
@@ -177,26 +202,40 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     if (history.length > MEMORY) history.shift();
     cursor = history.length - 1;
   }
-  function unavailable() {
-    if (!plan || !selected) return 'Add an upper detector above a lower detector to view events.';
+  function unavailable(pair = selected) {
+    if (!plan || !pair) return 'Add an upper detector above a lower detector to view events.';
     const { intensity, efficiency, transmission } = plan.settings;
     if (intensity === 0) return 'Muon intensity is zero. Increase it in Exposure to sample events.';
     if (efficiency === 0) return 'Panel efficiency is zero. Increase it in Exposure to sample events.';
     if (transmission === 0) return 'Site transmission is zero. Increase it in Exposure to sample events.';
-    if (selected.hz === 0) return 'This detector pair has zero estimated rate. Adjust its geometry in Layout.';
+    if (pair.hz === 0) return 'This detector pair has zero estimated rate. Adjust its geometry in Layout.';
     return '';
   }
   function emitFrame() {
-    if (active) onFrame(history[cursor]?.event ?? null, {...layers}, selection());
+    if (!active) return;
+    const label = pairSelect.selectedOptions?.[0]?.textContent || 'No valid pair';
+    onFrame(history[cursor]?.event ?? null, {...layers}, selection(), label);
   }
-  function canMark(event) {
-    if (!onMarkROI || !event?.reconstructed || !Array.isArray(event.poca) || event.poca.length !== 3 || plan.zones.length >= LIMITS.zones) return false;
+  function markUnavailable(event) {
+    if (!onMarkROI) return 'Open the survey to place a region.';
+    if (plan?.zones.length >= LIMITS.zones) return 'Zone limit reached. Remove a zone in Layout first.';
+    const blocked = unavailable();
+    if (blocked) return blocked;
+    if (eventSource() === 'geometry') {
+      return 'Straight rays have no PoCA. Use Add object in Layout to place a region manually.';
+    }
+    if (!event?.reconstructed) return 'No track fit. Select Next to try another event.';
     const point = event.poca;
-    if (!point.every(v => Number.isFinite(v) && Math.abs(v) <= LIMITS.coordinate)) return false;
+    if (!Array.isArray(point) || point.length !== 3 ||
+        !point.every(v => Number.isFinite(v) && Math.abs(v) <= LIMITS.coordinate)) {
+      return 'No usable PoCA. Select Next to try another event.';
+    }
     const upper = plan.panels.find(p => p.id === selected.upperId);
     const lower = plan.panels.find(p => p.id === selected.lowerId);
-    if (point[2] < lower.z || point[2] > upper.z) return false;
-    return plan.parts.some(p => Math.abs(point[0]-p.x) <= p.w/2 && Math.abs(point[1]-p.y) <= p.d/2 && Math.abs(point[2]-p.z) <= p.h/2);
+    if (point[2] < lower.z || point[2] > upper.z) return 'PoCA is outside the detector gap. Select Next.';
+    const inside = plan.parts.some(p => Math.abs(point[0] - p.x) <= p.w / 2 &&
+      Math.abs(point[1] - p.y) <= p.d / 2 && Math.abs(point[2] - p.z) <= p.h / 2);
+    return inside ? '' : 'PoCA is outside the structure bounds. Select Next or use Add object in Layout.';
   }
   function paint() {
     const blocked = unavailable();
@@ -209,7 +248,13 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     automatic.textContent = hasFibre ? 'Automatic · SciFi fibres' : 'Automatic · geometric';
     detail.hidden = !hasFibre;
     detail.disabled = Boolean(blocked);
-    mark.hidden = !canMark(event);
+    const existing = existingROI?.(event, selected);
+    mark.textContent = existing ? 'View existing ROI' : 'Add ROI at PoCA';
+    mark.title = existing ? 'Select the existing region in Layout' : 'Add a region of interest (ROI) at the fitted point of closest approach';
+    reason.textContent = existing ? 'This fit already has a region. Use Duplicate in Layout for a copy.' : markUnavailable(event);
+    mark.disabled = !existing && Boolean(reason.textContent);
+    const angle = Number.isFinite(event?.thetaMrad) ? number.format(event.thetaMrad) + ' mrad' : 'No track fit';
+    mobileFit.textContent = simple ? 'Straight ray' : Number.isFinite(event?.thetaMrad) ? 'Fit ' + angle : angle;
     sourceInfo.textContent = !selected ? '' : simple
       ? `Straight rays sampled through both active panels. ${hasFibre ? 'Choose SciFi fibre simulation for readout and scattering.' : (inspection?.reason || 'This layout uses geometric coincidences.')}`
       : 'Next samples up to 400 muons for a track fit. The instrument view can also send individual trials, including misses.';
@@ -242,14 +287,14 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
         readout(points, panel.name, label);
       }
       const rois = crossedRegions(plan, truth, ...detectorIds);
-      const names = plan.zones.filter(z => rois.includes(z.id)).map(z => z.name);
+      const names = plan.zones.filter(z => rois.includes(z.id)).map(z => zoneLabel(plan.zones, z));
       if (simple) {
         const [a,b] = truth;
         const zenith = Math.atan2(Math.hypot(a[0]-b[0], a[1]-b[1]), a[2]-b[2]) * 180 / Math.PI;
         readout(values, 'Zenith angle', number.format(zenith) + '°');
         readout(values, 'Panel separation along ray', number.format(Math.hypot(...a.map((v,i) => b[i]-v))) + ' mm');
       } else {
-        readout(values, 'Fitted scattering angle', Number.isFinite(event.thetaMrad) ? number.format(event.thetaMrad) + ' mrad' : 'No track fit');
+        readout(values, 'Fitted scattering angle', angle);
         readout(values, 'Simulated momentum', Number.isFinite(event.momentumGeV) ? momentum.format(event.momentumGeV) + ' GeV/c' : 'Unavailable');
         readout(values, 'PoCA (x, y, z)', event.poca ? coords(event.poca) + ' mm' : 'No track fit');
         readout(values, event.hitLabel || 'Fibre hit positions', String(event.hits.length));
@@ -361,10 +406,21 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
       if (keyOf(pair) !== keyOf(selected)) selectPair(pair);
     }
   }
+  function replay(fit) {
+    const pair = pairs.find(item => keyOf(item) === keyOf(fit));
+    if (!pair) throw Error('The original detector pair is missing. Open the source revision to replay this fit.');
+    const blocked = unavailable(pair);
+    if (blocked) throw Error(blocked);
+    const setup = inspectInstrument(plan, pair.upperId, pair.lowerId);
+    const event = replayFit(setup,fit);
+    pause();
+    preparePair(pair.upperId,pair.lowerId);
+    if (!adoptInstrumentEvent(event,pair)) throw Error('The source event is unavailable for this layout.');
+  }
   function reset() {
     pendingPair = null; sources.value = 'auto';
     selectPair(pairs[0]);
   }
-  return { update, setActive, preparePair, reset, describeInstrument, adoptInstrumentEvent,
+  return { update, setActive, preparePair, reset, describeInstrument, adoptInstrumentEvent, replay,
     get currentPair() { return selection(); } };
 }

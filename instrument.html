@@ -39,7 +39,7 @@
           <div class="labels" id="labels"></div>
           <div id="toast" class="toast" role="status"></div>
         </div>
-        <p id="stage-shortcuts">Space plays or pauses · N steps forward · 1–4 switch views · B accumulates tracks · R requests a reset · M toggles audio<span> · V toggles voxels · C toggles labels</span></p>
+        <p id="stage-shortcuts">Space plays or pauses · N steps forward · 1–4 switch views · B starts or stops a batch · R requests a reset · M toggles audio<span> · V toggles voxels · C toggles labels</span></p>
         <div class="legend" role="group" aria-label="Detector overlays">
           <span><i class="truth"></i>Simulated path</span><span><i class="fit"></i>Track fit</span>
           <span><i class="hit"></i>Fibre hit</span><span><i class="poca"></i>PoCA</span>
@@ -77,7 +77,21 @@
         <div class="inspector-body">
           <div class="outcome badge" id="badge"><i aria-hidden="true"></i><span id="badgeTxt">Starting simulation</span></div>
           <div id="event-playback" class="event-playback">
-            <div class="event-id"><span>Event ID</span> <b><output id="evn" aria-live="off">—</output></b></div>
+            <details class="event-guide">
+              <summary class="event-id">
+                <span>Event ID<span class="sr"> guide to MC, PoCA and survey regions</span></span>
+                <b id="evn" role="status" aria-live="off">—</b>
+              </summary>
+              <dl>
+                <dt>Pair</dt><dd>U/L is the default upper and lower detector pair.</dd>
+                <dt>S / G</dt><dd>Random seed for fibre simulation (S) or geometric coincidence (G).</dd>
+                <dt>T</dt><dd>Trial number for that seed.</dd>
+                <dt>MC</dt><dd>Monte Carlo simulation provides the reference values.</dd>
+                <dt>PoCA</dt><dd>Point of closest approach between the incoming and outgoing track fits.</dd>
+              </dl>
+              <p>To mark a region of interest on a fitted track in the planner, choose <strong>Pause → Survey overlay → Add ROI at PoCA</strong>.</p>
+            </details>
+            <span class="sr" role="status" id="step-status"></span>
             <div class="transport">
               <button class="btn primary" id="play" type="button" title="Toggle playback (Space)" aria-pressed="true">Pause</button>
               <button class="btn" id="step" type="button" title="Next event (N)">Next event</button>
@@ -101,9 +115,10 @@
               <button type="button" data-slab="ghost" aria-pressed="false">Transparent</button><button type="button" data-slab="off" aria-pressed="false">Hidden</button>
             </div>
           </div>
-          <div class="row run-actions"><button class="btn" id="burst" type="button" title="Accumulate accepted tracks (B)">Accumulate 5,000 tracks</button>
+          <div class="row run-actions"><button class="btn" id="burst" type="button" title="Accumulate accepted tracks (B)" aria-describedby="burst-progress burst-status">Accumulate 5,000 tracks</button>
             <button class="plain-button" id="reset" type="button" title="Clear simulation statistics (R)">Reset statistics</button></div>
           <p id="burst-progress" class="meta"></p>
+          <p id="burst-status" class="meta" role="status"></p>
           <details class="control-detail"><summary>Display and audio</summary>
             <div class="options">
               <label class="chk"><input type="checkbox" id="sh_fib" checked> Fibre hits</label>
@@ -193,13 +208,22 @@ const pair = primary ? {
   upperId:options.get('upperId') || DEFAULT_PAIR.upperId,
   lowerId:options.get('lowerId') || DEFAULT_PAIR.lowerId
 } : DEFAULT_PAIR;
-const narrow = matchMedia('(max-width: 720px)');
+// Short landscape screens have space for the inspector beside the detector.
+const narrow = matchMedia('(max-width: 610px), (max-width: 720px) and (min-height: 481px)');
+const compact = matchMedia(`(max-height: 480px), (max-width: 720px) and (max-height: ${embedded ? 560 : 720}px)`);
 function placePlayback() {
   const playback = $('event-playback');
-  if (narrow.matches) $('sub').before(playback);
-  else $('badge').after(playback);
+  $('app').classList.toggle('compact-playback', compact.matches);
+  const anchor = narrow.matches
+    ? document.querySelector(compact.matches ? '.assembly-head' : '.legend')
+    : $('badge');
+  if (anchor.nextElementSibling === playback) return;
+  const focused = playback.contains(document.activeElement) ? document.activeElement : null;
+  anchor.after(playback);
+  focused?.focus({preventScroll:true});
 }
 narrow.addEventListener('change',placePlayback);
+compact.addEventListener('change',placePlayback);
 placePlayback();
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 if (embedded && options.has('parameters')) {
@@ -570,7 +594,7 @@ function drawImages() {
   const rb = sliceRange(b); drawSlice($('cxz'), 'xz', b);
   const u = P.est === 'count' ? 'PoCA/voxel' : P.est === 'path' ? 'mrad²/cm' : 'mrad²';
   $('cLo').textContent = 'Colour scale'; $('cHi').textContent = `Plan ${ra} · Section ${rb} ${u}`;
-  $('imgTag').textContent = `${nf(IMG.n)} PoCA points · ${IMG.nx} × ${IMG.ny} × ${IMG.nz} grid · ${P.vox} mm voxels · ${P.slab * P.vox} mm slice`;
+  $('imgTag').textContent = `${nf(IMG.n)} PoCA ${IMG.n === 1 ? 'point' : 'points'} · ${IMG.nx} × ${IMG.ny} × ${IMG.nz} grid · ${P.vox} mm voxels · ${P.slab * P.vox} mm slice`;
 }
 
 /* ---------------- UI: tuning drawer ---------------- */
@@ -613,6 +637,18 @@ function renderTab() {
         setParam(c.k, +r.value, true);
       };
       r.onchange = () => {
+        if (c.k === 'thMin' || c.k === 'thMax') {
+          const invalid = c.k === 'thMin' ? +r.value > P.thMax : +r.value < P.thMin;
+          const message = $('angle-feedback');
+          message.hidden = !invalid;
+          if (invalid) {
+            message.textContent = 'Minimum θ must be at most maximum θ. Kept the applied window of ' +
+              nf(P.thMin, 1) + ' to ' + nf(P.thMax, 1) + ' mrad.';
+            r.value = P[c.k];
+            o.firstChild.textContent = fmtVal(c, P[c.k]);
+            return;
+          }
+        }
         setParam(c.k, +r.value);
         if (c.k === 'vox') syncVoxelControl();
       };
@@ -624,6 +660,15 @@ function renderTab() {
       row.appendChild(r);
     }
     host.appendChild(row);
+    if (c.k === 'thMax') {
+      const message = document.createElement('p');
+      message.id = 'angle-feedback';
+      message.className = 'note';
+      message.setAttribute('role', 'alert');
+      message.hidden = true;
+      host.appendChild(message);
+      for (const bound of ['thMin','thMax']) $('p_'+bound).setAttribute('aria-describedby',message.id);
+    }
     if (c.k === 'vox') {
       const budget = document.createElement('p');
       budget.id = 'grid-budget';
@@ -698,7 +743,7 @@ function setParam(k, v, live) {
   else if (kind === 'pts') { ptsRebuild(); }
   else if (kind === 'vox') { vox3dDirty = true; }
   else if (kind === 'slab') { IMG.dirty = true; }
-  if (k === 'burst') $('burst').textContent = 'Accumulate ' + nf(v) + ' tracks';
+  if (k === 'burst' && !burst) $('burst').textContent = 'Accumulate ' + nf(v) + ' tracks';
 }
 function applyPreset(t, over) {
   $('geometry-error').hidden = true;
@@ -804,11 +849,28 @@ function showEvent(ev, seed, tries, replay) {
     ['Layers, upper / lower', '', `${nTop}/${G.layers.length / 2} · ${nBot}/${G.layers.length / 2}`, ''],
   ];
   $('kv').innerHTML = rows.map(r => `<tr><th scope="row" class="k">${r[0]}<small>${r[1]}</small></th><td class="v">${r[2] || '—'}</td><td class="t">${r[3] || '—'}</td></tr>`).join('');
-  const log = $('log'); const line = document.createElement('div');
+  const log = $('log');
+  const current = $('evn').dataset.eventId;
+  for (const item of log.children) item.setAttribute('aria-pressed', String(item.dataset.eventId === current));
+  if (replay && log.querySelector('[aria-pressed=true]')) return;
+  const line = document.createElement('button');
+  line.type = 'button';
+  line.dataset.eventId = current;
+  line.setAttribute('aria-pressed','true');
+  line.setAttribute('aria-label','Replay ' + current);
+  line.addEventListener('click', () => {
+    if (geometryPending) return;
+    setPlaying(false);
+    // Replaying a stored trace must neither add tracks nor rewind the run.
+    const resumeSeed = nextSeed;
+    pendingSeek = {seed, tries, replay:true};
+    nextEvent(false);
+    nextSeed = resumeSeed;
+  });
   const result = document.createElement('span');
   result.className = ev.ok ? 'ok' : 'no';
   result.textContent = ev.ok ? 'θ ' + nf(ev.th, 1) + ' mrad' : ev.why;
-  line.append($('evn').textContent + ' · ' + nf(ev.pObj / 1000, 2) + ' GeV/c · ',result);
+  line.append(current + ' · ' + nf(ev.pObj / 1000, 2) + ' GeV/c · ', result);
   log.prepend(line); while (log.children.length > 3) log.lastChild.remove();
 }
 function robustSigma(arr, n) {
@@ -891,8 +953,8 @@ function startFallback() {
   fallbackScene = createScene(host);
   const legend = document.querySelector('.legend');
   legend.removeAttribute('aria-hidden');
-  legend.innerHTML = '<span><i class="truth"></i>Simulated path</span><span><i class="fit"></i>Track fit</span><span><i class="hit"></i>Cluster hit</span><span><i class="poca"></i>PoCA</span>';
-  $('sh_fib').parentNode.lastChild.textContent = ' cluster hits';
+  legend.innerHTML = '<span><i class="truth"></i>Simulated path</span><span><i class="fit"></i>Track fit</span><span><i class="hit"></i>Fibre clusters</span><span><i class="poca"></i>PoCA</span>';
+  $('sh_fib').parentNode.lastChild.textContent = ' Fibre clusters';
   $('sh_poca').parentNode.title = 'Show the current event’s reconstructed PoCA';
   $('sh_fib').parentNode.title = 'Show measured fibre clusters at their simulated along-fibre positions';
   for (const id of ['sh_vox','sh_glow','sh_orbit','sh_call','explode']) {
@@ -1720,8 +1782,8 @@ function setPlaying(value) {
   $('play').classList.toggle('on', playing);
   $('play').firstChild.textContent = playing ? 'Pause' : 'Play';
   $('play').setAttribute('aria-pressed', String(playing));
-  $('run-status').textContent = playing ? 'Simulation running' : 'Playback paused';
-  $('run-status').classList.toggle('paused', !playing);
+  $('run-status').textContent = burst ? 'Batch running' : playing ? 'Simulation running' : 'Playback paused';
+  $('run-status').classList.toggle('paused', !playing && !burst);
 }
 // Capture the last visible event synchronously when the same-origin workspace
 // switches to the survey, even if its normal postMessage is still queued.
@@ -1738,7 +1800,12 @@ function nextEvent(animate = true) {
   if (primary && (!canRun() || geometryPending)) return;
   const seed = pendingSeek?.seed ?? nextSeed;
   const replay = pendingSeek?.replay === true;
-  const limit = pendingSeek?.tries ?? ($('sh_miss').checked ? 1 : 400);
+  let limit = pendingSeek?.tries ?? ($('sh_miss').checked ? 1 : 400);
+  // Playback shares the batch counters. Respect its remaining trials here too.
+  if (burst && !replay) {
+    limit = Math.min(limit, batchTrialLimit() - S.gen);
+    if (limit <= 0 || S.acc - burst.firstTrack >= burst.size) return;
+  }
   pendingSeek = null;
   if (!replay) SIM.seed(seed);
   nextSeed = (seed + SEED_STEP) >>> 0;
@@ -1764,13 +1831,47 @@ function nextEvent(animate = true) {
     publishEvent();
   }
 }
+// Limit active time and generated muons independently of reconstruction success.
+// syncActivity adjusts the start time for intervals spent in a hidden tab.
+const BATCH_TIME_MS = 120000;
+const EMPTY_TRIAL_LIMIT = 50000;
+const lowAcceptanceHelp = 'Low acceptance. Check light yield, threshold and detector spacing.';
+function batchTrialLimit() {
+  return burst.firstTrial + (S.acc === burst.firstTrack ? EMPTY_TRIAL_LIMIT : burst.size * 100);
+}
+function setBatch(next, status = '', progress = '') {
+  burst = next;
+  const button = $('burst');
+  button.textContent = next ? 'Stop and keep tracks' : 'Accumulate ' + nf(P.burst) + ' tracks';
+  button.title = next ? 'Stop and keep tracks (B)' : 'Accumulate accepted tracks (B)';
+  $('burst-progress').textContent = progress;
+  $('burst-status').textContent = status;
+  setPlaying(playing);
+}
 function runBurst(size) {
   if (burst) return;
-  scheduleFrame();
   warmupTrials = 0;
-  burst = {size, target:S.acc + size, started:performance.now()};
-  $('burst').disabled = true;
-  $('burst-progress').textContent = 'Starting accumulation…';
+  if (ST.n >= CAP) {
+    $('burst-status').textContent = 'Track storage is full. Reset statistics to start a new run.';
+    return;
+  }
+  setBatch({size, firstTrial:S.gen, firstTrack:S.acc, started:performance.now()}, 'Accumulating tracks…');
+}
+function batchProgress() {
+  return `${nf(S.acc - burst.firstTrack)} / ${nf(burst.size)} accepted tracks · ${nf(S.gen - burst.firstTrial)} trials`;
+}
+function finishBurst(reason) {
+  const {size, started} = burst;
+  const elapsed = nf((performance.now() - started) / 1000, 1);
+  const message = reason || `Batch complete in ${elapsed} s.`;
+  if (reason) playing = false;
+  setBatch(null, message, batchProgress());
+  vox3dDirty = IMG.dirty = true;
+  if (!reason) {
+    toast(`+${nf(size)} tracks in ${elapsed} s`);
+    SFX.done();
+    if (playing) nextEvent(false);
+  }
 }
 function advanceSimulation() {
   if (primary && geometryPending) return;
@@ -1785,41 +1886,53 @@ function advanceSimulation() {
     if (S.acc >= 1200) warmupTrials = 0;
     return;
   }
-  const {size, target, started} = burst;
-  const end = performance.now() + (primary ? 7 : 28);
-  while (S.acc < target && ST.n < CAP && performance.now() < end) account(SIM.simulate(G, false));
-  $('burst-progress').textContent = `Accepted tracks · ${nf(size - (target - S.acc))} / ${nf(size)}`;
+  const {size, firstTrial, firstTrack, started} = burst;
+  const deadline = started + BATCH_TIME_MS;
+  const end = Math.min(deadline, performance.now() + (primary ? 7 : 28));
+  const trialLimit = batchTrialLimit();
+  while (S.acc - firstTrack < size && S.gen < trialLimit && ST.n < CAP && performance.now() < end) {
+    account(SIM.simulate(G, false));
+  }
+  const trials = S.gen - firstTrial;
+  const accepted = S.acc - firstTrack;
+  if (ST.n >= CAP) return finishBurst('Track storage is full. Stored tracks retained.');
+  if (accepted >= size) return finishBurst();
+  if (!accepted && trials >= EMPTY_TRIAL_LIMIT) return finishBurst('Batch stopped. ' + lowAcceptanceHelp);
+  if (trials >= size * 100) return finishBurst('Trial limit reached. Tracks kept. ' + lowAcceptanceHelp);
+  if (performance.now() >= deadline) return finishBurst('Two-minute limit reached. Tracks kept. Start another batch to continue.');
+  if (trials >= 5000 && accepted * 100 < trials && !burst.warned) {
+    burst.warned = true;
+    $('burst-status').textContent = lowAcceptanceHelp;
+  }
+  $('burst-progress').textContent = batchProgress();
   if (Math.random() < 0.35) SFX.tick(Math.random() * 1.6 - 0.8);
-  if (S.acc < target && ST.n < CAP) return;
-  burst = null;
-  $('burst-progress').textContent = '';
-  $('burst').disabled = false;
-  vox3dDirty = IMG.dirty = true;
-  if (ST.n >= CAP) toast('Store full at 500 000 tracks · reset to continue');
-  else { toast(`+${nf(size)} tracks in ${nf((performance.now() - started) / 1000, 1)} s`); SFX.done(); }
-  if (playing) nextEvent(false);
 }
 function rebuildAll() {
   clearTimeout(geoTimer);
   geoTimer = 0;
   geometryPending = false;
-  burst = null;
-  $('burst-progress').textContent = '';
-  $('burst').disabled = false;
+  setBatch(null);
+  $('log').replaceChildren();
+  pendingSeek = null;
   G = SIM.build(P); resetStats(); imgReset(); ptsRebuild(); buildScene(); renderBudget(); subline();
   vox3dDirty = true; toast('Geometry updated · image reset');
   nextEvent(false);
   if (!embedded && playing && !reducedMotion.matches) runBurst(20000);
 }
 $('play').onclick = () => setPlaying(!playing);
-$('step').onclick = () => nextEvent(true);
-$('burst').onclick = () => runBurst(P.burst);
+$('step').onclick = () => {
+  setPlaying(false);
+  nextEvent(true);
+  $('step-status').textContent = $('evn').textContent + ' · ' + $('badgeTxt').textContent;
+};
+$('burst').onclick = () => {
+  if (burst) finishBurst('Batch stopped. Tracks kept.');
+  else runBurst(P.burst);
+};
 $('reset').onclick = () => {
   if (!window.confirm('Stop accumulation and clear all stored tracks, simulation statistics and reconstructed slices?')) return;
   warmupTrials = 0;
-  burst = null;
-  $('burst-progress').textContent = '';
-  $('burst').disabled = false;
+  setBatch(null);
   resetStats(); imgReset(); ptsRebuild(); vox3dDirty = true; toast('Accumulated data cleared');
 };
 $('imgHide').onclick = () => {

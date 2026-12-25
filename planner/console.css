@@ -89,7 +89,7 @@ footer { color: var(--slate); }
 #drawing .field-drawing :is(button, select, input:not([type=checkbox])) {
   color: var(--ink); background-color: var(--raised); border-color: var(--control-edge);
 }
-#drawing .field-drawing :is(button, select):hover { color: var(--ink); background: var(--selected); border-color: var(--blue); }
+#drawing .field-drawing :is(button, select):hover { color: var(--ink); background-color: var(--selected); border-color: var(--blue); }
 #drawing .field-drawing [data-act=print] { color: var(--viewport); background: var(--layer-upper); border-color: var(--blue); }
 #drawing .fd-status { color: var(--slate); }
 #drawing .fd-warn { background: var(--warning-bg); color: var(--amber); border-color: var(--amber); }

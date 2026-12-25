@@ -6,6 +6,7 @@ Chromium binary. Each case starts with an isolated browser storage area.
 import functools
 import json
 import os
+import re
 import threading
 import unittest
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -46,8 +47,8 @@ class Workspace(unittest.TestCase):
     def workspace(self, route="/", width=1440, height=900):
         page = self.browser.new_page(
             viewport={"width": width, "height": height},
-            is_mobile=width < 800,
-            has_touch=width < 800,
+            is_mobile=width <= 844,
+            has_touch=width <= 844,
             reduced_motion="reduce",
         )
         self.addCleanup(page.close)
@@ -116,6 +117,141 @@ class Workspace(unittest.TestCase):
             self.assertIn(label, svg)
         self.assertNotIn("754 mm", svg)
 
+    def test_review_requires_applied_inputs_and_visible_detectors(self):
+        page = self.workspace("/planner/#exposure")
+        efficiency = page.locator(".exp-input").nth(2)
+        efficiency.fill("120")
+        efficiency.press("Tab")
+        expect(efficiency).to_have_attribute("aria-invalid", "true")
+        error = page.locator(".exp-error:visible")
+        expect(error).to_have_count(1)
+        expect(error).to_have_attribute("id", efficiency.get_attribute("aria-describedby"))
+        expect(error).to_contain_text("100")
+        page.click("#drawing-tab")
+        expect(page.locator("[data-act=svg]")).to_be_disabled()
+        page.click("#survey-trigger")
+        for selector in ("#save-plan", "#review-plan"):
+            expect(page.locator(selector)).to_be_disabled()
+        page.click("#fix-review")
+        expect(efficiency).to_be_focused()
+        expect(efficiency).to_have_value("120")
+        page.get_by_text("Restore applied values").click()
+        expect(efficiency).to_have_value("100")
+        expect(error).to_have_count(0)
+        page.click("#drawing-tab")
+        page.click(".fd-details summary")
+        north = page.locator("[data-key=northDeg]")
+        north.fill("45")
+        north.press("Tab")
+        north.fill("")
+        north.press("Tab")
+        for action in ("svg", "png", "print"):
+            expect(page.locator(f"[data-act={action}]")).to_be_disabled()
+        page.click("#survey-trigger")
+        expect(page.locator("#review-plan")).to_be_disabled()
+        page.click("#fix-review")
+        expect(north).to_be_focused()
+        page.click("[data-act=restore-north]")
+        expect(north).to_have_value("45")
+        page.uncheck("[data-layer=panels]")
+        page.click("#survey-trigger")
+        expect(page.locator("#review-plan")).to_be_disabled()
+        page.keyboard.press("Escape")
+        svg = self.download(page, "[data-act=svg]").decode()
+        self.assertIn("Hidden layers · Detectors", svg)
+        self.assertIn("DRAFT", svg)
+        self.assertNotIn(">Upper</text>", svg)
+        page.click("#survey-trigger")
+        page.click("#new-plan")
+        expect(page.locator("#review-plan")).to_be_disabled()
+
+    def test_independent_handoffs_have_distinct_sheet_keys(self):
+        page = self.workspace("/planner/#layout")
+        page.click("#survey-trigger")
+        original = self.download(page, "#save-plan")
+        keys = []
+        for angle in ("45", "60"):
+            other = self.workspace("/planner/#layout")
+            other.on("dialog", lambda d: d.accept())
+            other.set_input_files("#plan-file", {
+                "name": "survey.json", "mimeType": "application/json", "buffer": original,
+            })
+            expect(other.locator("#message")).to_contain_text("Opened")
+            other.click("#drawing-tab")
+            other.click(".fd-details summary")
+            other.fill("[data-key=northDeg]", angle)
+            other.press("[data-key=northDeg]", "Tab")
+            other.click("#survey-trigger")
+            other.click("#review-plan")
+            saved = json.loads(self.download(other, "#save-plan"))
+            issue = saved["issue"]
+            self.assertEqual(issue["revision"], 3)
+            self.assertEqual(issue["state"], "reviewed")
+            with other.expect_download() as result:
+                other.click("[data-act=svg]")
+            svg = result.value.path().read_text()
+            self.assertIn(issue["revisionId"], result.value.suggested_filename)
+            self.assertIn(issue["revisionId"], svg)
+            self.assertIn(issue["parentRevisionId"], svg)
+            self.assertIn(f"North {angle}°", svg)
+            keys.append(issue["revisionId"])
+        self.assertNotEqual(*keys)
+
+    def test_short_screen_playback(self):
+        for width, height in [(320, 568), (667, 375), (844, 390)]:
+            with self.subTest(width=width):
+                page = self.workspace(width=width, height=height)
+                step = page.frame_locator("#live-frame").locator("#step")
+                expect(step).to_be_visible()
+                bounds = step.bounding_box()
+                self.assertGreaterEqual(bounds["y"], 0)
+                self.assertLessEqual(bounds["y"] + bounds["height"], height)
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                page.close()
+
+    def test_fit_to_sheet_on_touch_screens(self):
+        for width, height in [(320, 568), (390, 844), (667, 375)]:
+            with self.subTest(width=width):
+                page = self.workspace(width=width, height=height)
+                frame = page.frame_locator("#live-frame")
+                guide = frame.locator(".event-guide summary")
+                guide.press("Enter")
+                expect(frame.locator(".event-guide dl")).to_contain_text("Monte Carlo")
+                expect(frame.locator(".event-guide p")).to_contain_text("Add ROI at PoCA")
+                guide.press("Enter")
+                frame.locator("#step").tap()
+                page.tap("#survey-mode")
+                mark = page.locator(".evt-mark")
+                expect(mark).to_be_in_viewport(ratio=1)
+                mark.tap()
+                added = page.locator("#roi-added-status")
+                expect(added).to_be_focused()
+                expect(added).to_contain_text("Added PoCA ROI")
+                undo = page.locator("#undo-roi")
+                expect(undo).to_be_in_viewport(ratio=1)
+                page.keyboard.press("Tab")
+                expect(undo).to_be_focused()
+                undo.press("Enter")
+                expect(added).to_be_hidden()
+                page.tap("#events-tab")
+                page.tap("#survey-mode")
+                page.locator(".evt-controls select").last.select_option("geometry")
+                expect(mark).to_be_visible()
+                expect(mark).to_be_disabled()
+                expect(page.locator("#roi-eligibility")).to_contain_text("Add object in Layout")
+                page.tap("#exposure-tab")
+                inspect = page.locator(".exp-inspect").first
+                expect(inspect).to_be_visible()
+                self.assertGreaterEqual(inspect.bounding_box()["height"], 44)
+                page.tap("#drawing-tab")
+                expect(page.locator(".fd-issue")).to_contain_text("DRAFT")
+                page.locator(".fd-dimension-list button").first.press("Enter")
+                expect(page.locator(".fd-sheet")).to_be_focused()
+                expect(page.locator(".fd-locator")).to_be_visible()
+                expect(page.locator("[data-zoom]")).to_have_value("labels")
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                page.close()
+
     def test_phone_navigation_and_event_identity(self):
         for width, height in [(320, 720), (390, 844)]:
             with self.subTest(width=width):
@@ -129,6 +265,12 @@ class Workspace(unittest.TestCase):
                 selected = frame.locator("#evn").inner_text()
                 page.click("#survey-mode")
                 expect(page.locator(".evt-number")).to_have_text(selected)
+                controls = page.locator("#event-transport")
+                expect(controls.locator(".evt-mobile-number")).to_have_text(selected)
+                expect(controls.locator(".evt-mobile-fit")).to_contain_text("18.9 mrad")
+                mark = controls.locator(".evt-mark")
+                expect(mark).to_be_enabled()
+                self.assertGreaterEqual(mark.bounding_box()["height"], 44)
                 page.click("#instrument-mode")
                 expect(frame.locator("#evn")).to_have_text(selected)
                 page.click("#layout-tab")
@@ -143,6 +285,47 @@ class Workspace(unittest.TestCase):
                 expect(page.locator(".fd-dimension-list")).to_contain_text("754")
                 page.close()
 
+    def test_reused_region_names_and_failed_import(self):
+        page = self.workspace("/planner/#layout", 375, 812)
+        page.click("#survey-trigger")
+        page.set_input_files("#plan-file", {
+            "name": "invalid.json", "mimeType": "application/json", "buffer": b"{",
+        })
+        expect(page.locator("#plan-error")).to_be_in_viewport()
+        expect(page.locator("#plan-error")).to_contain_text(".plan.json")
+        saved = json.loads(self.download(page, "#save-plan"))
+        # A legacy survey predating revision keys can contain duplicate region names.
+        del saved['issue']
+        first = saved["zones"][0]
+        first["name"] = "PoCA ROI 3"
+        saved["zones"] = [first, {**first, "id": "other", "x": first["x"] + 10}]
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.set_input_files("#plan-file", {
+            "name": "old.plan.json", "mimeType": "application/json",
+            "buffer": json.dumps(saved).encode(),
+        })
+        expect(page.locator("#message")).to_contain_text("Opened")
+        page.click("#events-tab")
+        page.click("#survey-mode")
+        page.locator(".evt-mark").click()
+        expect(page.locator("#roi-added-status")).to_contain_text("PoCA ROI 4")
+        page.click("#events-tab")
+        page.click("#survey-mode")
+        expect(page.locator(".evt-mark")).to_have_text("View existing ROI")
+        page.locator(".evt-mark").click()
+        page.click("#exposure-tab")
+        expect(page.locator(".exp-roi-title strong")).to_have_text([
+            "Z1 · PoCA ROI 3", "Z2 · PoCA ROI 3", "PoCA ROI 4",
+        ])
+        page.click("#drawing-tab")
+        page.click(".fd-review")
+        expect(page.locator("#survey-trigger")).to_be_in_viewport()
+        expect(page.locator("#review-plan")).to_be_focused()
+        page.click("#review-plan")
+        svg = self.download(page, "[data-act=svg]").decode()
+        for label in ("REVIEWED", "Z1 · PoCA ROI 3", "Z2 · PoCA ROI 3", "PoCA ROI 4"):
+            self.assertTrue(label in svg, f"Missing drawing label {label}")
+
     def test_portable_multidetector_selection(self):
         page = self.workspace("/planner/#layout")
         page.get_by_role("button", name="Add object").click()
@@ -154,6 +337,8 @@ class Workspace(unittest.TestCase):
         pair = page.locator(selector).first
         pair.select_option(index=1)
         selection = pair.input_value()
+        label = pair.locator("option:checked").text_content()
+        expect(page.locator("#scene-title")).to_have_text(label)
         page.click("#survey-trigger")
         data = self.download(page, "#save-plan")
         saved = json.loads(data)
@@ -166,6 +351,7 @@ class Workspace(unittest.TestCase):
         other.click("#events-tab")
         other.click("#survey-mode")
         expect(other.locator(selector).first).to_have_value(selection)
+        expect(other.locator('#scene-title')).to_have_text(label)
 
     def test_conflicting_copy_when_storage_fills(self):
         for quota_first in (False, True):
@@ -209,6 +395,85 @@ class Workspace(unittest.TestCase):
         self.assertNotEqual(original["issue"]["id"], separate["issue"]["id"])
         self.assertEqual(original["name"], "Survey A")
         self.assertEqual(separate["name"], "Survey B")
+
+    def test_frozen_steps_recent_replay_and_angle_window(self):
+        page = self.workspace()
+        frame = page.frame_locator("#live-frame")
+        play = frame.locator("#play")
+        event = frame.locator("#evn")
+        expect(play).to_have_text("Play")
+        play.click()
+        frame.locator("#step").click()
+        expect(play).to_have_text("Play")
+        held = event.inner_text()
+        page.wait_for_timeout(1250)
+        expect(event).to_have_text(held)
+        frame.locator("#step").click()
+        expect(event).not_to_have_text(held)
+        frame.locator(".log-section summary").click()
+        row = frame.locator("#log button").nth(1)
+        frame.locator(".performance summary").click()
+        count = frame.locator("#nev").text_content()
+        row.press("Enter")
+        expect(event).to_have_text(held)
+        expect(frame.locator("#nev")).to_have_text(count)
+        expect(frame.locator("#badgeTxt")).to_contain_text("Replay")
+        frame.locator(".tune summary").first.click()
+        frame.locator("#tab-img").click()
+        frame.locator("#p_thMin").fill("50")
+        max_angle = frame.locator("#p_thMax")
+        prior = max_angle.input_value()
+        max_angle.fill("10")
+        expect(frame.locator("#angle-feedback")).to_contain_text("Kept the applied window")
+        expect(max_angle).to_have_value(prior)
+        max_angle.fill("100")
+        expect(frame.locator("#angle-feedback")).to_be_hidden()
+        page.click("#survey-mode")
+        expect(page.locator(".evt-number")).to_have_text(held)
+
+    def test_poca_origin(self):
+        page = self.workspace()
+        frame = page.frame_locator('#live-frame')
+        expect(frame.locator('#play')).to_have_text('Play')
+        expect(frame.locator('#imgTag')).to_contain_text('1 PoCA point ·')
+        frame.locator('#step').click()
+        expect(frame.locator('#imgTag')).to_contain_text('2 PoCA points ·')
+        event_id = frame.locator('#evn').inner_text()
+        self.assertIn('S2674696762 · T32', event_id)
+        page.click('#survey-mode')
+        expect(page.locator('.evt-number')).to_have_text(event_id)
+        page.locator('.evt-mark').click()
+        x = page.locator('#object-properties [aria-label="Centre X (mm)"]')
+        self.assertAlmostEqual(float(x.input_value()), -12.193, places=3)
+        x.fill('-7.193')
+        x.press('Enter')
+        page.click('#survey-trigger')
+        data = self.download(page,'#save-plan')
+        saved = json.loads(data)
+        roi = saved['zones'][-1]
+        self.assertAlmostEqual(roi['x'],-7.193,places=3)
+        other = self.workspace('/planner/#layout')
+        other.set_input_files('#plan-file', {'name':'handover.plan.json','mimeType':'application/json','buffer':data})
+        expect(other.locator('#message')).to_contain_text('Opened')
+        other.locator('.edi-object').filter(has_text=roi['name']).click()
+        expect(other.locator('#object-properties [aria-label="Centre X (mm)"]')).to_have_value('-7.193')
+        origin = roi['provenance']
+        self.assertEqual(origin['seed'],2674696762)
+        self.assertEqual(origin['tries'],32)
+        self.assertAlmostEqual(origin['poca'][0],-12.193,places=3)
+        self.assertAlmostEqual(origin['thetaMrad'],18.899273774410045)
+        other.get_by_role('button', name=re.compile('Replay', re.I)).first.click()
+        expect(other.locator('.evt-number')).to_have_text(event_id)
+        expect(other.locator('.evt-play')).to_have_text('Play')
+        expect(other.locator('.evt-display')).to_contain_text('18.9 mrad')
+        other.click('#instrument-mode')
+        imported = other.frame_locator('#live-frame')
+        expect(imported.locator('#play')).to_have_text('Play')
+        expect(imported.locator('#evn')).to_have_text(event_id)
+        other.click('#survey-trigger')
+        reloaded = json.loads(self.download(other,'#save-plan'))
+        self.assertEqual(reloaded['zones'][-1],roi)
+        self.assertEqual(reloaded['issue'],saved['issue'])
 
     def test_keyboard_edit_and_recovery(self):
         page = self.workspace("/planner/#layout")
