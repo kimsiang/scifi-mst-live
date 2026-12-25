@@ -1,13 +1,13 @@
-import { defaultPlan, fromLiveGeometry, makeId, overlayInstrumentSetup, validatePlan } from './model.js';
-import { createStore, issueFor } from './storage.js';
+import { defaultPlan, roundMm, fromLiveGeometry, makeId, overlayInstrumentSetup, validatePlan } from './model.js';
+import { createStore, issueFor, reviewedIssue, reviewMatches } from './storage.js';
 import { collisions, estimate } from './physics.js';
 import { clearanceEnvelope } from './clearance.js';
 import { createScene } from './scene.js';
 import { createEditor, distinctName, focusInView } from './editor.js';
-import { createDrawing, drawSheet, reviewContent } from './drawing.js';
+import { createDrawing, drawSheet, reviewContent, reviewSummary } from './drawing.js';
 import { createExposure } from './exposure.js';
 import { createEvents } from './events.js';
-import { captureFit } from './instrument-events.js';
+import { captureFit, matchesFitSetup } from './instrument-events.js';
 import { createLiveDisplay } from './live-display.js';
 
 const get = id => document.getElementById(id);
@@ -39,8 +39,8 @@ document.querySelector('.skip-link').addEventListener('click', e => {
   e.preventDefault();
   get('workspace-content').focus();
 });
-function message(text, error = false) {
-  const last = history.at(-1);
+function message(text, error = false, undoable = false) {
+  const last = undoable && history.at(-1);
   notice.querySelector('span').textContent = text;
   get('undo-last').hidden = !last || error;
   get('undo-last').textContent = last ? 'Undo ' + last.action : '';
@@ -69,14 +69,18 @@ function getLivePlan() {
 }
 // Re-evaluate earlier reviewed files against today's field checks before
 // presenting or exporting them as reviewed. Keep the original as the parent.
-function checkedImport(source) {
+const reviewReminder = 'Review could not be verified. Check the new draft before marking it reviewed.';
+async function checkedImport(source) {
   if (source?.issue?.state !== 'reviewed') return source;
-  if (!reviewContent(source) && !collisions(source).length && !drawSheet(source).clipped.length) return source;
+  if (await reviewMatches(source) && !reviewContent(source) &&
+      !collisions(source).length && !drawSheet(source).clipped.length) return source;
   return {...source, issue:issueFor(source.issue)};
 }
 const draft = readDraft();
 let livePlan = getLivePlan();
-let plan = checkedImport(draft) || livePlan || defaultPlan();
+let plan = await checkedImport(draft) || livePlan || defaultPlan();
+if (draft && draft !== plan) message(reviewReminder,true);
+let reviewing = false;
 const initialWrite = !plan.issue;
 if (initialWrite) plan = {...plan,issue:issueFor()};
 if (livePlan && !draft) {
@@ -158,25 +162,25 @@ function drawingBlock() {
 }
 function syncPending() {
   const pending = drawing.sectionPending() || Boolean(inputHold());
-  get('save-plan').disabled = get('download-plan').disabled = pending || instrumentEdited;
+  get('save-plan').disabled = get('download-plan').disabled = pending || instrumentEdited || reviewing;
   get('live-pair').disabled = instrumentEdited;
   get('exposure').querySelectorAll('.exp-input,.exp-presets button').forEach(control=>{
     control.disabled = instrumentEdited;
   });
   const clearance = !get('conflicts').hidden;
-  const reason = inputHold() || (drawing.sectionPending() ? 'Apply or discard the section in Field drawing.' : '')
+  const reason = (reviewing ? 'Checking revision…' : '') || inputHold() || (drawing.sectionPending() ? 'Apply or discard the section in Field drawing.' : '')
     || (instrumentEdited ? 'Apply or discard instrument changes.' : '')
     || (saveFailure ? 'Resolve the local save warning first.' : '')
     || (clearance ? 'Resolve clearance warnings in Layout.' : '') || reviewContent(plan);
   get('review-plan').disabled = Boolean(reason);
+  drawing.reviewAvailability(reason);
   get('copy-plan').disabled = pending || instrumentEdited;
   const hold = get('review-hold');
   hold.hidden = !reason;
   hold.querySelector('span').textContent = reason;
   get('fix-review').hidden = !inputHold() && !drawing.sectionPending();
   get('edited-setup').hidden = !instrumentEdited;
-  get('edited-setup').querySelector('span').textContent =
-    'Edited instrument · Applied survey R' + plan.issue.revision + ' still supplies the forecast and drawing.';
+  if (instrumentEdited) describeChanges();
   get('save-plan').title = pending ? reason : drawingBlock();
 }
 function describeChange(next) {
@@ -204,7 +208,8 @@ function apply(next, selection = selectedId, options = {}) {
   try {
     const action = options.action ?? describeChange(next);
     const previous = plan.issue;
-    const issue = options.replace ? next.issue ?? issueFor() : issueFor(previous,options.issue);
+    const issue = options.replace ? next.issue ?? issueFor()
+      : options.reviewedIssue ?? issueFor(previous,options.issue);
     const checked = validatePlan({...next,issue});
     history.push({plan,selectedId,action,replace:Boolean(options.replace)});
     if (history.length > 12) history.shift();
@@ -212,7 +217,7 @@ function apply(next, selection = selectedId, options = {}) {
     selectedId = itemFor(selection) ? selection : null;
     activePick = null;
     autosave(options.replace ? null : previous);
-    message(options.localFeedback ? '' : 'Applied survey R' + issue.revision + ' · ' + issue.state);
+    message(options.localFeedback ? '' : 'Applied survey R' + issue.revision + ' · ' + issue.state, false, true);
     render();
     return true;
   } catch (error) {
@@ -227,7 +232,6 @@ function select(id) {
   editor.render(plan,selectedId);
   renderScene();
 }
-const roundMm = value => Math.round(value * 1000) / 1000;
 function move(id,coords) {
   const match = itemFor(id);
   if (!match || match.group === 'measurements') return;
@@ -329,13 +333,8 @@ const drawing = createDrawing(get('drawing'),{
   onChange:patch=>apply({...plan,drawing:{...plan.drawing,...patch}},selectedId,{sheet:true}),
   onPick:mode=>pick(mode, get('drawing').querySelector(`[data-act="pick-${mode}"]`)),
   onPending:()=>syncPending(),
-  onReview() {
-    fileMenu.open = true;
-    fileTrigger.scrollIntoView({block:'start'});
-    fileMenu.querySelector('.file-panel').scrollTop = 0;
-    const control = get('review-plan').disabled ? get('review-hold') : get('review-plan');
-    focusInView(control);
-  }
+  onReview:changeReview
+
 });
 const exposure = createExposure(get('exposure'),{
   onSettings:patch=>apply({...plan,settings:{...plan.settings,...patch}}),
@@ -373,13 +372,14 @@ const events = createEvents(get('events'),{
   onExposure:()=>showPage('exposure'),
   onDrawing:()=>showPage('drawing'),
   onDetail:() => chooseDisplay('instrument'),
-  existingROI(event, pair) {
+  existingROI(event, pair, inspection) {
     if (!event?.reconstructed || !event.poca || !pair) return;
     const [x,y,z] = event.poca.map(roundMm);
     return plan.zones.find(zone => zone.kind === 'roi' && zone.w === 50 && zone.d === 50 && zone.h === 50 &&
       zone.x === x && zone.y === y && zone.z === z &&
       zone.provenance?.seed === event.seed && zone.provenance.tries === event.tries &&
-      zone.provenance.upperId === pair.upperId && zone.provenance.lowerId === pair.lowerId);
+      zone.provenance.upperId === pair.upperId && zone.provenance.lowerId === pair.lowerId &&
+      matchesFitSetup(inspection,zone.provenance));
   },
   onMarkROI(event,pair,existing) {
     if (existing) {
@@ -407,12 +407,78 @@ function openEvents(pair) {
   showPage('events');
   get('events-tab').focus();
 }
+const comparison = get('setup-comparison');
+function currentChanges() {
+  return get('live-frame')?.readSurveyChanges?.() || [];
+}
+function describeChanges() {
+  const changes = currentChanges();
+  const first = changes[0];
+  const prefix = first?.group === 'obj' ? first.section + ' · ' : '';
+  const label = first ? prefix + first.label + ' ' + first.before + ' → ' + first.after + ' ' + first.unit : 'Instrument edits';
+  const more = changes.length > 1 ? ' · +' + (changes.length - 1) + ' more' : '';
+  get('edited-setup').querySelector('span').textContent = 'Pending · R' + plan.issue.revision + ' · ' + label + more;
+}
+function showChanges() {
+  const pair = events.currentPair;
+  const names = [pair.upperId,pair.lowerId].map(id => itemFor(id)?.item.name || id);
+  get('comparison-pair').textContent = names.join(' / ') + ' · Survey R' + plan.issue.revision;
+  const table = get('comparison-changes');
+  table.replaceChildren();
+  for (const change of currentChanges()) {
+    const row = table.insertRow();
+    const heading = document.createElement('th');
+    heading.scope = 'row';
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.textContent = change.label;
+    link.onclick = () => {
+      comparison.close();
+      preferredDisplay = 'instrument';
+      showPage('events');
+      get('live-frame')?.focusSurveySetting?.(change);
+    };
+    const group = document.createElement('small');
+    group.textContent = change.section;
+    heading.append(group,link);
+    row.append(heading);
+    const unit = change.unit ? ' ' + change.unit : '';
+    row.insertCell().textContent = change.before + unit;
+    const edited = row.insertCell();
+    edited.textContent = change.after + unit;
+    if (change.requested !== null) {
+      const adjustment = document.createElement('small');
+      adjustment.textContent = 'Input ' + change.requested + unit;
+      edited.append(adjustment);
+    }
+  }
+  if (!comparison.open) comparison.showModal();
+}
+get('review-setup').onclick = showChanges;
+get('comparison-back').onclick = () => comparison.close();
+get('comparison-apply').onclick = () => get('apply-live-setup').click();
 const live = createLiveDisplay({
   host:get('live-display'), status:get('live-status'), applyButton:get('apply-live-setup'),
   describe:() => events.describeInstrument(),
   onError:text=>message(text,true),
+  onChanges:describeChanges,
+  beforeApply() {
+    const changes = currentChanges();
+    if (!comparison.open && (changes.length > 1 || changes.some(change => change.requested !== null))) {
+      showChanges();
+      return false;
+    }
+    comparison.close();
+    return true;
+  },
+  onFocusROI() {
+    chooseDisplay('survey');
+    events.focusMark();
+  },
   onPending(edited) {
     instrumentEdited = edited;
+    if (edited && notice.dataset.error !== 'true') message('');
+    if (!edited) comparison.close();
     syncPending();
     if (page === 'drawing') drawing.render(plan,renderConflicts(),drawingBlock());
   },
@@ -420,14 +486,9 @@ const live = createLiveDisplay({
   onApply(pair,origin,setup) {
     const updated = overlayInstrumentSetup(plan,pair.upperId,pair.lowerId,setup,origin);
     if (!apply(updated,pair.upperId,{action:'instrument setup',instrument:true})) throw Error('Could not apply the instrument geometry.');
-    message('Applied the instrument settings to survey R' + plan.issue.revision + '.');
+    message('Applied the instrument settings to survey R' + plan.issue.revision + '.', false, true);
   }
 });
-get('review-setup').onclick = () => {
-  preferredDisplay = 'instrument';
-  showPage('events');
-  get('live-frame')?.focus();
-};
 get('discard-setup').onclick = () => {
   live.discard();
   syncDisplay();
@@ -645,6 +706,7 @@ function render() {
   get('review-plan').textContent = state === 'reviewed' ? 'Return to draft' : 'Mark reviewed';
   fileTrigger.setAttribute('aria-label','Survey file: '+plan.name);
   get('undo').disabled = !history.length;
+  get('undo').textContent = history.length ? 'Undo ' + history.at(-1).action : 'Undo edit';
   if (editorPlan !== plan || page === 'layout') {
     editor.render(plan,selectedId);
     editorPlan = plan;
@@ -751,18 +813,40 @@ get('datum').onchange = e => {
     e.target.value = plan.issue.datum;
   }
 };
-get('review-plan').onclick = () => {
-  if (get('review-plan').disabled) return;
-  const state = plan.issue.state === 'draft' ? 'reviewed' : 'draft';
-  if (state === 'reviewed' && drawSheet(plan).clipped.length) {
-    showPage('drawing');
-    message('Fit the entire drawing on the sheet before marking it as reviewed.',true);
-    get('drawing').querySelector('[data-act="auto-fit"]').focus();
+async function changeReview() {
+  if (get('review-plan').disabled || reviewing) return;
+  if (plan.issue.state === 'reviewed') {
+    apply(plan,selectedId,{action:'review status'});
     return;
   }
-  if (state === 'reviewed' && !confirm('Mark the current geometry, assumptions and drawing as reviewed? Any further edit starts a new draft.')) return;
-  apply(plan,selectedId,{action:'review status',issue:{state}});
-};
+  const sheet = drawSheet(plan);
+  if (sheet.clipped.length) {
+    showPage('drawing');
+    message('Fit the entire drawing on the sheet before marking it as reviewed.',true);
+    focusInView(get('drawing').querySelector('[data-act="auto-fit"]'));
+    return;
+  }
+  if (!confirm(reviewSummary(plan,sheet) + '\n\nMark this survey as reviewed? Further edits start a draft.')) return;
+  const source = plan;
+  reviewing = true;
+  syncPending();
+  let issue;
+  try {
+    issue = await reviewedIssue(source);
+  } catch (error) {
+    message(error.message,true);
+    return;
+  } finally {
+    reviewing = false;
+    syncPending();
+  }
+  if (plan !== source || get('review-plan').disabled) {
+    message('The survey changed during review. Check the current revision and review it again.',true);
+    return;
+  }
+  apply(source,selectedId,{action:'review status',reviewedIssue:issue});
+}
+get('review-plan').onclick = changeReview;
 function canReplace() {
   if (!allowChange()) return false;
   if (saveFailure && !confirm('This survey has unsaved local changes. Continue without saving them?')) return false;
@@ -801,14 +885,16 @@ get('plan-file').onchange = async event => {
   try {
     if (file.size > 16*1024*1024) throw Error('Plan file exceeds 16 MiB.');
     const saved = JSON.parse(await file.text());
-    const replacement = checkedImport(store.identify(validatePlan(saved)));
+    const imported = store.identify(validatePlan(saved));
+    const replacement = await checkedImport(imported);
     if (replaceSurvey(replacement)) {
       const pair = candidatePairs().find(p => p.upperId === saved.selectedPair?.upperId && p.lowerId === saved.selectedPair?.lowerId);
       if (pair) {
         events.preparePair(pair.upperId,pair.lowerId);
         select(pair.upperId);
       }
-      message('Opened '+file.name+'.');
+      const downgraded = imported !== replacement;
+      message('Opened '+file.name+'.' + (downgraded ? ' ' + reviewReminder : ''),downgraded);
     }
   } catch (error) {
     const reason = error instanceof SyntaxError ? 'Choose a .plan.json file saved from SciFi Muography.' : error.message;

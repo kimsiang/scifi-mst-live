@@ -53,6 +53,30 @@ test('an unresolved, slender target is distinct from a geometrically unreachable
   assert.equal(estimate(plan).summedRoiHz, pair.hz);
 });
 
+test('a rotated aperture rules out the corner cube without suppressing a valid union', () => {
+  const plan = survey([cube('centre', 0, 0)]);
+  for (const arm of plan.panels) arm.yaw = 45;
+  const centre = estimate(plan).summedRoiHz;
+  assert.ok(centre > 0);
+  // Both apertures require x + y <= 250 sqrt(2) mm, but this cube needs >= 400 mm.
+  plan.zones.push(cube('corner', 225, 225));
+  const {pairs: [pair], summedRoiHz} = estimate(plan);
+  assert.equal(pair.roiRates.corner, 0);
+  assert.equal(pair.roiErrorsHz.corner, 0);
+  assert.equal(pair.roiRates.centre, centre);
+  assert.equal(pair.roiHz, centre);
+  assert.equal(summedRoiHz, centre);
+});
+
+test('a rotated edge rules out a target only over its own height interval', () => {
+  const plan = survey([cube('top', 225, 225, {z: 300}), cube('bottom', 225, 225, {z: -300})]);
+  plan.panels[0].yaw = 45;
+  const [pair] = estimate(plan).pairs;
+  assert.equal(pair.roiRates.top, 0);
+  assert.ok(pair.roiRates.bottom > 0);
+  assert.equal(pair.roiHz, pair.roiRates.bottom);
+});
+
 test('renamed duplicates and overlaps preserve physical union bounds', () => {
   const plan = survey([cube('a', 200, 200), cube('b', 210, 210)]);
   const first = estimate(plan).pairs[0];

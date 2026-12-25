@@ -165,6 +165,68 @@ class Workspace(unittest.TestCase):
         page.click("#new-plan")
         expect(page.locator("#review-plan")).to_be_disabled()
 
+    def test_field_review_scope_and_mobile_section_feedback(self):
+        page = self.workspace("/planner/#drawing", 390, 844)
+        page.click(".fd-details summary")
+        page.fill('[data-xy="2"]', "-500")
+        page.click('[data-act="section"]')
+        endpoint = page.locator('[data-xy="2"]')
+        expect(endpoint).to_be_focused()
+        expect(endpoint).to_have_attribute("aria-describedby", "section-error")
+        expect(page.locator("#section-error")).to_be_in_viewport()
+        expect(page.locator("[data-act=svg]")).to_be_disabled()
+        page.click('[data-act="discard"]')
+        expect(page.locator("#section-error")).to_be_hidden()
+        page.uncheck("[data-layer=zones]")
+        page.click(".fd-review")
+        expect(page.locator(".fd-review-hold")).to_contain_text("ROI and exclusions (2)")
+        expect(page.locator(".fd-omitted")).to_contain_text("Bench access strip")
+        expect(page.locator(".fd-approve")).to_be_disabled()
+        expect(page.locator("#review-plan")).to_be_disabled()
+        self.assertIn("DRAFT", self.download(page, "[data-act=svg]").decode())
+        page.click(".fd-restore")
+        expect(page.locator(".fd-approve")).to_be_enabled()
+        expect(page.locator(".fd-summary")).to_contain_text("Bench access strip")
+        expect(page.locator(".fd-summary")).to_contain_text("North 0°")
+        expect(page.locator(".fd-summary")).to_contain_text("Transmission 100%")
+
+    def test_reviewed_file_requires_matching_contents(self):
+        page = self.workspace("/planner/#drawing")
+        page.on("dialog", lambda d: d.accept())
+        page.click("#survey-trigger")
+        page.click("#review-plan")
+        reviewed = json.loads(self.download(page, "#save-plan"))
+        source = reviewed["issue"]
+        self.assertEqual(source["state"], "reviewed")
+        for edited in (False, True):
+            with self.subTest(edited=edited):
+                if edited:
+                    reviewed["drawing"]["northDeg"] = 90
+                    reviewed["settings"]["days"] = 30
+                other = self.workspace("/planner/#layout")
+                other.set_input_files("#plan-file", {
+                    "name":"handover.json", "mimeType":"application/json",
+                    "buffer":json.dumps(reviewed).encode(),
+                })
+                expect(other.locator("#message")).to_contain_text("Opened")
+                other.click("#drawing-tab")
+                label = "DRAFT" if edited else "REVIEWED"
+                expect(other.locator(".fd-issue")).to_contain_text(label)
+                other.reload()
+                expect(other.locator(".fd-issue")).to_contain_text(label)
+                other.click("#survey-trigger")
+                issue = json.loads(self.download(other, "#save-plan"))["issue"]
+                if edited:
+                    self.assertEqual(issue["revision"], source["revision"] + 1)
+                    self.assertEqual(issue["parentRevisionId"], source["revisionId"])
+                    self.assertNotEqual(issue["revisionId"], source["revisionId"])
+                else:
+                    self.assertEqual(issue, source)
+                svg = self.download(other, "[data-act=svg]").decode()
+                self.assertIn(label, svg)
+                self.assertIn(issue["revisionId"], svg)
+                other.close()
+
     def test_independent_handoffs_have_distinct_sheet_keys(self):
         page = self.workspace("/planner/#layout")
         page.click("#survey-trigger")
@@ -196,6 +258,66 @@ class Workspace(unittest.TestCase):
             self.assertIn(f"North {angle}°", svg)
             keys.append(issue["revisionId"])
         self.assertNotEqual(*keys)
+
+    def test_setup_comparison_and_discard(self):
+        page = self.workspace(width=844, height=390)
+        page.on("dialog", lambda dialog: dialog.accept())
+        frame = page.frame_locator("#live-frame")
+        expect(frame.locator("#play")).to_have_text("Play")
+        page.click("#survey-trigger")
+        page.click("#review-plan")
+        expect(page.locator("#issue-details")).to_contain_text("reviewed")
+        reviewed = page.locator("#issue-details").text_content()
+        page.keyboard.press("Escape")
+        frame.locator(".tune summary").first.click()
+        width = frame.locator("#n_detX")
+        width.fill("505")
+        width.press("Enter")
+        expect(frame.locator("#n_detX-feedback")).to_be_visible()
+        expect(frame.locator("#p_detX")).to_have_value("500")
+        width.fill("510")
+        width.press("Enter")
+        expect(frame.locator("#p_detX")).to_have_value("510")
+        expect(page.locator("#edited-setup")).to_contain_text("500 → 510 mm")
+        expect(page.locator("#message")).to_be_hidden()
+        expect(page.locator("#live-status")).to_be_empty()
+        self.assertGreaterEqual(page.locator("#live-frame").bounding_box()["height"], 195)
+        page.click("#review-setup")
+        page.locator("#comparison-changes button").click()
+        expect(width).to_be_focused()
+        page.click("#discard-setup")
+        expect(page.locator("#edited-setup")).to_be_hidden()
+        expect(page.locator("#undo-last")).to_be_hidden()
+        self.assertEqual(reviewed, page.locator("#issue-details").text_content())
+        frame.locator(".tune summary").first.click()
+        for field in ("#n_detX", "#n_detY"):
+            frame.locator(field).fill("520")
+            frame.locator(field).press("Tab")
+        page.click("#apply-live-setup")
+        expect(page.locator("#comparison-changes tr")).to_have_count(2)
+        page.click("#comparison-apply")
+        expect(page.locator("#issue-details")).to_contain_text("draft")
+        expect(page.locator("#undo-last")).to_have_text("Undo instrument setup")
+
+    def test_focused_roi_handoff(self):
+        page = self.workspace(width=390, height=844)
+        frame = page.frame_locator("#live-frame")
+        frame.locator("#shortcuts").click()
+        expect(frame.locator("#playback-keys")).to_be_visible()
+        frame.locator("#focus-detector").click()
+        canvas = frame.locator("canvas[aria-keyshortcuts]:visible")
+        expect(canvas).to_be_focused()
+        canvas.press("n")
+        expect(frame.locator("#evn")).to_contain_text("S2674696762 · T32")
+        selected = frame.locator("#evn").inner_text()
+        expect(frame.locator("#kv")).to_contain_text("-12.193")
+        frame.locator("#survey-roi").click()
+        expect(page.locator(".evt-number")).to_have_text(selected)
+        mark = page.locator(".evt-mark")
+        expect(mark).to_be_focused()
+        expect(mark).to_be_in_viewport()
+        mark.click()
+        expect(page.locator('#object-properties [aria-label="Centre X (mm)"]')).to_have_value("-12.193")
 
     def test_short_screen_playback(self):
         for width, height in [(320, 568), (667, 375), (844, 390)]:
@@ -245,6 +367,19 @@ class Workspace(unittest.TestCase):
                 self.assertGreaterEqual(inspect.bounding_box()["height"], 44)
                 page.tap("#drawing-tab")
                 expect(page.locator(".fd-issue")).to_contain_text("DRAFT")
+                toggle = page.locator("[data-toggle-zoom]")
+                expect(toggle).to_have_text("Read labels")
+                toggle.tap()
+                expect(toggle).to_have_text("Fit width")
+                minimum = page.locator(".fd-sheet svg text").evaluate_all("""labels => Math.min(
+                    ...labels.map(label => {
+                        const transform = label.getScreenCTM();
+                        return parseFloat(getComputedStyle(label).fontSize) * Math.hypot(transform.a, transform.b);
+                    })
+                )""")
+                self.assertGreaterEqual(minimum, 15.99)
+                toggle.tap()
+                expect(page.locator("[data-zoom]")).to_have_value("1")
                 page.locator(".fd-dimension-list button").first.press("Enter")
                 expect(page.locator(".fd-sheet")).to_be_focused()
                 expect(page.locator(".fd-locator")).to_be_visible()
@@ -319,9 +454,10 @@ class Workspace(unittest.TestCase):
         ])
         page.click("#drawing-tab")
         page.click(".fd-review")
-        expect(page.locator("#survey-trigger")).to_be_in_viewport()
-        expect(page.locator("#review-plan")).to_be_focused()
-        page.click("#review-plan")
+        expect(page.locator("#survey-file")).not_to_have_attribute("open", "")
+        expect(page.locator(".fd-approve")).to_be_focused()
+        page.click(".fd-approve")
+        expect(page.locator(".fd-issue")).to_contain_text("REVIEWED")
         svg = self.download(page, "[data-act=svg]").decode()
         for label in ("REVIEWED", "Z1 · PoCA ROI 3", "Z2 · PoCA ROI 3", "PoCA ROI 4"):
             self.assertTrue(label in svg, f"Missing drawing label {label}")

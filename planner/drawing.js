@@ -1,5 +1,5 @@
-import { zoneLabel } from './model.js';
 import { appendDrawingMark } from './drawing-mark.js';
+import { PRINT_PIXELS_PER_MM, withPrintDensity } from './png.js';
 import { clearanceEnvelope } from './clearance.js';
 
 const namespace = 'http://www.w3.org/2000/svg';
@@ -239,9 +239,32 @@ function note(g,anchor,labelText,view,index){
       const join=right?px:px+w;
       rule(g,[x,y],[join,py-1.25],{stroke:colors.muted,'stroke-width':0.22});
       label(view.captions,join,py,text,printLabelMm,{'text-anchor':right?'start':'end','paint-order':'stroke',stroke:'white','stroke-width':1.35,'stroke-linejoin':'round',fill:colors.ink});
-      return;
+      return true;
     }
   }
+  return false;
+}
+
+// Prefer a reference at the region centre. Keep coincident regions legible
+// by moving their references to the nearest free position on the sheet.
+function regionTag(g,view,centre,ref){
+  const {box}=view;
+  const [x,y]=centre;
+  let position=centre;
+  if(!reserve(view,x-5,y-3,10,6)){
+    const candidates=[];
+    for(let px=box.x+6;px<=box.x+box.w-6;px+=10){
+      for(let py=box.y+4;py<=box.y+box.h-4;py+=6)candidates.push([px,py]);
+    }
+    const distance=([px,py])=>(px-x)**2+(py-y)**2;
+    candidates.sort((a,b)=>distance(a)-distance(b));
+    position=candidates.find(([px,py])=>reserve(view,px-5,py-3,10,6));
+    if(!position)return; // The schedule also gives each centre in survey coordinates.
+    rule(g,centre,position,{stroke:colors.muted,'stroke-width':0.22});
+  }
+  const [px,py]=position;
+  label(view.captions,px,py+1.1,ref,printLabelMm,{'text-anchor':'middle','font-weight':700,
+    'paint-order':'stroke',stroke:'white','stroke-width':1.25,'stroke-linejoin':'round'});
 }
 function north(g,box,deg){
   const x=box.x+box.w-10,y=box.y+12;
@@ -303,6 +326,39 @@ function dimensionSchedule(svg,rows,x,y,width,spacing){
   });
 }
 
+function regionSchedule(rows,pages,newPage,W,H,m){
+  const right=W-m;
+  const nameX=m+14, kindX=right-108;
+  const columns=[m+1.5,nameX,kindX,right-58,right-30,right-2];
+  let page,y;
+  function entry(group,values,baseline,header=false){
+    const style=header?{fill:'#fff','font-weight':700}:{};
+    values.forEach((value,i)=>label(group,columns[i],baseline,value,printLabelMm,
+      {...style,'text-anchor':i<3?'start':'end'}));
+  }
+  rows.forEach(({zone,ref},index)=>{
+    // Wrap full names rather than relying on tooltips in print and raster exports.
+    const lines=[''];
+    for(const char of zone.name){
+      if(textWidth(lines.at(-1)+char)>kindX-nameX-4)lines.push('');
+      lines[lines.length-1]+=char;
+    }
+    const height=6+4.5*(lines.length-1);
+    if(!page || y+height>H-13){
+      page=newPage('Region schedule');
+      pages.push(page);
+      svgNode('rect',{x:m,y:33,width:W-2*m,height:7,fill:colors.ink},page);
+      entry(page,['Ref','Region name','Type','X (mm)','Y (mm)','Z (mm)'],37.6,true);
+      y=40;
+    }
+    const row=svgNode('g',{'data-zone-id':zone.id,'data-zone-ref':ref,'aria-label':zone.name},page);
+    if(index%2===0)svgNode('rect',{x:m,y,width:W-2*m,height,fill:colors.grid},row);
+    entry(row,[ref,lines[0],zone.kind==='roi'?'ROI':'Exclusion',fmt(zone.x),fmt(zone.y),fmt(zone.z)],y+4.1);
+    lines.slice(1).forEach((line,i)=>label(row,nameX,y+4.1+4.5*(i+1),line));
+    y+=height;
+  });
+}
+
 function drawingFilename(name,issue,status){
   const safe=value=>value.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').trim();
   const key=issue.revisionId ? '-'+issue.revisionId : '';
@@ -319,10 +375,40 @@ function drawingFilename(name,issue,status){
   return prefix+suffix;
 }
 
+function hiddenContent(plan) {
+  const layers = plan.drawing.layers || {};
+  const groups = [];
+  const objects = [];
+  for (const [key, items] of Object.entries({
+    panels:plan.panels, parts:plan.parts, zones:plan.zones, dimensions:plan.measurements
+  })) {
+    if (!items.length || layers[key] !== false) continue;
+    groups.push(layerNames[key] + ' (' + items.length + ')');
+    objects.push(...items.map(item => item.name || item.id));
+  }
+  if (layers.labels === false) groups.push('Labels');
+  return {groups, objects};
+}
+
 export function reviewContent(plan) {
   if (!plan.panels.length) return 'Add a detector in Layout before field review.';
-  if (plan.drawing.layers?.panels === false) return 'Show the Detectors layer before field review.';
-  return '';
+  const {groups} = hiddenContent(plan);
+  return groups.length ? 'Show hidden layers for review · ' + groups.join(', ') + '.' : '';
+}
+
+export function reviewSummary(plan, sheet) {
+  const {issue, settings, zones} = plan;
+  const north = ((plan.drawing.northDeg % 360) + 360) % 360;
+  const exclusions = zones.filter(zone => zone.kind === 'exclusion');
+  const regionCount = zones.length - exclusions.length;
+  return [
+    plan.name + ' · R' + issue.revision + ' · ' + issue.datum,
+    'North ' + fmt(north) + '° · Plan 1 : ' + fmt(sheet.scales[0]) + ' · Section 1 : ' + fmt(sheet.scales[1]),
+    'Detectors ' + plan.panels.length + ' · Regions ' + regionCount + ' · Exclusions ' + exclusions.length,
+    exclusions.length ? 'Keep clear · ' + exclusions.map(z => z.name).join(', ') : '',
+    'Exposure ' + settings.days + ' d · Flux ' + settings.intensity + ' m⁻² s⁻¹ sr⁻¹',
+    'Efficiency ' + +(100 * settings.efficiency).toPrecision(12) + '% · Transmission ' + +(100 * settings.transmission).toPrecision(12) + '%'
+  ].filter(Boolean).join('\n');
 }
 
 export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
@@ -359,7 +445,8 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
   const issue=plan.issue ?? {id:'Unassigned',revision:'—',date:'Undated',datum:'Unspecified',state:'draft'};
   const contentWarning = reviewContent(plan);
   const hiddenLayers = Object.entries(layerNames).filter(([key]) => !cfg.layers[key]).map(([,name]) => name);
-  const reasons=contentWarning ? ['Detector geometry missing'] : [];
+  const reasons = [];
+  if (contentWarning) reasons.push(plan.panels.length ? 'Required layers hidden' : 'Detector geometry missing');
   if(clipped.length)reasons.push('Clipped '+clipped.join(' and '));
   if(conflicts.length)reasons.push(conflicts.length+' unresolved · '+shortText(conflicts[0],62));
   const draft=issue.state!=='reviewed' || reasons.length>0;
@@ -367,8 +454,11 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
   const filename=drawingFilename(plan.name,issue,status);
   const issueText=[plan.name,'ID '+issue.id,'Rev '+issue.revision,issue.revisionId,
     issue.parentRevisionId && 'Parent '+issue.parentRevisionId,issue.date,'Datum '+issue.datum,status].filter(Boolean).join(' · ');
-  const marks=[];
-  function newPage(title,page){
+  // Match the Z numbers used for duplicate names elsewhere in this revision.
+  const regions=plan.zones.map((zone,i)=>({zone,ref:'Z'+(i+1)}));
+  let needsRegions=false;
+  const marks=[],folios=[];
+  function newPage(title){
     const description=title+' · '+issueText;
     const svg=svgNode('svg',{width:W+'mm',height:H+'mm',viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':description,'font-family':'Arial, Helvetica, sans-serif'});
     svgNode('title',{},svg,description);
@@ -378,8 +468,7 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     label(svg,m+16,20.5,title,6.5,{'font-weight':700});
     if (issue.revisionId) label(svg,W/2,10,'Key '+issue.revisionId,3.2,{'text-anchor':'middle',fill:colors.muted});
     label(svg,W/2,17,status,5.8,{fill:draft?colors.cut:colors.lower,'font-weight':700,'text-anchor':'middle'});
-    const folio=appendix?' · Sheet '+page+' of 2':'';
-    label(svg,W-m,11,'SciFi Muography'+folio,3.4,{'text-anchor':'end',fill:colors.muted});
+    folios.push(label(svg,W-m,11,'SciFi Muography',3.4,{'text-anchor':'end',fill:colors.muted}));
     label(svg,W-m,19,shortText(plan.name,cfg.paper==='A4'?32:40),cfg.paper==='A4'?3.3:4.2,{'text-anchor':'end'});
     label(svg,m,27,'ID '+issue.id,3.2,{'font-weight':700});
     label(svg,m+46,27,'Rev '+issue.revision,3.2,{'font-weight':700});
@@ -392,7 +481,7 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     if(conflicts.length)svgNode('desc',{},svg,conflicts.join('\n'));
     return svg;
   }
-  const svg=newPage('Field set-out drawing',1);
+  const svg=newPage('Field set-out drawing');
   const defs=svgNode('defs',{},svg);
   views.forEach((view,i)=>{
     const {box}=view, {x,y,w,h}=box;
@@ -402,15 +491,16 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     const clipId='drawing-clip-'+i,mask=svgNode('clipPath',{id:clipId},defs);
     svgNode('rect',{x:x+0.2,y:y+0.2,width:w-0.4,height:h-0.4},mask);
     const group=svgNode('g',{'clip-path':`url(#${clipId})`},svg);
-    const pending=[];
+    const pending=[],regionLabels=[];
     records.forEach((r,j)=>{
       const {o,type}=r, s=section[j];
-      let pos;
+      let pos,centre;
       if(i===0){
         projectTop(group,r,view,cfg);
         const side=j%2===0?1:-1;
         const edge=footprint(o).reduce((best,p)=>p[0]*side>best[0]*side?p:best);
         pos=view.map([edge[0],o.y]);
+        if(type==='zones')centre=view.map([o.x,o.y]);
       }else{
         if(!s.points.length&&!s.segments.length)return;
         const p=paint(o,type,cfg.ink);
@@ -418,11 +508,13 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
         else svgNode('path',{d:s.segments.map(seg=>path(seg.map(view.map))).join(''),fill:'none',stroke:p.stroke,'stroke-width':cfg.pen},group);
         const b=bounds(s.points.length?s.points:s.segments.flat());
         pos=view.map([j%2===0?b.hi[0]:b.lo[0],(b.lo[1]+b.hi[1])/2]);
+        if(type==='zones')centre=view.map([(b.hi[0]+b.lo[0])/2,o.z]);
       }
-      if (cfg.layers.labels && type !== 'clearance') {
-        const name = type === 'zones' ? zoneLabel(plan.zones, o) : o.name;
-        pending.push({pos, name:name || o.id});
-      }
+      if(!cfg.layers.labels || type==='clearance')return;
+      if(type==='zones'){
+        const {ref}=regions.find(row=>row.zone===o);
+        regionLabels.push({pos,centre,ref,name:ref+' · '+o.name});
+      }else pending.push({pos,name:o.name || o.id});
     });
     const leaders=svgNode('g',{},group);
     view.captions=svgNode('g',{},group);
@@ -438,6 +530,15 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
           label(group,p[0],p[1]+1,j?'A′':'A',2.9,{'text-anchor':'middle',fill:colors.cut,'font-weight':'700'});
         });
       }
+    }
+    // Reserve the 24 possible references before optional dimension leaders
+    // and structural captions can consume the remaining space.
+    regionLabels.forEach(({pos,centre,ref,name},j)=>{
+      if(regions.length<=4 && textWidth(name)<=46 && note(leaders,pos,name,view,j))return;
+      needsRegions=true;
+      regionTag(leaders,view,centre,ref);
+    });
+    if(i===0){
       if(cfg.layers.dimensions && topHull){
         const b=topHull;
         dimension(leaders,view,view.map([b.lo[0],b.lo[1]]),view.map([b.hi[0],b.lo[1]]),fmt(b.hi[0]-b.lo[0])+' mm',6);
@@ -477,7 +578,8 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     rule(svg,[xpos,y+6.1],[xpos+7,y+6.1],{stroke:colors.muted,'stroke-width':0.5,'stroke-dasharray':'1.8 1.2'});
     label(svg,xpos+9,y+7.3,'Clearance envelope');
   }
-  label(svg,W-m,y+7.3,appendix?'Dimensions in mm · Schedule on sheet 2':'Dimensions in mm',3,{'text-anchor':'end',fill:colors.muted});
+  const schedules=[appendix && 'Dimensions p. 2',needsRegions && 'Regions p. '+(appendix?3:2)].filter(Boolean);
+  label(svg,W-m,y+7.3,['Dimensions in mm',...schedules].join(' · '),3,{'text-anchor':'end',fill:colors.muted});
   rule(svg,[m,y+10.5],[W-m,y+10.5]);
   label(svg,m,y+16.5,'Section endpoints  ·  (x, y) mm',3,{'font-weight':'700'});
   label(svg,m,y+22.1,cfg.section.map((p,i)=>(i?'A′':'A')+' ('+p.map(fmt).join(', ')+')').join('    /    '),2.9);
@@ -485,15 +587,18 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
   label(svg,W-m,y+22.1,cfg.paper+' landscape  ·  Print at 100%',2.9,{'text-anchor':'end'});
   const pages=[svg];
   if(appendix){
-    const list=newPage('Dimension schedule',2);
+    const list=newPage('Dimension schedule');
     const split=measurements.length>32;
     const spacing=Math.min(7,(H-46)/(Math.min(32,measurements.length)+1));
     dimensionSchedule(list,measurements.slice(0,32),m,33,split?boxW:W-2*m,spacing);
     if(split)dimensionSchedule(list,measurements.slice(32),m+boxW+gap,33,boxW,spacing);
     pages.push(list);
   }
+  if(needsRegions)regionSchedule(regions,pages,newPage,W,H,m);
+  if(pages.length>1)folios.forEach((folio,i)=>{folio.textContent+=' · Sheet '+(i+1)+' of '+pages.length;});
   return {
     svg,pages,warning,clipped,draft,status,issue,contentWarning,filename,issueText,W,H,brandReady:Promise.all(marks),
+    scales:views.map(view => view.scale),
     measurements:allMeasurements, frames:{plan:boxes[0],section:boxes[1]}
   };
 }
@@ -524,12 +629,14 @@ async function pngBlob(sheet){
   try{
     const image=new Image();
     await new Promise((resolve,reject)=>{ image.onload=resolve;image.onerror=()=>reject(new Error('Unable to rasterize this drawing.'));image.src=url; });
-    const canvas=document.createElement('canvas'), pixelsPerMm=300/25.4;
-    canvas.width=Math.round(sheet.W*pixelsPerMm);canvas.height=Math.round(sheet.H*pixelsPerMm*sheet.pages.length);
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.round(sheet.W*PRINT_PIXELS_PER_MM);
+    canvas.height=Math.round(sheet.H*PRINT_PIXELS_PER_MM*sheet.pages.length);
     const context=canvas.getContext('2d');
     if(!context)throw new Error('Insufficient memory for the PNG. Download SVG or print to PDF.');
     context.drawImage(image,0,0,canvas.width,canvas.height);
-    return await new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('PNG encoding failed. Download SVG or print to PDF.')),'image/png'));
+    const png=await new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('PNG encoding failed. Download SVG or print to PDF.')),'image/png'));
+    return withPrintDensity(png);
   }finally{URL.revokeObjectURL(url);}
 }
 function printSheet(sheet){
@@ -615,18 +722,29 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
           <button type="button" data-view="plan" aria-pressed="false">Plan</button>
           <button type="button" data-view="section" aria-pressed="false">Section</button>
         </div>
-        <label>Zoom<select data-zoom>
-          <option value="1">Fit width</option>
-          <option value="labels">Read labels</option>
-          <option value="1.5">150%</option>
-          <option value="2">200%</option>
-          <option value="3">300%</option>
-          <option value="4">400%</option>
-        </select></label>
+        <div class="fd-preview-zoom">
+          <label><span>Zoom</span><select data-zoom>
+            <option value="1">Fit width</option>
+            <option value="labels">Read labels</option>
+            <option value="1.5">150%</option>
+            <option value="2">200%</option>
+            <option value="3">300%</option>
+            <option value="4">400%</option>
+          </select></label>
+          <button type="button" data-toggle-zoom>Read labels</button>
+        </div>
       </div>
       <p class="fd-pan" hidden>Drag the scrollbars or swipe to read the full drawing.</p>
       <p class="fd-location" id="fd-location" role="status"></p>
       <div class="fd-sheet" role="region" tabindex="0" aria-label="Drawing preview" aria-describedby="fd-location"></div>
+      <details class="fd-review-panel">
+        <summary class="fd-review">Review survey</summary>
+        <div class="fd-summary"></div>
+        <p class="fd-review-hold" role="status" tabindex="-1" hidden></p>
+        <p class="fd-omitted" hidden></p>
+        <button type="button" class="fd-restore" hidden>Show all layers</button>
+        <button type="button" class="fd-approve">Mark reviewed</button>
+      </details>
       <details class="fd-dimensions" open>
         <summary>Dimensions (<span data-count></span>)</summary>
         <ol class="fd-dimension-list" tabindex="0" aria-label="Dimension values"></ol>
@@ -649,6 +767,7 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
               <label>A′ x (mm)<input type="number" step="any" data-xy="2"></label>
               <label>A′ y (mm)<input type="number" step="any" data-xy="3"></label>
             </div>
+            <p id="section-error" class="fd-invalid" role="alert" hidden></p>
             <div class="fd-actions"><button type="button" data-act="section">Apply section</button><button type="button" data-act="discard">Discard edits</button><button type="button" data-act="pick-section">Pick on scene</button></div>
           </fieldset>
           <fieldset><legend>Orientation and linework</legend>
@@ -657,7 +776,7 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
               <label>Structure ink<input type="color" data-key="ink"></label>
               <label>Line weight<select data-key="weight"><option value="standard">Standard</option><option value="bold">Bold</option></select></label>
             </div>
-            <p class="fd-invalid" role="alert" hidden></p>
+            <p class="fd-invalid fd-north-error" role="alert" hidden></p>
             <button type="button" data-act="restore-north" hidden>Restore applied north</button>
             <button type="button" data-act="pick-north">Pick north on scene</button>
           </fieldset>
@@ -669,7 +788,6 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
       <p class="fd-draft" hidden>Unresolved clearance conflicts. Every export is marked DRAFT.</p>
       <p class="fd-print-guide">Print <strong data-paper></strong> landscape at 100% with zero margins and browser headers and footers off. Check the printed scale bar.</p>
       <p class="fd-issue" role="status"><strong></strong><span></span><span></span></p>
-      <button type="button" class="fd-review">Review survey</button>
       <div class="fd-actions fd-export" role="group" aria-label="Drawing exports">
         <button type="button" data-act="svg">Download SVG</button>
         <button type="button" data-act="png">Download PNG</button>
@@ -680,7 +798,26 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
   host.appendChild(root);
   const $=q=>root.querySelector(q);
   const keys=['paper','planScale','sectionScale','northDeg','ink','weight'];
-  $('.fd-review').onclick = onReview;
+  const review = $('.fd-review-panel');
+  const approve = $('.fd-approve');
+  const hold = $('.fd-review-hold');
+  const restore = $('.fd-restore');
+  approve.onclick = onReview;
+  review.ontoggle = () => {
+    if (!review.open || document.activeElement !== $('.fd-review')) return;
+    const control = approve.disabled ? hold : approve;
+    control.focus({preventScroll:true});
+    control.scrollIntoView({block:'nearest'});
+  };
+  function reviewAvailability(reason) {
+    approve.disabled = Boolean(reason);
+    hold.hidden = !reason;
+    hold.textContent = reason;
+  }
+  restore.onclick = () => {
+    const visible = Object.fromEntries(Object.keys(layerNames).map(key => [key,true]));
+    if (onChange({layers:visible}) !== false) (approve.disabled ? hold : approve).focus();
+  };
   const layers=$('.fd-layer-list');
   for(const [key,name] of Object.entries(layerNames)){
     const lab=document.createElement('label'), input=document.createElement('input');
@@ -695,14 +832,28 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
   const inputs=Array.from(root.querySelectorAll('[data-xy]'));
   const draft=$('[data-draft]');
   const preview=$('.fd-sheet'), zoom=$('[data-zoom]');
+  const toggleZoom=$('[data-toggle-zoom]');
   let view='sheet';
   function setZoom(){
     const readable=zoom.value==='labels';
+    toggleZoom.textContent=readable?'Fit width':'Read labels';
     $('.fd-pan').hidden = zoom.value === '1';
     const width=sheet.frames[view]?sheet.frames[view].w+2:sheet.W;
     preview.style.setProperty('--fd-zoom',readable?'1':zoom.value);
     preview.style.setProperty('--fd-label-width',readable?width*16/printLabelMm+'px':'0px');
   }
+  function zoomAtCentre(){
+    const x=(preview.scrollLeft+preview.clientWidth/2)/preview.scrollWidth;
+    const y=(preview.scrollTop+preview.clientHeight/2)/preview.scrollHeight;
+    setZoom();
+    preview.scrollLeft=x*preview.scrollWidth-preview.clientWidth/2;
+    preview.scrollTop=y*preview.scrollHeight-preview.clientHeight/2;
+  }
+  zoom.onchange=zoomAtCentre;
+  toggleZoom.onclick=()=>{
+    zoom.value=zoom.value==='labels'?'1':'labels';
+    zoomAtCentre();
+  };
   function showView(){
     $('.fd-location').textContent = '';
     const frame=sheet.frames[view];
@@ -744,9 +895,24 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
     northField.toggleAttribute('data-pending',pending);
     const invalid=pending && !northField.validity.valid;
     northField.setAttribute('aria-invalid',String(invalid));
-    $('.fd-invalid').hidden=!invalid;
-    $('.fd-invalid').textContent=invalid ? 'Enter a numeric north angle. Applied value '+fmt(cfg.northDeg)+'°.' : '';
+    $('.fd-north-error').hidden=!invalid;
+    $('.fd-north-error').textContent=invalid ? 'Enter a numeric north angle. Applied value '+fmt(cfg.northDeg)+'°.' : '';
     $('[data-act="restore-north"]').hidden=!pending;
+  }
+  function sectionError(index, message = '') {
+    const error = $('#section-error');
+    error.hidden = !message;
+    error.textContent = message;
+    for (const field of inputs) {
+      field.removeAttribute('aria-invalid');
+      field.removeAttribute('aria-describedby');
+    }
+    if (!message) return;
+    const field = inputs[index];
+    field.setAttribute('aria-invalid','true');
+    field.setAttribute('aria-describedby',error.id);
+    field.focus({preventScroll:true});
+    field.closest('fieldset').scrollIntoView({block:'center'});
   }
   function sectionPending(){
     if(!cfg)return false;
@@ -767,6 +933,8 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
   }
   function reset(){
     draft.checked=false;
+    review.open = false;
+    sectionError();
     if(!cfg)return;
     setNorthPending(false);
     northField.value=String(cfg.northDeg);
@@ -775,7 +943,10 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
     refreshActions();
   }
   root.addEventListener('input',e=>{
-    if(e.target.hasAttribute('data-xy'))refreshActions();
+    if(e.target.hasAttribute('data-xy')){
+      sectionError();
+      refreshActions();
+    }
     if(e.target===northField){
       setNorthPending(!northField.validity.valid || northField.valueAsNumber!==cfg.northDeg);
       refreshActions();
@@ -785,14 +956,6 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
   root.addEventListener('change',e=>{
     const key=e.target.dataset.key, val=e.target.value;
     if(e.target===draft || e.target.hasAttribute('data-xy')){refreshActions();return;}
-    if(e.target===zoom){
-      const x=(preview.scrollLeft+preview.clientWidth/2)/preview.scrollWidth;
-      const y=(preview.scrollTop+preview.clientHeight/2)/preview.scrollHeight;
-      setZoom();
-      preview.scrollLeft=x*preview.scrollWidth-preview.clientWidth/2;
-      preview.scrollTop=y*preview.scrollHeight-preview.clientHeight/2;
-      return;
-    }
     if(e.target.dataset.layer){
       onChange({layers:{...cfg.layers,[e.target.dataset.layer]:e.target.checked}});
     }else if(key){
@@ -819,6 +982,7 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
         return;
       }
       if(action==='discard'){
+        sectionError();
         cfg.section.flat().forEach((v,i)=>{inputs[i].value=String(v);});
         report('');
         refreshActions();
@@ -831,11 +995,18 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
         return;
       }
       if(action==='section'){
-        if(inputs.some(i=>!i.value.trim() || !Number.isFinite(Number(i.value)) || Math.abs(Number(i.value))>1e7)){
-          report('Enter four finite section coordinates within ±10,000,000 mm.');return;
+        const coordinates = inputs.map(field => field.valueAsNumber);
+        const invalid = coordinates.findIndex(v => !Number.isFinite(v) || Math.abs(v) > 1e7);
+        if (invalid >= 0) {
+          sectionError(invalid,'Enter a coordinate within ±10,000,000 mm.');
+          return;
         }
-        const [ax,ay,bx,by]=inputs.map(i=>Number(i.value));
-        if(Math.hypot(ax-bx,ay-by)<1e-6){report('Use two distinct section points.');return;}
+        const [ax,ay,bx,by] = coordinates;
+        if (Math.hypot(ax-bx,ay-by) < 1e-6) {
+          sectionError(2,'Use two distinct section points. Change A′ x or A′ y.');
+          return;
+        }
+        sectionError();
         if(onChange({section:[[ax,ay],[bx,by]]})!==false)refreshActions();
         return;
       }
@@ -857,7 +1028,7 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
     }catch(error){report(error?.message || 'The export could not be completed on this device.');}
     finally{if(exporting){preparing=false;refreshActions();}}
   });
-  return {reset,sectionPending,northPending,render(plan,conflictMessages=[],blockedReason=''){
+  return {reset,sectionPending,northPending,reviewAvailability,render(plan,conflictMessages=[],blockedReason=''){
     const pending=sectionPending();
     cfg=defaults(plan);sheet=drawSheet(plan,cfg,conflictMessages);
     exportBlock=blockedReason;
@@ -880,7 +1051,14 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
     $('[data-paper]').textContent=cfg.paper;
     const issue = $('.fd-issue');
     issue.dataset.state = sheet.draft ? 'draft' : 'reviewed';
-    $('.fd-review').hidden = !sheet.draft || !onReview;
+    review.hidden = !onReview;
+    $('.fd-review').textContent = sheet.draft ? 'Review survey' : 'Reviewed survey · R' + sheet.issue.revision;
+    $('.fd-summary').textContent = reviewSummary(plan,sheet);
+    approve.textContent = plan.issue.state === 'reviewed' ? 'Return to draft' : 'Mark reviewed';
+    const hidden = hiddenContent(plan);
+    restore.hidden = !hidden.groups.length;
+    $('.fd-omitted').hidden = !hidden.objects.length;
+    $('.fd-omitted').textContent = 'Omitted · ' + hidden.objects.join(', ');
     issue.querySelector('strong').textContent = sheet.status + ' · R' + sheet.issue.revision;
     issue.querySelector('span').textContent = plan.name;
     issue.lastElementChild.textContent = 'Key ' + (sheet.issue.revisionId || sheet.issue.id);

@@ -1,4 +1,4 @@
-import { importMeshes, makeId, LIMITS, zoneLabel } from './model.js';
+import { formatMm, importMeshes, makeId, LIMITS, roundMm, zoneLabel } from './model.js';
 import { clearanceEnvelope, placeNewPanel } from './clearance.js';
 import { displayEventId } from './event-id.js';
 
@@ -367,10 +367,10 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
       displayEventId(id,fit,fit);
       revision.textContent = 'Setup R' + issue.revision + ' · ' + issue.revisionId.slice(0,8);
       if (issue.id !== plan.issue.id) revision.textContent += ' · Survey ' + issue.id;
-      const original = fit.poca.map(v => +v.toFixed(3));
-      point.textContent = 'PoCA (' + original.join(', ') + ')\u00a0mm · ' + +fit.thetaMrad.toFixed(2) + '\u00a0mrad';
+      const original = fit.poca.map(roundMm);
+      point.textContent = 'Survey PoCA (' + original.map(formatMm).join(', ') + ')\u00a0mm · ' + +fit.thetaMrad.toFixed(2) + '\u00a0mrad';
       const offset = Math.hypot(...AXES.map((axis,i) => item[axis] - original[i]));
-      shift.textContent = 'Centre offset ' + +offset.toFixed(3) + ' mm';
+      shift.textContent = 'Centre offset ' + formatMm(offset) + ' mm';
       warning.textContent = '';
     });
   }
@@ -436,7 +436,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
       bindings.push(item => { value.textContent = `Distance  ${lengthOf(item).toLocaleString(undefined, { maximumFractionDigits: 2 })} mm`; });
       form.append(value, button('Pick a new dimension', event => startPick('measure', event.currentTarget), 'measurements'));
     } else {
-      line('Centre position (mm)', AXES.map(axis => prop(axis, axis.toUpperCase(), { number: true, fullLabel: `Centre ${axis.toUpperCase()} (mm)` })));
+      line('Survey centre (mm)', AXES.map(axis => prop(axis, axis.toUpperCase(), { number: true, fullLabel: `Centre ${axis.toUpperCase()} (mm)` })));
       if (obj.provenance) sourceFit();
       else if (obj.kind === 'roi') form.append(el('p','edi-hint','No source event recorded.'));
       const thickness = group === 'panels' ? 't' : 'h';
@@ -497,7 +497,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
     } else if (group === 'measurements') {
       position.textContent = `Distance ${+lengthOf(selected).toFixed(2)} mm`;
     } else {
-      position.textContent = AXES.map(axis => `${axis.toUpperCase()} ${+selected[axis].toFixed(3)}`).join('   ') + '\u00a0mm';
+      position.textContent = 'Survey · ' + AXES.map(axis => `${axis.toUpperCase()} ${formatMm(selected[axis])}`).join('   ') + '\u00a0mm';
     }
     const key = selected ? `${group}:${selected.id}:${typeOf(group, selected)[0]}:${!!selected.panelIds}:${!!selected.provenance}` : '';
     if (key !== formKey) {

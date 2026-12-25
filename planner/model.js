@@ -9,6 +9,10 @@ export const LIMITS = Object.freeze({
   fileBytes: 8 * 1024 * 1024, batchBytes: 16 * 1024 * 1024
 });
 
+// Marking, displaying and reopening a fitted point use the same millimetre grid.
+export const roundMm = value => Math.round(value * 1000) / 1000;
+export const formatMm = value => roundMm(value).toFixed(3);
+
 // Keep names in portable plans intact, including duplicates from older surveys.
 // Prefix only ambiguous labels with the position in this revision's zone list.
 export function zoneLabel(zones, zone) {
@@ -134,7 +138,13 @@ export function validateIssue(value) {
   if (parentRevisionId !== null && !validKey(parentRevisionId)) fail('Invalid parent revision ID.');
   if (parentRevisionId === revisionId) fail('A revision cannot be its own parent.');
   if (revision === 1 && parentRevisionId !== null) fail('The first revision cannot have a parent.');
-  return {...issue, revisionId, parentRevisionId};
+  const result = {...issue, revisionId, parentRevisionId};
+  // Keep legacy and unrecognised reviews readable for reissue as drafts.
+  const {reviewDigest} = value;
+  if (state === 'reviewed' && typeof reviewDigest === 'string' && /^v1:[a-f0-9]{64}$/.test(reviewDigest)) {
+    result.reviewDigest = reviewDigest;
+  }
+  return result;
 }
 
 // Only the original instrument arms share its stack by definition. Extra

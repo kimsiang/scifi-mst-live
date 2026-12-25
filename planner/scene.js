@@ -103,7 +103,7 @@ function hitFace(face, x, y) {
   return null;
 }
 
-export function createScene(host, { onSelect, onMove, onPick } = {}) {
+export function createScene(host, { onSelect, onMove, onPick, onFirstPaint } = {}) {
   const canvas = document.createElement('canvas');
   canvas.tabIndex = 0;
   canvas.setAttribute('aria-label', surveyHelp);
@@ -429,6 +429,10 @@ export function createScene(host, { onSelect, onMove, onPick } = {}) {
     }
     drawEvent();
     drawScaleAndAxes();
+    if (onFirstPaint && rect.width > 0 && rect.height > 0 && !ctx.isContextLost?.()) {
+      onFirstPaint();
+      onFirstPaint = null;
+    }
     if (view.firstPoint) {
       const mark = frame.project(view.firstPoint);
       ctx.beginPath(); ctx.arc(mark[0], mark[1], 5, 0, 2 * PI);

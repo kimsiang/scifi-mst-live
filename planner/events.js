@@ -2,13 +2,13 @@ import { crossedRegions, sampleGeometricEvent } from './event-geometry.js';
 import { displayEventId, FIRST_SEED, SEED_STEP } from './event-id.js';
 import { inspectInstrument, nextInstrumentEvent, replayFit } from './instrument-events.js';
 import { insidePanel, panelGeometry } from './physics.js';
-import { LIMITS, zoneLabel } from './model.js';
+import { formatMm, LIMITS, zoneLabel } from './model.js';
 
 const MEMORY = 64;
 const INTERVAL_MS = 1200;
 const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const momentum = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
-const coords = value => value.map(v => number.format(v)).join(', ');
+const coords = value => value.map(formatMm).join(', ');
 const keyOf = (pair) => pair ? JSON.stringify([pair.upperId, pair.lowerId]) : '';
 function element(tag, className, text) {
   const el = document.createElement(tag);
@@ -127,11 +127,11 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   const locations = element('details', 'evt-locations');
   locations.append(element('summary', '', 'Panel crossing coordinates'));
   const points = element('dl', 'evt-values');
-  locations.append(element('p', 'evt-note', 'Simulated path at each arm midplane, in world coordinates (x, y, z) in mm.'), points);
+  locations.append(element('p', 'evt-note', 'Simulated path at each arm midplane in survey (world) coordinates, x, y, z in mm.'), points);
   const actions = element('div', 'evt-actions');
   const mark = button('Add ROI at PoCA', () => {
     const event = history[cursor]?.event;
-    const existing = existingROI?.(event, selected);
+    const existing = existingROI?.(event, selected, inspection);
     if (existing || !markUnavailable(event)) {
       pause();
       onMarkROI(event, selection(), existing);
@@ -225,6 +225,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
       return 'Straight rays have no PoCA. Use Add object in Layout to place a region manually.';
     }
     if (!event?.reconstructed) return 'No track fit. Select Next to try another event.';
+    if (!event.poca) return 'Parallel tracks have no unique PoCA. Select Next or place a region in Layout.';
     const point = event.poca;
     if (!Array.isArray(point) || point.length !== 3 ||
         !point.every(v => Number.isFinite(v) && Math.abs(v) <= LIMITS.coordinate)) {
@@ -248,7 +249,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     automatic.textContent = hasFibre ? 'Automatic · SciFi fibres' : 'Automatic · geometric';
     detail.hidden = !hasFibre;
     detail.disabled = Boolean(blocked);
-    const existing = existingROI?.(event, selected);
+    const existing = existingROI?.(event, selected, inspection);
     mark.textContent = existing ? 'View existing ROI' : 'Add ROI at PoCA';
     mark.title = existing ? 'Select the existing region in Layout' : 'Add a region of interest (ROI) at the fitted point of closest approach';
     reason.textContent = existing ? 'This fit already has a region. Use Duplicate in Layout for a copy.' : markUnavailable(event);
@@ -296,7 +297,11 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
       } else {
         readout(values, 'Fitted scattering angle', angle);
         readout(values, 'Simulated momentum', Number.isFinite(event.momentumGeV) ? momentum.format(event.momentumGeV) + ' GeV/c' : 'Unavailable');
-        readout(values, 'PoCA (x, y, z)', event.poca ? coords(event.poca) + ' mm' : 'No track fit');
+        readout(values, 'Survey PoCA (x, y, z)', event.poca ? coords(event.poca) + ' mm' : event.reconstructed ? 'No unique point' : 'No track fit');
+        if (event.poca && inspection.origin.some(v => v !== 0)) {
+          const local = event.poca.map((v,i) => v - inspection.origin[i]);
+          readout(values, 'Slab-local PoCA (x, y, z)', coords(local) + ' mm');
+        }
         readout(values, event.hitLabel || 'Fibre hit positions', String(event.hits.length));
         readout(values, 'Source trials', String(event.tries));
       }
@@ -330,7 +335,19 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     if (needsInspection) inspect();
     const entry = history[cursor];
     const event = entry?.event?.source === 'instrument' ? entry.event : null;
-    return { pair: selection(), inspection, blocked: unavailable(), seed: event?.seed ?? FIRST_SEED, event };
+    const blocked = unavailable();
+    let roiAction = '';
+    if (!blocked && event?.poca && onMarkROI) {
+      if (existingROI?.(event, selected, inspection)) roiAction = 'View ROI in survey';
+      else if (!markUnavailable(event)) roiAction = 'Mark ROI in survey';
+    }
+    return { pair: selection(), inspection, blocked, seed: event?.seed ?? FIRST_SEED, event, roiAction };
+  }
+  function focusMark() {
+    if (!active || mark.disabled) return;
+    pause();
+    mark.focus({preventScroll:true});
+    mark.scrollIntoView({block:'nearest'});
   }
   function adoptInstrumentEvent(event, pair) {
     if (keyOf(pair) !== keyOf(selected) || unavailable() || !describeInstrument()?.inspection.supported) return false;
@@ -421,6 +438,6 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     pendingPair = null; sources.value = 'auto';
     selectPair(pairs[0]);
   }
-  return { update, setActive, preparePair, reset, describeInstrument, adoptInstrumentEvent, replay,
+  return { update, setActive, preparePair, reset, describeInstrument, adoptInstrumentEvent, replay, focusMark,
     get currentPair() { return selection(); } };
 }

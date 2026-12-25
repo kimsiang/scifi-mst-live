@@ -162,3 +162,35 @@ test('active-time ceiling, normal completion and storage capacity end a batch cl
   assert.equal(scope.burst,null);
   assert.match(scope.$('burst-status').textContent,/full/);
 });
+
+test('graphics loss freezes a queued frame and preserves the batch until the portable view paints', () => {
+  const {scope,cleared} = batchFixture();
+  scope.playing = scope.accept = true;
+  scope.advanceSimulation();
+  const graphics = {getContext:()=>({isContextLost:()=>true}),dispose() {}};
+  let painted;
+  Object.assign(scope, {
+    ready3d:true, canRun:()=>true, frame:1, renderer:graphics, controls:graphics,
+    anim:{}, camAnim:{}, curCam:'iso', tab:'det', lastShown:{seed:20261001},
+    startFallback(callback) {painted = callback;},
+    bindShortcuts() {}, fitCamera() {}
+  });
+  const loop = html.slice(html.indexOf('function loop(now)'), html.indexOf('/* sound controls */'));
+  const recovery = html.slice(html.indexOf('function recoverDetector('), html.indexOf('function init3d('));
+  runInNewContext(loop + recovery,scope);
+  scope.loop(400);
+  assert.equal(scope.ST.n,37);
+  scope.recoverDetector({preventDefault() {}});
+  assert.equal(scope.playing,false);
+  assert.equal(scope.burst,null);
+  assert.equal(scope.ST.n,37);
+  assert.deepEqual(cleared,[]);
+  assert.equal(scope.$('play').disabled,true);
+  assert.equal(scope.$('step').disabled,true);
+  assert.equal(scope.$('burst').disabled,true);
+  painted();
+  assert.equal(scope.$('play').disabled,false);
+  assert.equal(scope.$('step').disabled,false);
+  assert.equal(scope.$('burst').disabled,false);
+  assert.equal(scope.playing,false);
+});

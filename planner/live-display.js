@@ -10,7 +10,7 @@ function setupKey({pair,inspection}) {
   return JSON.stringify([pair.upperId,pair.lowerId,inspection.origin,inspection.parameters]);
 }
 
-export function createLiveDisplay({host, status, applyButton, onEvent, onApply, onPending, onError, describe}) {
+export function createLiveDisplay({host, status, applyButton, onEvent, onApply, onPending, onError, describe, onFocusROI, onChanges, beforeApply}) {
   let current = null;
   let active = false;
   let notified = false;
@@ -22,8 +22,9 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
     const dirty = Boolean(current?.dirty);
     applyButton.hidden = !dirty;
     applyButton.disabled = !current?.ready || Boolean(current.applyStage);
-    status.textContent = current?.error || (current && !current.ready ? 'Loading instrument…'
-      : dirty ? 'Instrument settings differ from the survey.' : '');
+    status.textContent = current?.error || (current && !current.ready ? 'Loading instrument…' : '');
+    if (dirty) onChanges?.();
+    refreshRegionAction();
     if (dirty !== notified) {
       notified = dirty;
       onPending?.(dirty);
@@ -84,6 +85,18 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
       }
       send('scifi:live-active',{active:true});
     }
+    refreshRegionAction();
+  }
+  function refreshRegionAction() {
+    if (!current?.ready || !onFocusROI) return;
+    const button = current.frame.contentDocument?.getElementById('survey-roi');
+    if (!button) return;
+    const frame = current.frame.readSurveySelection?.();
+    const context = !current.dirty && frame && describe();
+    const matching = context?.event?.seed === frame?.seed && context?.event?.tries === frame?.tries;
+    const label = matching && context?.roiAction;
+    button.hidden = !label;
+    if (label) button.textContent = label;
   }
   function acceptVisibleEvent(event) {
     if (pending() || !event || !Number.isInteger(event.seed)) return;
@@ -95,6 +108,7 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
     current.tries = event.tries;
     current.accepted = {seed:event.seed,tries:event.tries};
     onEvent(inSurveyFrame(event,current.origin),current.pair);
+    refreshRegionAction();
   }
   function hide() {
     if (!active) return;
@@ -107,6 +121,7 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
 
   applyButton.addEventListener('click',() => {
     if (!current?.ready || current.applyStage || !pending()) return;
+    if (beforeApply && !beforeApply()) return;
     current.applyStage = 'requesting';
     current.error = '';
     updateControls();
@@ -126,6 +141,12 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
       }
       refreshDirty(Boolean(data.dirty));
       updateControls();
+    } else if (data?.type === 'scifi:focus-roi' && active && !pending()) {
+      const visible = current.frame.readSurveySelection?.();
+      if (!visible || visible.seed !== data.seed || visible.tries !== data.tries) return;
+      acceptVisibleEvent(visible);
+      const context = describe();
+      if (context.roiAction && context.event?.seed === data.seed && context.event.tries === data.tries) onFocusROI?.();
     } else if (data?.type === 'scifi:live-event' && active && !data.changed) {
       acceptVisibleEvent(data.event);
     } else if (data?.type === 'scifi:apply-setup' && current.applyStage === 'requesting') {

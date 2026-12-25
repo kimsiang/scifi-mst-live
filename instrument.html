@@ -27,19 +27,19 @@
         <div class="panel-head assembly-head">
           <h2 id="assembly-title">Detector assembly</h2>
           <div class="seg camera" role="group" aria-label="Camera orientation">
-            <button type="button" data-cam="iso" aria-pressed="true" title="Isometric view (1)">Isometric</button>
-            <button type="button" data-cam="side" aria-pressed="false" title="Side view (2)">Side</button>
-            <button type="button" data-cam="end" aria-pressed="false" title="End view (3)">End</button>
-            <button type="button" data-cam="top" aria-pressed="false" title="Top view (4)">Top</button>
+            <button type="button" data-cam="iso" aria-pressed="true" title="Isometric view (1 with detector focused)">Isometric</button>
+            <button type="button" data-cam="side" aria-pressed="false" title="Side view (2 with detector focused)">Side</button>
+            <button type="button" data-cam="end" aria-pressed="false" title="End view (3 with detector focused)">End</button>
+            <button type="button" data-cam="top" aria-pressed="false" title="Top view (4 with detector focused)">Top</button>
           </div>
         </div>
+        <div class="config-warning" id="renderer-status" role="status" hidden></div>
         <div class="stagebox">
           <div id="portable-stage" hidden></div>
           <canvas id="stage" tabindex="0" aria-label="Orbitable 3D detector, reinforced-concrete structure and current simulated muon"></canvas>
           <div class="labels" id="labels"></div>
           <div id="toast" class="toast" role="status"></div>
         </div>
-        <p id="stage-shortcuts">Space plays or pauses · N steps forward · 1–4 switch views · B starts or stops a batch · R requests a reset · M toggles audio<span> · V toggles voxels · C toggles labels</span></p>
         <div class="legend" role="group" aria-label="Detector overlays">
           <span><i class="truth"></i>Simulated path</span><span><i class="fit"></i>Track fit</span>
           <span><i class="hit"></i>Fibre hit</span><span><i class="poca"></i>PoCA</span>
@@ -58,16 +58,16 @@
           <div class="slices">
             <div class="slice">
               <div class="sh"><b>Plan · X–Y</b><span id="zLab">Z = —</span></div>
-              <canvas id="cxy" aria-label="Horizontal scattering-density slice"></canvas>
+              <canvas id="cxy" aria-label="Horizontal scattering-density slice" aria-describedby="cLo cHi"></canvas>
               <input type="range" id="zSl" min="0" max="10" value="5" aria-label="Plan slice height">
             </div>
             <div class="slice">
               <div class="sh"><b>Section · X–Z</b><span id="yLab">Y = —</span></div>
-              <canvas id="cxz" aria-label="Vertical scattering-density slice"></canvas>
+              <canvas id="cxz" aria-label="Vertical scattering-density slice" aria-describedby="cLo cHi"></canvas>
               <input type="range" id="ySl" min="0" max="10" value="5" aria-label="Section position">
             </div>
           </div>
-          <div class="cbar"><span id="cLo">Low</span><i></i><span id="cHi">High</span></div>
+          <div class="cbar"><span id="cLo">Colour scale</span><i id="slice-scale" aria-hidden="true"></i><span id="cHi"></span></div>
         </div>
       </section>
     </div>
@@ -89,20 +89,29 @@
                 <dt>MC</dt><dd>Monte Carlo simulation provides the reference values.</dd>
                 <dt>PoCA</dt><dd>Point of closest approach between the incoming and outgoing track fits.</dd>
               </dl>
-              <p>To mark a region of interest on a fitted track in the planner, choose <strong>Pause → Survey overlay → Add ROI at PoCA</strong>.</p>
+              <p>In the survey workspace, choose <strong>Mark ROI in survey</strong> to pause on a fit inside the structure. Confirm the region of interest with <strong>Add ROI at PoCA</strong>.</p>
             </details>
             <span class="sr" role="status" id="step-status"></span>
             <div class="transport">
-              <button class="btn primary" id="play" type="button" title="Toggle playback (Space)" aria-pressed="true">Pause</button>
-              <button class="btn" id="step" type="button" title="Next event (N)">Next event</button>
+              <button class="btn primary" id="play" type="button" title="Toggle playback (Space with detector focused)" aria-pressed="true">Pause</button>
+              <button class="btn" id="step" type="button" title="Next event (N with detector focused)">Next event</button>
               <div class="pace"><label class="sr" for="playback-rate">Playback rate</label><select id="playback-rate" title="Playback rate, in events per second"><option value="2000">0.5 event/s</option><option value="1000">1 event/s</option><option value="500" selected>2 events/s</option><option value="150">6.7 events/s</option></select></div>
+            </div>
+            <div class="event-actions">
+              <button type="button" id="survey-roi" class="plain-button" hidden>Mark ROI in survey</button>
+              <button type="button" class="plain-button" id="shortcuts" aria-expanded="false" aria-controls="playback-keys">Keyboard shortcuts</button>
+            </div>
+            <div id="playback-keys" hidden>
+              <strong>Shortcuts work with the detector focused.</strong>
+              <p id="stage-shortcuts">Space plays or pauses · N steps forward · 1–4 switch views · B starts or stops a batch · R requests a reset · M toggles audio<span> · V toggles voxels · C toggles labels</span></p>
+              <button type="button" class="plain-button" id="focus-detector">Focus detector</button>
             </div>
           </div>
           <table class="event-table">
             <thead><tr><th scope="col">Quantity</th><th scope="col">Readout</th><th scope="col"><abbr title="Monte Carlo simulation">MC</abbr> reference</th></tr></thead>
             <tbody id="kv"></tbody>
           </table>
-          <p class="table-note">MC position is the simulated scattering centroid, weighted by squared angular kicks.</p>
+          <p class="table-note">Positions use slab-local coordinates. The survey adds the slab origin. MC position is the simulated centroid weighted by squared angular kicks.</p>
           <details class="log-section"><summary>Recent events</summary><div class="log" id="log" aria-live="off"></div></details>
         </div>
       </section>
@@ -115,8 +124,8 @@
               <button type="button" data-slab="ghost" aria-pressed="false">Transparent</button><button type="button" data-slab="off" aria-pressed="false">Hidden</button>
             </div>
           </div>
-          <div class="row run-actions"><button class="btn" id="burst" type="button" title="Accumulate accepted tracks (B)" aria-describedby="burst-progress burst-status">Accumulate 5,000 tracks</button>
-            <button class="plain-button" id="reset" type="button" title="Clear simulation statistics (R)">Reset statistics</button></div>
+          <div class="row run-actions"><button class="btn" id="burst" type="button" title="Accumulate accepted tracks (B with detector focused)" aria-describedby="burst-progress burst-status">Accumulate 5,000 tracks</button>
+            <button class="plain-button" id="reset" type="button" title="Clear simulation statistics (R with detector focused)">Reset statistics</button></div>
           <p id="burst-progress" class="meta"></p>
           <p id="burst-status" class="meta" role="status"></p>
           <details class="control-detail"><summary>Display and audio</summary>
@@ -130,7 +139,7 @@
               <label class="chk"><input type="checkbox" id="sh_call"> Component labels</label>
             </div>
             <div class="row"><label class="vol" for="explode">Exploded view<input type="range" id="explode" min="0" max="100" value="0"></label><span class="meta" id="expTag">Off</span></div>
-            <div class="row audio"><button class="btn" id="sound" type="button" aria-pressed="false" aria-label="Event audio" title="Toggle event audio (M)">Audio <span id="soundTxt">off</span></button>
+            <div class="row audio"><button class="btn" id="sound" type="button" aria-pressed="false" aria-label="Event audio" title="Toggle event audio (M with detector focused)">Audio <span id="soundTxt">off</span></button>
               <label class="vol">Volume<input type="range" id="vol" min="0" max="100" value="60" disabled></label>
               <label class="chk"><input type="checkbox" id="amb"> Ambient audio</label></div>
           </details>
@@ -189,7 +198,7 @@
 <script type="module">
 import { SIM, DEF, slabGeometryError } from './planner/instrument-core.js';
 import { physicalParameters } from './planner/instrument-parameters.js';
-import { fromLiveGeometry } from './planner/model.js';
+import { formatMm, fromLiveGeometry } from './planner/model.js';
 import { createScene } from './planner/scene.js';
 import { projectEvent } from './planner/instrument-events.js';
 import { DEFAULT_PAIR, displayEventId, FIRST_SEED, SEED_STEP } from './planner/event-id.js';
@@ -245,7 +254,7 @@ let requestedPhysical = null, changedSetup = false;
 function reportSetupChange(applied = false) {
   if (!primary) return;
   const changed = physicalSnapshot() !== appliedPhysical;
-  if (applied || changed !== changedSetup) {
+  if (applied || changed || changedSetup) {
     changedSetup = changed;
     parent.postMessage({type:'scifi:live-dirty', dirty:changed, applied}, location.origin);
   }
@@ -324,7 +333,7 @@ const SCHEMA = {
     { g: 'Simulation' },
     { k: 'burst', l: 'Tracks per batch', opts: [[1000, '1 000'], [5000, '5 000'], [20000, '20 000'], [100000, '100 000']] },
     { k: 'step', l: 'MC step in slab', min: 0.5, max: 5, step: 0.5, u: 'mm', d: 1, kind: 'geo' },
-    { note: 'Release a slider to re-bin the stored PoCA points using the new settings.' },
+    { note: 'Release a slider or confirm a number to re-bin the stored PoCA points.' },
   ],
 };
 SCHEMA.parts = [{ parts: true }];
@@ -343,9 +352,9 @@ function stGrow(need) {
   ST.cap = nc; return true;
 }
 const RING = 20000;
-const S = { gen: 0, trig: 0, acc: 0, stop: 0, out: 0, fail: 0, elig: 0, match: 0, lElig: 0, lMatch: 0, res: new Float32Array(RING), nres: 0, dth: new Float32Array(RING), ndth: 0,
+const S = { gen: 0, trig: 0, acc: 0, directionOnly: 0, stop: 0, out: 0, fail: 0, elig: 0, match: 0, lElig: 0, lMatch: 0, res: new Float32Array(RING), nres: 0, dth: new Float32Array(RING), ndth: 0,
   cellE: new Float64Array(25), cellM: new Float64Array(25) };
-function resetStats() { Object.assign(S, { gen: 0, trig: 0, acc: 0, stop: 0, out: 0, fail: 0, elig: 0, match: 0, lElig: 0, lMatch: 0, nres: 0, ndth: 0 }); S.cellE.fill(0); S.cellM.fill(0); ST.n = 0; }
+function resetStats() { Object.assign(S, { gen: 0, trig: 0, acc: 0, directionOnly: 0, stop: 0, out: 0, fail: 0, elig: 0, match: 0, lElig: 0, lMatch: 0, nres: 0, ndth: 0 }); S.cellE.fill(0); S.cellM.fill(0); ST.n = 0; }
 
 function account(ev) {
   S.gen++;
@@ -369,6 +378,12 @@ function account(ev) {
   if (ev.ok) {
     S.acc++;
     S.dth[S.ndth++ % RING] = ev.thx - ev.thxT; S.dth[S.ndth++ % RING] = ev.thy - ev.thyT;
+    // Keep the angular sample but never add an arbitrary depth to the image.
+    if (!ev.poca) {
+      S.directionOnly++;
+      IMG.dirty = true;
+      return;
+    }
     if (stGrow(ST.n + 1)) { const i = ST.n++;
       ST.px[i] = ev.poca.x; ST.py[i] = ev.poca.y; ST.pz[i] = ev.poca.z; ST.th[i] = ev.th; ST.p[i] = ev.pObj; ST.dca[i] = ev.poca.dca;
       const f = ev.fit; ST.a1x[i] = f[0][0].a; ST.b1x[i] = f[0][0].b; ST.a1y[i] = f[0][1].a; ST.b1y[i] = f[0][1].b; ST.a2x[i] = f[1][0].a; ST.b2x[i] = f[1][0].b; ST.a2y[i] = f[1][1].a; ST.b2y[i] = f[1][1].b;
@@ -506,13 +521,35 @@ function imgRange() {
   vals.sort((a, b) => a - b); IMG.lo = vals[Math.floor(0.02 * (vals.length - 1))]; IMG.hi = vals[Math.floor(0.995 * (vals.length - 1))];
   if (IMG.hi <= IMG.lo) IMG.hi = IMG.lo + 1e-6; IMG.nvalid = vals.length; return vals;
 }
-const CMAP = (() => { const st = [[0, [6, 20, 42]], [0.22, [11, 46, 138]], [0.45, [34, 81, 255]], [0.68, [0, 169, 244]], [0.86, [230, 240, 250]], [1, [255, 181, 71]]];
-  const lut = new Uint8Array(256 * 3);
-  for (let i = 0; i < 256; i++) { const t = i / 255; let j = 0; while (j < st.length - 2 && t > st[j + 1][0]) j++;
-    const [t0, c0] = st[j], [t1, c1] = st[j + 1], f = (t - t0) / (t1 - t0);
-    for (let c = 0; c < 3; c++) lut[i * 3 + c] = Math.round(c0[c] + (c1[c] - c0[c]) * f); }
-  return lut; })();
-const cm = (t) => { const i = clamp(Math.round(t * 255), 0, 255) * 3; return [CMAP[i], CMAP[i + 1], CMAP[i + 2]]; };
+const COLOUR_STOPS = [
+  [0,    [6, 20, 42]],
+  [0.22, [11, 46, 138]],
+  [0.45, [34, 81, 255]],
+  [0.68, [0, 169, 244]],
+  [0.86, [230, 240, 250]],
+  [1,    [255, 181, 71]]
+];
+// The lookup grid includes every legend stop exactly. Both interpolate in sRGB.
+const COLOUR_STEPS = 1000;
+const CMAP = new Uint8Array((COLOUR_STEPS + 1) * 3);
+for (let stop = 1; stop < COLOUR_STOPS.length; stop++) {
+  const [from, low] = COLOUR_STOPS[stop - 1];
+  const [to, high] = COLOUR_STOPS[stop];
+  const start = Math.round(from * COLOUR_STEPS);
+  const end = Math.round(to * COLOUR_STEPS);
+  for (let i = start; i <= end; i++) {
+    const fraction = (i - start) / (end - start);
+    for (let channel = 0; channel < 3; channel++) {
+      CMAP[i * 3 + channel] = Math.round(low[channel] + (high[channel] - low[channel]) * fraction);
+    }
+  }
+}
+const legendStops = COLOUR_STOPS.map(([position, rgb]) => `rgb(${rgb.join(', ')}) ${position * 100}%`);
+$('slice-scale').style.backgroundImage = `linear-gradient(90deg, ${legendStops.join(', ')})`;
+function cm(t) {
+  const i = clamp(Math.round(t * COLOUR_STEPS), 0, COLOUR_STEPS) * 3;
+  return [CMAP[i], CMAP[i + 1], CMAP[i + 2]];
+}
 
 function drawSlice(cv, mode, sc) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -593,24 +630,131 @@ function drawImages() {
   const ra = sliceRange(a); drawSlice($('cxy'), 'xy', a);
   const rb = sliceRange(b); drawSlice($('cxz'), 'xz', b);
   const u = P.est === 'count' ? 'PoCA/voxel' : P.est === 'path' ? 'mrad²/cm' : 'mrad²';
-  $('cLo').textContent = 'Colour scale'; $('cHi').textContent = `Plan ${ra} · Section ${rb} ${u}`;
+  $('cLo').textContent = P.logScale ? 'Log colour scale' : 'Colour scale';
+  $('cHi').textContent = `Plan ${ra} ${u} · Section ${rb} ${u}`;
   $('imgTag').textContent = `${nf(IMG.n)} PoCA ${IMG.n === 1 ? 'point' : 'points'} · ${IMG.nx} × ${IMG.ny} × ${IMG.nz} grid · ${P.vox} mm voxels · ${P.slab * P.vox} mm slice`;
+  if (S.directionOnly) $('imgTag').textContent += ` · Parallel fits excluded: ${nf(S.directionOnly)}`;
 }
 
 /* ---------------- UI: tuning drawer ---------------- */
 let tab = 'det';
 try { const t = localStorage.getItem('scifi-mst-tab'); if (t && SCHEMA[t]) tab = t; } catch (e) {}
 const fmtVal = (c, v) => (c.opts ? (c.opts.find(o => String(o[0]) === String(v)) || [0, v])[1] : nf(+v, c.d || 0));
+function numericControl(row, c) {
+  const key = c.k;
+  const slider = document.createElement('input');
+  slider.id = 'p_' + key;
+  slider.type = 'range';
+  const exact = document.createElement('input');
+  exact.id = 'n_' + key;
+  exact.type = 'number';
+  exact.required = true;
+  if (c.min >= 0) exact.inputMode = c.step < 1 ? 'decimal' : 'numeric';
+  const group = key.startsWith('void') ? 'Void ' : key.startsWith('corr') ? 'Corrosion ' : '';
+  const units = c.u ? ' ' + c.u : '';
+  exact.setAttribute('aria-label', group + c.l + (c.u ? ' (' + c.u + ')' : ''));
+  const entry = document.createElement('span');
+  entry.className = 'exact-value';
+  entry.append(exact, units);
+  const feedback = document.createElement('p');
+  feedback.id = exact.id + '-feedback';
+  feedback.hidden = true;
+  feedback.className = 'config-warning';
+  feedback.setAttribute('role', 'alert');
+  const descriptions = [feedback.id];
+  if (key === 'vox') descriptions.push('grid-budget');
+  if (key === 'thMin' || key === 'thMax') descriptions.push('angle-feedback');
+  for (const control of [slider, exact]) {
+    control.min = key === 'pitch' ? P.fibD : c.min;
+    control.max = c.max;
+    control.step = c.step;
+    control.value = P[key];
+    control.setAttribute('aria-describedby', descriptions.join(' '));
+  }
+  row.append(entry, slider, feedback);
+
+  function clearFeedback() {
+    feedback.hidden = true;
+    feedback.textContent = '';
+    if (key === 'thMin' || key === 'thMax') {
+      const message = $('angle-feedback');
+      message.hidden = true;
+      message.textContent = '';
+    }
+  }
+  function restore() {
+    syncNumericControl(key);
+    if (key === 'vox') showGridBudget(P.vox);
+  }
+  function commit(value) {
+    if (key === 'thMin' || key === 'thMax') {
+      const invalid = key === 'thMin' ? value > P.thMax : value < P.thMin;
+      const message = $('angle-feedback');
+      message.hidden = !invalid;
+      if (invalid) {
+        message.textContent = 'Minimum θ must be at most maximum θ. Kept the applied window of ' +
+          nf(P.thMin, 1) + ' to ' + nf(P.thMax, 1) + ' mrad.';
+        restore();
+        return;
+      }
+    }
+    setParam(key, value);
+    restore();
+  }
+  slider.oninput = () => {
+    clearFeedback();
+    exact.value = slider.value;
+    if (key === 'vox') showGridBudget(+slider.value, true);
+    setParam(key, +slider.value, true);
+  };
+  slider.onchange = () => commit(+slider.value);
+  if (KIND[key] === 'img') slider.onpointercancel = restore;
+
+  // Permit partial numbers while typing. Only a committed field can restart a run.
+  exact.oninput = () => {
+    clearFeedback();
+    slider.value = exact.validity.valid ? exact.value : P[key];
+    if (key === 'vox') showGridBudget(+slider.value, true);
+  };
+  function commitNumber() {
+    if (exact.validity.valid) return commit(exact.valueAsNumber);
+    feedback.textContent = 'Enter ' + exact.min + ' to ' + exact.max + units +
+      ' in steps of ' + exact.step + '. Kept ' + P[key] + units + '.';
+    feedback.hidden = false;
+    restore();
+  }
+  exact.onchange = commitNumber;
+  exact.onkeydown = event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      restore();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      commitNumber();
+    }
+  };
+}
 function renderTab() {
   document.querySelectorAll('.tabs button').forEach(b => {
     const selected = b.dataset.tab === tab;
     b.setAttribute('aria-selected',String(selected));
     b.tabIndex = selected ? 0 : -1;
   });
-  const host = $('tbody'); host.innerHTML = ''; host.setAttribute('aria-labelledby','tab-'+tab);
+  const host = $('tbody');
+  $('geometry-error').hidden = true;
+  host.before($('geometry-error'));
+  host.replaceChildren();
+  host.setAttribute('aria-labelledby','tab-'+tab);
   for (const c of SCHEMA[tab]) {
-    if (fallbackScene && (c.g === 'Display' || ['pts','vox'].includes(KIND[c.k]))) continue;
-    if (c.g) { const d = document.createElement('div'); d.className = 'grp'; d.textContent = c.g; host.appendChild(d); continue; }
+    if (c.g) {
+      const heading = document.createElement('div');
+      heading.className = 'grp';
+      if (c.g === 'Display') heading.classList.add('webgl-only');
+      heading.textContent = c.g;
+      host.appendChild(heading);
+      continue;
+    }
     if (c.note) { const d = document.createElement('div'); d.className = 'note'; d.textContent = c.note; host.appendChild(d); continue; }
     if (c.presets) { const d = document.createElement('div'); d.className = 'presets';
       for (const [name, over] of c.presets) { const b = document.createElement('button'); b.type = 'button'; b.textContent = name;
@@ -620,45 +764,17 @@ function renderTab() {
     if (c.mats) { const d = document.createElement('div'); d.className = 'note';
       d.textContent = 'Materials: concrete X₀ = 115.5 mm (ρ 2.30), steel X₀ = 17.6 mm (ρ 7.87), void = air. Multiple scattering by the Highland formula in 2 mm steps, with continuous energy loss.';
       host.appendChild(d); continue; }
-    const row = document.createElement('div'); row.className = 'ctl'; const id = 'p_' + c.k;
+    const row = document.createElement('div');
+    row.className = 'ctl';
+    if (['pts','vox'].includes(KIND[c.k])) row.classList.add('webgl-only');
+    const id = 'p_' + c.k;
     const lab = document.createElement('label'); lab.htmlFor = id; lab.textContent = c.l; row.appendChild(lab);
     if (c.opts) { const s = document.createElement('select'); s.id = id;
       for (const [v, t] of c.opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o); }
       s.value = String(P[c.k]); s.onchange = () => setParam(c.k, typeof c.opts[0][0] === 'number' ? +s.value : s.value); row.appendChild(s); }
     else if (c.tog) { const i = document.createElement('input'); i.type = 'checkbox'; i.className = 'tg'; i.id = id; i.checked = !!P[c.k];
       i.onchange = () => setParam(c.k, i.checked ? 1 : 0); row.appendChild(i); }
-    else { const o = document.createElement('output'); o.htmlFor = id; o.innerHTML = `${fmtVal(c, P[c.k])}<small>${c.u}</small>`; row.appendChild(o);
-      const r = document.createElement('input'); r.type = 'range'; r.id = id;
-      r.min = c.k === 'pitch' ? P.fibD : c.min;
-      r.max = c.max; r.step = c.step; r.value = P[c.k];
-      r.oninput = () => {
-        o.firstChild.textContent = fmtVal(c, r.value);
-        if (c.k === 'vox') showGridBudget(+r.value, true);
-        setParam(c.k, +r.value, true);
-      };
-      r.onchange = () => {
-        if (c.k === 'thMin' || c.k === 'thMax') {
-          const invalid = c.k === 'thMin' ? +r.value > P.thMax : +r.value < P.thMin;
-          const message = $('angle-feedback');
-          message.hidden = !invalid;
-          if (invalid) {
-            message.textContent = 'Minimum θ must be at most maximum θ. Kept the applied window of ' +
-              nf(P.thMin, 1) + ' to ' + nf(P.thMax, 1) + ' mrad.';
-            r.value = P[c.k];
-            o.firstChild.textContent = fmtVal(c, P[c.k]);
-            return;
-          }
-        }
-        setParam(c.k, +r.value);
-        if (c.k === 'vox') syncVoxelControl();
-      };
-      if (KIND[c.k] === 'img') r.onpointercancel = () => {
-        r.value = P[c.k];
-        o.firstChild.textContent = fmtVal(c, P[c.k]);
-        if (c.k === 'vox') showGridBudget(P.vox);
-      };
-      row.appendChild(r);
-    }
+    else numericControl(row, c);
     host.appendChild(row);
     if (c.k === 'thMax') {
       const message = document.createElement('p');
@@ -667,24 +783,26 @@ function renderTab() {
       message.setAttribute('role', 'alert');
       message.hidden = true;
       host.appendChild(message);
-      for (const bound of ['thMin','thMax']) $('p_'+bound).setAttribute('aria-describedby',message.id);
     }
     if (c.k === 'vox') {
       const budget = document.createElement('p');
       budget.id = 'grid-budget';
       budget.className = 'note';
       host.appendChild(budget);
-      $('p_vox').setAttribute('aria-describedby', budget.id);
       showGridBudget(P.vox);
     }
   }
 }
 function syncVoxelControl() {
-  const control = $('p_vox');
-  if (!control) return;
-  control.value = P.vox;
-  control.previousElementSibling.firstChild.textContent = nf(P.vox);
+  syncNumericControl('vox');
   showGridBudget(P.vox);
+}
+function syncNumericControl(key) {
+  const slider = $('p_' + key);
+  if (!slider) return;
+  const exact = $('n_' + key);
+  if (key === 'pitch') slider.min = exact.min = P.fibD;
+  slider.value = exact.value = P[key];
 }
 function renderBudget() {
   const el = $('budget'); if (!el) return; const I = G.inv;
@@ -702,12 +820,9 @@ function acceptSlabChange(key, value) {
   warning.textContent = reason;
   if (!reason) return true;
   const field = $('p_' + key);
+  field.closest('.ctl').append(warning);
   if (field.type === 'checkbox') field.checked = Boolean(P[key]);
-  else {
-    field.value = P[key];
-    const control = SCHEMA.obj.find(c => c.k === key);
-    field.previousElementSibling.firstChild.textContent = fmtVal(control, P[key]);
-  }
+  else syncNumericControl(key);
   return false;
 }
 function setParam(k, v, live) {
@@ -716,20 +831,18 @@ function setParam(k, v, live) {
   // While dragging, keep simulation and display on the same applied settings.
   // The change event commits once, even for runs over 200,000 stored tracks.
   if (kind === 'img' && live) return;
-  if (k === 'pitch' || k === 'fibD') {
-    const diameter = k === 'fibD' ? v : P.fibD;
-    const pitch = Math.max(diameter, k === 'pitch' ? v : P.pitch);
-    if (k === 'pitch') v = pitch;
-    else P.pitch = pitch;
-    const control = $('p_pitch');
-    if (control) {
-      control.min = diameter;
-      control.value = pitch;
-      control.previousElementSibling.firstChild.textContent = nf(pitch, 2);
-    }
-  }
+  if (k === 'pitch') v = Math.max(P.fibD, v);
   if (P[k] === v) return;
   P[k] = v;
+  if (k === 'pitch' || k === 'fibD') {
+    P.pitch = Math.max(P.fibD, P.pitch);
+    syncNumericControl('pitch');
+    const feedback = $('n_pitch-feedback');
+    if (feedback) {
+      feedback.hidden = true;
+      feedback.textContent = '';
+    }
+  }
   if (kind === 'geo') {
     reportSetupChange();
     geometryPending = true;
@@ -828,10 +941,16 @@ function subline() {
     ['Structure thickness', nf(P.objZ)+' mm']];
   $('sub').innerHTML = cells.map(([name,value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('');
 }
+if (primary) $('survey-roi').addEventListener('click', () => {
+  const event = window.frameElement?.readSurveySelection?.();
+  if (!event?.poca) return;
+  setPlaying(false);
+  parent.postMessage({type:'scifi:focus-roi',seed:event.seed,tries:event.tries}, location.origin);
+});
 function showEvent(ev, seed, tries, replay) {
   displayEventId($('evn'), pair, {seed,tries});
   const b = $('badge'); b.classList.toggle('miss', !ev.ok);
-  const outcome = ev.ok ? 'Track reconstructed' : ev.why;
+  const outcome = ev.ok ? (ev.poca ? 'Track reconstructed' : 'Parallel tracks · No unique PoCA') : ev.why;
   $('badgeTxt').textContent = replay ? 'Replay · ' + outcome : outcome;
   const nfib = ev.fired.reduce((a, [, f]) => a + f.size, 0), ncl = ev.clu.reduce((a, c) => a + (c ? c.length : 0), 0);
   const nTop = G.layers.filter(L => L.trk === 0 && ev.clu[L.id] && ev.clu[L.id].length).length, nBot = G.layers.filter(L => L.trk === 1 && ev.clu[L.id] && ev.clu[L.id].length).length;
@@ -840,9 +959,10 @@ function showEvent(ev, seed, tries, replay) {
     ['Zenith / azimuth', '°', '', `${nf(Math.acos(ev.cosT) * 57.2958, 1)} · ${nf(ev.phi * 57.2958 % 360, 0)}`],
     ['Scattering angle', 'mrad', ev.ok ? nf(ev.th, 2) : '–', ev.trig ? nf(ev.thT, 2) : '–'],
     ['θx / θy', 'mrad', ev.ok ? `${nf(ev.thx, 1)} · ${nf(ev.thy, 1)}` : '–', ev.trig ? `${nf(ev.thxT, 1)} · ${nf(ev.thyT, 1)}` : '–'],
-    ['PoCA x / y', 'mm', ev.ok ? `${nf(ev.poca.x)} · ${nf(ev.poca.y)}` : '–', ev.trueC ? `${nf(ev.trueC[0])} · ${nf(ev.trueC[1])}` : '–'],
-    ['PoCA z', 'mm', ev.ok ? nf(ev.poca.z) : '–', ev.trueC ? nf(ev.trueC[2]) : '–'],
-    ['Closest approach', 'mm', ev.ok ? nf(ev.poca.dca,1) : '–', ''],
+    ['PoCA x · slab', 'mm', ev.poca ? formatMm(ev.poca.x) : '–', ev.trueC ? formatMm(ev.trueC[0]) : '–'],
+    ['PoCA y · slab', 'mm', ev.poca ? formatMm(ev.poca.y) : '–', ev.trueC ? formatMm(ev.trueC[1]) : '–'],
+    ['PoCA z · slab', 'mm', ev.poca ? formatMm(ev.poca.z) : '–', ev.trueC ? formatMm(ev.trueC[2]) : '–'],
+    ['Closest approach', 'mm', ev.ok ? nf(ev.dca,1) : '–', ''],
     ['Path in concrete / steel / void', 'mm', '', `${nf(ev.len[0])} · ${nf(ev.len[1])} · ${nf(ev.len[2])}`],
     ['Energy loss', 'MeV', '', nf(ev.dE, 0)],
     ['Fibres / clusters', '', `${nfib} · ${ncl}`, ''],
@@ -892,7 +1012,7 @@ function updateKpi() {
   for (let i = 0; i < 25; i++) { if (S.cellE[i] < 200) { ok = false; break; } const e = S.cellM[i] / S.cellE[i]; mn = Math.min(mn, e); mx = Math.max(mx, e); }
   const uni = ok ? (mx - mn) / ((mx + mn) / 2) : NaN;
   $('k_uni').innerHTML = isFinite(uni) ? `${nf(uni * 100, 1)}%${chip(uni < 0.05)}` : '<span style="font-size:12px;color:var(--dim)">Collecting samples</span>';
-  $('nev').textContent = `${nf(S.acc)} tracks · ${nf(S.gen)} μ`;
+  $('nev').textContent = `${nf(S.acc)} ${S.acc === 1 ? 'track' : 'tracks'} · ${nf(S.gen)} μ`;
   const area = P.detX * P.detY / 100, T = S.gen / (SIM.FLUX.phi * area);
   $('k_exp').textContent = T < 120 ? `${nf(T, 0)} s` : T < 7200 ? `${nf(T / 60, 1)} min` : `${nf(T / 3600, 1)} h`;
   $('k_acc').textContent = S.gen ? `${nf(100 * S.acc / S.gen, 1)}%` : '–';
@@ -945,12 +1065,13 @@ function drawFallback(raw) {
     layers:{hits:$('sh_fib').checked, poca:$('sh_poca').checked}});
 }
 
-function startFallback() {
+function startFallback(onFirstPaint) {
   ready3d = false;
   const host = $('portable-stage'), stage = $('stage');
   stage.hidden = true; host.hidden = false;
   $('app').classList.add('canvas-mode');
-  fallbackScene = createScene(host);
+  $('labels').hidden = true;
+  fallbackScene = createScene(host, {onFirstPaint});
   const legend = document.querySelector('.legend');
   legend.removeAttribute('aria-hidden');
   legend.innerHTML = '<span><i class="truth"></i>Simulated path</span><span><i class="fit"></i>Track fit</span><span><i class="hit"></i>Fibre clusters</span><span><i class="poca"></i>PoCA</span>';
@@ -965,7 +1086,35 @@ function startFallback() {
   const partsTab = document.querySelector('[data-tab="parts"]');
   partsTab.hidden = true; partsTab.disabled = true;
   if (tab === 'parts') tab = 'det';
-  drawFallback();
+  drawFallback(lastShown);
+}
+
+// Keep the selected fit and run statistics. A restored GPU context can have
+// stale resources, so this session continues on the verified portable canvas.
+function recoverDetector(event) {
+  event.preventDefault();
+  if (!ready3d) return;
+  const focused = document.activeElement === $('stage');
+  const status = $('renderer-status');
+  status.hidden = false;
+  status.textContent = 'Graphics interrupted. Playback paused while the detector is redrawn.';
+  const transport = [$('play'), $('step'), $('burst')];
+  for (const button of transport) button.disabled = true;
+  warmupTrials = 0;
+  if (burst) finishBurst('Graphics interrupted. Batch stopped and tracks kept.');
+  else setPlaying(false);
+  anim = camAnim = null;
+  const leavingParts = tab === 'parts';
+  startFallback(() => {
+    status.textContent = 'WebGL interrupted. Portable view active. Use Play to resume.';
+    for (const button of transport) button.disabled = false;
+    if (focused) shortcutCanvas.focus({preventScroll:true});
+  });
+  bindShortcuts();
+  fitCamera(curCam, false);
+  if (leavingParts) renderTab();
+  controls.dispose();
+  renderer.dispose();
 }
 
 function init3d() {
@@ -985,7 +1134,7 @@ function init3d() {
   controls.dampingFactor = 0.08;
   controls.autoRotateSpeed = 0.6;
   controls.addEventListener('change', scheduleFrame);
-  cv.addEventListener('webglcontextrestored', scheduleFrame);
+  cv.addEventListener('webglcontextlost', recoverDetector, {once:true});
   try { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new THREE.RoomEnvironment(), 0.04).texture; pm.dispose(); } catch (e) {}
   scene.add(new THREE.HemisphereLight(new THREE.Color(0xbcd6ff).convertSRGBToLinear(), new THREE.Color(0x08182a).convertSRGBToLinear(), 0.25));
   const key = new THREE.DirectionalLight(0xfff4e6, 1.7); key.position.set(1100, 2600, 1500); key.castShadow = true;
@@ -1406,8 +1555,9 @@ function drawEvent(ev, animate) {
     const f = ev.fit, zt = G.zGen, zb = G.zBot, o = G.obj;
     const seg = [];
     const L1 = (z) => V3(f[0][0].a + f[0][0].b * z, f[0][1].a + f[0][1].b * z, z), L2 = (z) => V3(f[1][0].a + f[1][0].b * z, f[1][1].a + f[1][1].b * z, z);
-    const zp = clamp(ev.poca.z, zb, zt);
-    for (const [A, B] of [[L1(zt), L1(zp)], [L2(zp), L2(zb)]]) seg.push(A.x, A.y, A.z, B.x, B.y, B.z);
+    // For parallel tracks draw both fitted directions without a vertex.
+    const zp = ev.poca && clamp(ev.poca.z, zb, zt);
+    for (const [A, B] of [[L1(zt), L1(zp ?? zb)], [L2(zp ?? zt), L2(zb)]]) seg.push(A.x, A.y, A.z, B.x, B.y, B.z);
     reco = new THREE.Group();
     reco.add(fatLines(seg, 0x6E8BFF, 4.5, 0.9));
     // space points at each superlayer mid-plane from the fit
@@ -1415,12 +1565,14 @@ function drawEvent(ev, animate) {
     for (const sl of G.sls) { const v = sl.trk === 0 ? L1(sl.mid) : L2(sl.mid); sp.push(v.x, v.y, v.z); }
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
     reco.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xFFB547, size: 7, sizeAttenuation: false, depthWrite: false })));
-    const pm = new THREE.Mesh(new THREE.SphereGeometry(Math.max(5, IMG.v * 0.6), 18, 12), new THREE.MeshBasicMaterial({ color: 0xFFB547, toneMapped: false }));
-    pm.position.copy(V3(ev.poca.x, ev.poca.y, ev.poca.z)); reco.add(pm);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(14, 16, 40), new THREE.MeshBasicMaterial({ color: 0xFFB547, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
-    ring.position.copy(pm.position); ring.rotation.x = -Math.PI / 2; reco.add(ring); reco.userData.ring = ring;
-    const gs = new THREE.Sprite(new THREE.SpriteMaterial({ map: textures().glow, color: 0xFFB547, blending: THREE.AdditiveBlending, depthTest: false, transparent: true, toneMapped: false }));
-    gs.scale.set(90, 90, 1); gs.position.copy(pm.position); gs.renderOrder = 8; reco.add(gs);
+    if (ev.poca) {
+      const pm = new THREE.Mesh(new THREE.SphereGeometry(Math.max(5, IMG.v * 0.6), 18, 12), new THREE.MeshBasicMaterial({ color: 0xFFB547, toneMapped: false }));
+      pm.position.copy(V3(ev.poca.x, ev.poca.y, ev.poca.z)); reco.add(pm);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(14, 16, 40), new THREE.MeshBasicMaterial({ color: 0xFFB547, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
+      ring.position.copy(pm.position); ring.rotation.x = -Math.PI / 2; reco.add(ring); reco.userData.ring = ring;
+      const gs = new THREE.Sprite(new THREE.SpriteMaterial({ map: textures().glow, color: 0xFFB547, blending: THREE.AdditiveBlending, depthTest: false, transparent: true, toneMapped: false }));
+      gs.scale.set(90, 90, 1); gs.position.copy(pm.position); gs.renderOrder = 8; reco.add(gs);
+    }
     grp.evt.add(reco);
   }
   const zTop = G.zGen, zBot = G.zBot;
@@ -1432,7 +1584,7 @@ function drawEvent(ev, animate) {
 }
 const panOf = (x) => clamp(x / Math.max(300, P.detX * 0.6), -1, 1);
 function finishAnim() { if (!anim) return; anim.truth.geometry.instanceCount = Infinity;
-  if (anim.sfx && !anim.done) { const ev = anim.ev; if (ev.ok) SFX.poca(ev.th, panOf(ev.poca.x)); else SFX.fail(); }
+  if (anim.sfx && !anim.done) { const ev = anim.ev; if (ev.poca) SFX.poca(ev.th, panOf(ev.poca.x)); else if (!ev.ok) SFX.fail(); }
   if (anim.fib) anim.fib.geometry.instanceCount = Infinity; if (anim.hits) anim.hits.geometry.setDrawRange(0, Infinity);
   if (anim.reco) anim.reco.visible = true; anim.done = true; }
 function stepAnim(now) {
@@ -1529,7 +1681,7 @@ function updateLabels() {
 }
 function setPocaLabel(ev) {
   if (!pocaLbl) return;
-  if (ev.ok) { pocaLbl.hidden = false; pocaLbl.textContent = `PoCA · θ ${nf(ev.th, 1)} mrad`; pocaLbl._p = V3(ev.poca.x, ev.poca.y, ev.poca.z + 26); } else pocaLbl.hidden = true;
+  if (ev.poca) { pocaLbl.hidden = false; pocaLbl.textContent = `PoCA · θ ${nf(ev.th, 1)} mrad`; pocaLbl._p = V3(ev.poca.x, ev.poca.y, ev.poca.z + 26); } else pocaLbl.hidden = true;
 }
 let hlBox = null, hlT0 = 0;
 function selectPart(n, fly = true) {
@@ -1778,6 +1930,7 @@ function syncActivity() {
 }
 function setPlaying(value) {
   playing = value;
+  if (playing && !$('renderer-status').hidden) $('renderer-status').textContent = 'Portable view active after a WebGL interruption.';
   scheduleFrame();
   $('play').classList.toggle('on', playing);
   $('play').firstChild.textContent = playing ? 'Pause' : 'Play';
@@ -1785,10 +1938,58 @@ function setPlaying(value) {
   $('run-status').textContent = burst ? 'Batch running' : playing ? 'Simulation running' : 'Playback paused';
   $('run-status').classList.toggle('paused', !playing && !burst);
 }
+// Requested defect positions can fall beyond the slab or between bars.
+// Compare the dimensions actually used by transport and the field drawing.
+function effectiveDefects(parameters) {
+  if (!parameters.voidOn && !parameters.corrOn) return {};
+  const geometry = SIM.build(parameters);
+  const v = geometry.void;
+  const c = geometry.corr;
+  return {
+    ...(v && {voidX:v.cx,voidY:v.cy,voidZ:v.cz,voidS:2*v.h}),
+    ...(c && {corrX:c.corr.c,corrY:c.a,corrLen:2*c.corr.h})
+  };
+}
 // Capture the last visible event synchronously when the same-origin workspace
 // switches to the survey, even if its normal postMessage is still queued.
 if (primary && window.frameElement) {
   window.frameElement.readSurveyPending = () => changedSetup;
+  window.frameElement.readSurveyChanges = () => {
+    if (!changedSetup) return [];
+    const before = JSON.parse(appliedPhysical);
+    const applied = effectiveDefects(before);
+    const edited = effectiveDefects(P);
+    const changes = [];
+    for (const group of ['det', 'obj', 'img']) {
+      let section = '';
+      for (const spec of SCHEMA[group]) {
+        if (spec.g) section = spec.g;
+        const key = spec.k;
+        if (!Object.hasOwn(before, key)) continue;
+        const oldValue = applied[key] ?? before[key];
+        const newValue = edited[key] ?? P[key];
+        if (before[key] === P[key] && oldValue === newValue) continue;
+        const describe = value => {
+          if (spec.tog) return value ? 'On' : 'Off';
+          if (spec.opts) return fmtVal(spec, value);
+          return String(value);
+        };
+        changes.push({
+          key, group, section, label:spec.l, unit:spec.u || '',
+          before:describe(oldValue), after:describe(newValue),
+          requested:P[key] === newValue ? null : P[key]
+        });
+      }
+    }
+    return changes;
+  };
+  window.frameElement.focusSurveySetting = ({group,key}) => {
+    document.querySelector('.tune').open = true;
+    $('tab-' + group).click();
+    const control = $('n_' + key) || $('p_' + key);
+    control?.focus({preventScroll:true});
+    control?.scrollIntoView({block:'center'});
+  };
   window.frameElement.readSurveySelection = () =>
     !geometryPending && !changedSetup && lastProjection?.physical === appliedPhysical ? lastProjection.event : null;
 }
@@ -1843,7 +2044,7 @@ function setBatch(next, status = '', progress = '') {
   burst = next;
   const button = $('burst');
   button.textContent = next ? 'Stop and keep tracks' : 'Accumulate ' + nf(P.burst) + ' tracks';
-  button.title = next ? 'Stop and keep tracks (B)' : 'Accumulate accepted tracks (B)';
+  button.title = (next ? 'Stop and keep tracks' : 'Accumulate accepted tracks') + ' (B with detector focused)';
   $('burst-progress').textContent = progress;
   $('burst-status').textContent = status;
   setPlaying(playing);
@@ -1949,9 +2150,21 @@ $('explode').oninput = () => { explodeV = $('explode').value / 100; applyExplode
 $('sh_vox').onchange = () => { applyVis(); vox3dDirty = true; };
 $('sh_truth').onchange = () => { IMG.dirty = true; };
 $('zSl').oninput = $('ySl').oninput = () => { IMG.dirty = true; };
-// The portable canvas is created during boot. Bind only the selected renderer.
-document.addEventListener('DOMContentLoaded', () => {
+$('shortcuts').onclick = () => {
+  const panel = $('playback-keys');
+  panel.hidden = !panel.hidden;
+  $('shortcuts').setAttribute('aria-expanded', String(!panel.hidden));
+};
+$('focus-detector').onclick = () => {
+  const canvas = $('portable-stage').querySelector('canvas') || $('stage');
+  canvas.focus();
+};
+document.addEventListener('DOMContentLoaded', bindShortcuts, {once:true});
+let shortcutCanvas;
+function bindShortcuts() {
   const canvas = document.querySelector('#portable-stage canvas') || $('stage');
+  if (canvas === shortcutCanvas) return;
+  shortcutCanvas = canvas;
   const commands = new Map([
     [' ', $('play')], ['n', $('step')], ['b', $('burst')], ['r', $('reset')], ['m', $('sound')]
   ]);
@@ -1973,11 +2186,12 @@ document.addEventListener('DOMContentLoaded', () => {
     control.click();
     scheduleFrame();
   });
-}, {once:true});
+}
 
 function loop(now) {
   frame = 0;
-  if (!canRun()) return;
+  // Loss can be observed one animation frame before the browser sends its event.
+  if (!canRun() || (ready3d && renderer.getContext().isContextLost())) return;
   if (primary && (!lastShown || pendingSeek)) nextEvent(false);
   else if (playing && now - lastEv > Math.max(rateMs, burst ? 700 : 0)) { lastEv = now; nextEvent(true); }
   advanceSimulation();

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SIM } from '../planner/instrument-core.js';
 import { defaultPlan } from '../planner/model.js';
-import { inspectInstrument, nextInstrumentEvent } from '../planner/instrument-events.js';
+import { inspectInstrument, nextInstrumentEvent, captureFit, replayFit } from '../planner/instrument-events.js';
 
 const inspect = plan => inspectInstrument(plan, 'upper-arm', 'lower-arm');
 const shift = (p, origin) => p.map((v,i) => v + origin[i]);
@@ -113,4 +113,17 @@ test('a diagnostic replay preserves subsequent exposure samples even when interr
   assert.deepEqual(sample(),third);
   SIM.seed(58);
   assert.deepEqual(recorded,sample());
+});
+
+test('parallel tracks retain their angle but cannot seed a region or validate a legacy midplane point', () => {
+  const inspection = inspect(defaultPlan());
+  const event = nextInstrumentEvent(inspection, 1726);
+  assert.ok(event.reconstructed);
+  assert.equal(event.poca, null);
+  assert.equal(event.fits.length, 2);
+  assert.ok(event.thetaMrad < 0.001);
+  assert.throws(() => captureFit(event), /unique PoCA/);
+  const legacy = {seed:1726, tries:1, thetaMrad:0, poca:[-197.686,-223.421,0],
+    origin:inspection.origin, parameters:inspection.parameters};
+  assert.throws(() => replayFit(inspection, legacy), /parallel/);
 });

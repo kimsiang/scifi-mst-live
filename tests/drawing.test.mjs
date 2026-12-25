@@ -101,6 +101,53 @@ test('crowded labels defer to the full schedule without reducing print type', ()
   assert.ok(sheet.frames.plan.x + sheet.frames.plan.w < sheet.frames.section.x);
 });
 
+test('all 24 region names can be matched to plan references on A3 and A4', () => {
+  const plan = reviewedPlan();
+  plan.zones = Array.from({length:24}, (_,i) => ({
+    ...plan.zones[0], id:'region-'+i, name:'ROI-'+String(i).padStart(2,'0'),
+    x:i%6*60-150, y:Math.floor(i/6)*60-90, z:0, w:50, d:50, h:50
+  }));
+  for(const paper of ['A3','A4']){
+    plan.drawing.paper = paper;
+    const sheet = drawSheet(plan);
+    assert.equal(sheet.pages.length,2);
+    const refs = labels(sheet.pages[0]);
+    const rows = nodes(sheet.pages[1]).filter(node=>node.attrs['data-zone-id']);
+    assert.equal(rows.length,24);
+    plan.zones.forEach((zone,i)=>{
+      const ref='Z'+(i+1);
+      assert.ok(refs.includes(ref));
+      assert.equal(rows[i].attrs['data-zone-id'],zone.id);
+      assert.deepEqual(labels(rows[i]),[ref,zone.name,'ROI',String(zone.x),String(zone.y),'0']);
+    });
+    assert.ok(labels(sheet.pages[1]).includes('REVIEWED'));
+  }
+});
+
+test('coincident zones and wrapped names remain complete after the dimension appendix', () => {
+  const plan = reviewedPlan();
+  plan.drawing.paper = 'A4';
+  plan.measurements = Array.from({length:5},(_,i)=>({...plan.measurements[0], id:'distance-'+i}));
+  plan.zones = Array.from({length:24}, (_,i)=>({
+    ...plan.zones[0], id:'target-'+i, name:'測定'.repeat(49)+String(i).padStart(2,'0')
+  }));
+  const {pages}=drawSheet(plan);
+  assert.ok(labels(pages[1]).includes('Dimension schedule'));
+  const rows=pages.slice(2).flatMap(nodes).filter(node=>node.attrs['data-zone-id']);
+  assert.equal(rows.length,24);
+  const view=nodes(pages[0]).find(node=>node.attrs['clip-path']==='url(#drawing-clip-0)');
+  const refs=labels(view);
+  plan.zones.forEach((zone,i)=>{
+    assert.ok(refs.includes('Z'+(i+1)));
+    const parts=nodes(rows[i]).filter(n=>n.tag==='text' && +n.attrs.x===22);
+    assert.equal(parts.map(n=>n.textContent).join(''),zone.name);
+    assert.ok(parts.every(n=>+n.attrs.y<197 && +n.attrs['font-size']>=3.2));
+  });
+  pages.forEach((page,i)=>{
+    assert.ok(labels(page).includes('SciFi Muography · Sheet '+(i+1)+' of '+pages.length));
+  });
+});
+
 test('clipping is marked on the sheet and auto fit resolves only the affected view', () => {
   const plan = reviewedPlan();
   plan.drawing.planScale = 1;

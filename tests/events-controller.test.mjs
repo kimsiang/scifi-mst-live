@@ -25,7 +25,7 @@ class Element extends EventTarget {
     for (const child of this.children) { const found = child.find(predicate); if (found) return found; }
   }
 }
-function fixture(t) {
+function fixture(t, actions = {}) {
   const document = new Element(), media = new EventTarget(), window = new EventTarget();
   document.createElement = () => new Element();
   window.matchMedia = () => media;
@@ -33,7 +33,7 @@ function fixture(t) {
   t.after(() => {delete globalThis.window; delete globalThis.document;});
   const host = new Element(), dock = new Element();
   const frames = [];
-  const events = createEvents(host,{transportHost:dock,onFrame:e => frames.push(e)});
+  const events = createEvents(host,{transportHost:dock,onFrame:e => frames.push(e),...actions});
   const update = p => events.update(p,[{upperId:p.panels[0].id,lowerId:p.panels[1].id}]);
   const press = (element,label) => element.find(n => n.textContent === label).dispatchEvent(new Event('click'));
   return {host,dock,media,events,update,press,frame:()=>frames.at(-1)};
@@ -192,6 +192,33 @@ test('native misses and fitted tracks are replayed and deduplicated by seed and 
   press(host,'Next');
   assert.deepEqual(frame(), {...fitted,source:'instrument'});
   assert.equal(number.textContent,'U/L · S20261001 · T' + fitted.tries);
+});
+
+test('a survey handoff preserves the selected fit and labels both translated coordinate frames', t => {
+  let marked;
+  const {events,host,update,press} = fixture(t, {
+    onMarkROI(event,pair) { marked = {event,pair}; },
+    existingROI(event) { return marked && marked.event === event; }
+  });
+  const plan = defaultPlan();
+  for (const item of [...plan.parts,...plan.panels]) {
+    item.x += 375; item.y -= 90; item.z += 45;
+  }
+  update(validatePlan(plan));
+  const {pair,inspection} = events.describeInstrument();
+  const parallel = nextInstrumentEvent(inspection,1726);
+  events.adoptInstrumentEvent(parallel,pair);
+  assert.equal(events.describeInstrument().roiAction,'');
+  const fit = nextInstrumentEvent(inspection,20261001);
+  events.adoptInstrumentEvent(fit,pair);
+  assert.equal(events.describeInstrument().roiAction,'Mark ROI in survey');
+  events.setActive(true);
+  const value = name => host.find(node => node.children[0]?.textContent === name).children[1].textContent;
+  assert.equal(value('Survey PoCA (x, y, z)'),'366.454, -12.645, 65.785 mm');
+  assert.equal(value('Slab-local PoCA (x, y, z)'),'-8.546, 77.355, 20.785 mm');
+  press(host,'Add ROI at PoCA');
+  assert.deepEqual(marked,{event:{...fit,source:'instrument'},pair});
+  assert.equal(events.describeInstrument().roiAction,'View ROI in survey');
 });
 
 test('the visible event key and its accessible details follow the actual detector IDs', t => {

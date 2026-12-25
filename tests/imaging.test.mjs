@@ -31,7 +31,7 @@ function fixture(tracks = 0) {
   const scope = {
     fixture:{P, G, ST, Math, performance:{now:()=> now += 2}},
     KIND:{vox:'img', thMin:'img', pitch:'geo', fibD:'geo'},
-    $:id => fields[id] ??= {previousElementSibling:{firstChild:{}}},
+    $:id => fields[id] ??= {},
     nf:(value, decimals=0) => value.toFixed(decimals),
     ptsRebuild(){}, scheduleFrame(){}, reportSetupChange(){}, acceptSlabChange:()=>true,
     geoTimer:0, geometryPending:false, vox3dDirty:false,
@@ -88,6 +88,7 @@ test('largest supported geometry previews its over-budget grid and applies the s
   assert.equal(IMG.v, 7);
   assert.equal(P.vox, 7);
   assert.equal(fields.p_vox.value, 7);
+  assert.equal(fields.n_vox.value, 7);
   assert.ok(IMG.buffer.byteLength <= 64 * 1024 ** 2);
   assert.ok(gridSize(G.imgR, 6).bytes > 64 * 1024 ** 2);
 });
@@ -102,21 +103,76 @@ test('an allocation failure leaves the last reconstruction and its applied size 
   assert.equal(IMG.n, 3);
   assert.equal(P.vox, 20);
   assert.equal(fields.p_vox.value, 20);
+  assert.equal(fields.n_vox.value, 20);
   assert.match(fields['grid-status'].textContent, /Insufficient memory/);
 });
 
-test('fibre pitch thumb, minimum and output all follow the clamped model value', () => {
+test('fibre pitch slider and numeric field follow the clamped value and dynamic minimum', () => {
   const {setParam, P, fields} = fixture();
   setParam('pitch', 0.25, true);
   assert.equal(P.pitch, 1);
   assert.equal(fields.p_pitch.value, 1);
-  assert.equal(fields.p_pitch.previousElementSibling.firstChild.textContent, '1.00');
+  assert.equal(fields.n_pitch.value, 1);
   setParam('fibD', 1.75, true);
   assert.equal(P.pitch, 1.75);
   assert.equal(fields.p_pitch.min, 1.75);
   assert.equal(fields.p_pitch.value, 1.75);
-  assert.equal(fields.p_pitch.previousElementSibling.firstChild.textContent, '1.75');
+  assert.equal(fields.n_pitch.min, 1.75);
+  assert.equal(fields.n_pitch.value, 1.75);
   setParam('fibD', 0.5, true);
   assert.equal(fields.p_pitch.min, 0.5);
+  assert.equal(fields.n_pitch.min, 0.5);
+  assert.equal(fields.n_pitch.value, 1.75);
   assert.equal(P.pitch, 1.75);
+});
+
+test('direction-only fits contribute to tracking and stay out of the voxel and point buffers', () => {
+  const G = SIM.build(DEF);
+  const tracker = runInNewContext(
+    section('const CAP =', '/* ---------------- scattering-density image') +
+      '\n({S, ST, account, resetStats})',
+    {P:DEF, G, IMG:{dirty:false}, clamp:(x,lo,hi)=>Math.max(lo,Math.min(hi,x))}
+  );
+  tracker.account(SIM.withSeed(1726, () => SIM.simulate(G, false)));
+  assert.equal(tracker.S.acc, 1);
+  assert.equal(tracker.S.directionOnly, 1);
+  assert.equal(tracker.ST.n, 0);
+  tracker.resetStats();
+  assert.equal(tracker.S.directionOnly, 0);
+});
+
+test('the slice lookup table and legend align at all six calibrated colour stops', () => {
+  const ramp = {style:{}};
+  const cm = runInNewContext(section('const COLOUR_STOPS =', 'function drawSlice(') + '\ncm', {
+    $:id => id === 'slice-scale' && ramp,
+    clamp:(value, min, max) => Math.max(min, Math.min(value, max))
+  });
+  const reference = [
+    [0, [6, 20, 42]], [22, [11, 46, 138]], [45, [34, 81, 255]],
+    [68, [0, 169, 244]], [86, [230, 240, 250]], [100, [255, 181, 71]]
+  ];
+  for (const [percent, rgb] of reference) {
+    assert.deepEqual(Array.from(cm(percent / 100)), rgb);
+    assert.ok(ramp.style.backgroundImage.includes(`rgb(${rgb.join(', ')}) ${percent}%`));
+  }
+});
+
+test('plan and section ranges report the selected estimator units and log scale', () => {
+  const P = {...DEF};
+  const fields = {imgp:{classList:{contains:()=>false}}, cLo:{}, cHi:{}, imgTag:{}};
+  const drawImages = runInNewContext(section('function drawImages()', '/* ---------------- UI: tuning drawer') +
+    '\ndrawImages', {
+    P, S:{directionOnly:0}, IMG:{n:2, nx:20, ny:20, nz:10}, rebinTimer:null,
+    $:id => fields[id], nf:String, drawSlice(){},
+    sliceScores:mode => mode, sliceRange:mode => mode === 'xy' ? '1–7' : '3–9'
+  });
+  for (const [est, unit] of [['mean', 'mrad²'], ['count', 'PoCA/voxel'], ['path', 'mrad²/cm']]) {
+    P.est = est;
+    for (const logScale of [0, 1]) {
+      P.logScale = logScale;
+      drawImages();
+      assert.equal(fields.cLo.textContent, P.logScale ? 'Log colour scale' : 'Colour scale');
+      assert.equal(fields.cHi.textContent, `Plan 1–7 ${unit} · Section 3–9 ${unit}`);
+    }
+  }
 });

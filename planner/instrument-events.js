@@ -80,16 +80,18 @@ export function projectEvent(raw, geometry, origin, seed, tries) {
     const [fx, fy] = raw.fit[arm];
     return world(fx.a + fx.b * z, fy.a + fy.b * z, z);
   }
-  const zJoin = Math.max(geometry.zBot, Math.min(geometry.zGen, raw.poca.z));
-  event.fits = [[fitted(0, geometry.zGen), fitted(0, zJoin)], [fitted(1, zJoin), fitted(1, geometry.zBot)]];
-  event.poca = world(raw.poca.x, raw.poca.y, raw.poca.z);
+  const {zGen, zBot} = geometry;
+  const join = raw.poca && Math.max(zBot, Math.min(zGen, raw.poca.z));
+  event.fits = [[fitted(0, zGen), fitted(0, join ?? zBot)], [fitted(1, join ?? zGen), fitted(1, zBot)]];
+  if (raw.poca) event.poca = world(raw.poca.x, raw.poca.y, raw.poca.z);
   event.thetaMrad = raw.th;
   event.reconstructed = true;
-  event.status = 'Reconstructed SciFi track';
+  event.status = raw.poca ? 'Reconstructed SciFi track' : 'Parallel tracks · No unique PoCA';
   return event;
 }
 
 export function captureFit(event, pair, inspection, setupIssue) {
+  if (!event.poca) throw Error('Select a track with a unique PoCA to mark a region.');
   return {
     source:event.source, upperId:pair.upperId, lowerId:pair.lowerId, seed:event.seed, tries:event.tries,
     poca:event.poca, thetaMrad:event.thetaMrad, setupIssue, origin:inspection.origin,
@@ -97,15 +99,22 @@ export function captureFit(event, pair, inspection, setupIssue) {
   };
 }
 
+export function matchesFitSetup(inspection, fit) {
+  return inspection?.supported && fit.origin.every((value,i) => near(value,inspection.origin[i])) &&
+    Object.entries(fit.parameters).every(([key,value]) => inspection.parameters[key] === value);
+}
+
 // Replay against the applied instrument, without replacing survey geometry.
 // A later revision can still match after an ROI move or an exposure edit.
 export function replayFit(inspection, fit) {
   if (!inspection.supported) throw Error(inspection.reason);
-  if (!fit.origin.every((value,i) => near(value,inspection.origin[i])) ||
-      !Object.entries(fit.parameters).every(([key,value]) => inspection.parameters[key] === value)) {
+  if (!matchesFitSetup(inspection,fit)) {
     throw Error('The instrument setup has changed. Open the source revision to replay this fit.');
   }
   const event = SIM.withSeed(fit.seed, () => nextInstrumentEvent(inspection,fit.seed));
+  if (event.reconstructed && !event.poca) {
+    throw Error('This saved fit is parallel. Its depth cannot be reproduced. Review the region manually.');
+  }
   if (!event.reconstructed || event.tries !== fit.tries || !near(event.thetaMrad,fit.thetaMrad) ||
       !event.poca.every((value,i) => near(value,fit.poca[i]))) {
     throw Error('This simulation could not reproduce the saved trial, angle and PoCA.');
