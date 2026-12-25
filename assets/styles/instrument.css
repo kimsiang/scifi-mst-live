@@ -106,6 +106,14 @@ select { appearance: none; background: var(--surface) url("data:image/svg+xml,%3
 .log-section { border-top: 0; margin-top: .15rem; }
 .log-section > summary, .control-detail > summary { color: var(--heading); font-size: .875rem; }
 .log { font: .78rem/1.6 var(--mono); color: var(--mute); margin-top: .4rem; }
+.log button {
+  display: block; width: 100%; padding: .55rem; min-height: 44px; text-align: left;
+  background: var(--surface); color: var(--blue); border: 0; border-top: 1px solid var(--line);
+  font: inherit; font-size: .85rem; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer;
+}
+.log button:hover { background: var(--raised); }
+.log button[aria-pressed=true] { background: var(--selected); color: var(--ink); box-shadow: inset 3px 0 var(--teal); }
+#angle-feedback { color: var(--amber); background: var(--warning-bg); padding: .55rem .7rem; }
 .log .no { color: var(--amber); }
 .row, .seg, .imgtools { display: flex; flex-wrap: wrap; align-items: center; gap: .38rem .6rem; }
 .lab, .vol, .chk { font-size: .875rem; color: var(--mute); }

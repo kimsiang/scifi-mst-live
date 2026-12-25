@@ -1,5 +1,6 @@
 import { importMeshes, makeId, LIMITS } from './model.js';
 import { clearanceEnvelope, placeNewPanel } from './clearance.js';
+import { displayEventId } from './event-id.js';
 
 const GROUPS = [
   ['panels', 'Detectors'], ['zones', 'ROI and exclusions'],
@@ -72,7 +73,7 @@ export function focusInView(control) {
   control.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
-export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
+export function createEditor(host, { onChange, onSelect, onPick, onMessage, onReplay }) {
   let plan, selection, formKey, listKey, bindings = [], importPending = false;
   const objectButtons = new Map();
   let lastListSelection = null;
@@ -319,6 +320,39 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
     }
   }
 
+  function sourceFit() {
+    const panel = el('div','edi-source');
+    const id = el('output');
+    id.setAttribute('aria-live','off');
+    const revision = el('span');
+    const point = el('span');
+    const shift = el('span');
+    const warning = el('span','edi-replay-warning');
+    warning.setAttribute('role','alert');
+    const replay = button('Replay source event', () => {
+      try {
+        onReplay(locate()[1].provenance);
+      } catch (error) {
+        warning.textContent = error.message;
+        warning.scrollIntoView({block:'nearest'});
+      }
+    });
+    panel.append(el('strong','','Source fit'), id, revision, point, shift, replay, warning);
+    form.append(panel);
+    bindings.push(item => {
+      const fit = item.provenance;
+      const issue = fit.setupIssue;
+      displayEventId(id,fit,fit);
+      revision.textContent = 'Setup R' + issue.revision + ' · ' + issue.revisionId.slice(0,8);
+      if (issue.id !== plan.issue.id) revision.textContent += ' · Survey ' + issue.id;
+      const original = fit.poca.map(v => +v.toFixed(3));
+      point.textContent = 'PoCA (' + original.join(', ') + ')\u00a0mm · ' + +fit.thetaMrad.toFixed(2) + '\u00a0mrad';
+      const offset = Math.hypot(...AXES.map((axis,i) => item[axis] - original[i]));
+      shift.textContent = 'Centre offset ' + +offset.toFixed(3) + ' mm';
+      warning.textContent = '';
+    });
+  }
+
   function inspector(group, obj) {
     const [glyph, label] = typeOf(group, obj);
     const heading = el('div', `edi-selection edi-${glyph}`);
@@ -381,6 +415,8 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
       form.append(value, button('Pick a new dimension', event => startPick('measure', event.currentTarget), 'measurements'));
     } else {
       line('Centre position (mm)', AXES.map(axis => prop(axis, axis.toUpperCase(), { number: true, fullLabel: `Centre ${axis.toUpperCase()} (mm)` })));
+      if (obj.provenance) sourceFit();
+      else if (obj.kind === 'roi') form.append(el('p','edi-hint','No source event recorded.'));
       const thickness = group === 'panels' ? 't' : 'h';
       line(obj.vertices ? 'Mesh bounds (mm)' : group === 'panels' ? 'Panel dimensions (mm)' : 'Dimensions (mm)',
         [['w', 'Width'], ['d', 'Depth'], [thickness, group === 'panels' ? 'Thickness' : 'Height']].map(([key, label]) =>
@@ -440,7 +476,7 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage }) {
     } else {
       position.textContent = AXES.map(axis => `${axis.toUpperCase()} ${+selected[axis].toFixed(3)}`).join('   ') + ' mm';
     }
-    const key = selected ? `${group}:${selected.id}:${typeOf(group, selected)[0]}:${!!selected.panelIds}` : '';
+    const key = selected ? `${group}:${selected.id}:${typeOf(group, selected)[0]}:${!!selected.panelIds}:${!!selected.provenance}` : '';
     if (key !== formKey) {
       formKey = key; bindings = []; form.replaceChildren();
       if (selected) inspector(group, selected);

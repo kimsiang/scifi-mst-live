@@ -1,6 +1,6 @@
 import { crossedRegions, sampleGeometricEvent } from './event-geometry.js';
 import { displayEventId, FIRST_SEED, SEED_STEP } from './event-id.js';
-import { inspectInstrument, nextInstrumentEvent } from './instrument-events.js';
+import { inspectInstrument, nextInstrumentEvent, replayFit } from './instrument-events.js';
 import { insidePanel, panelGeometry } from './physics.js';
 import { LIMITS } from './model.js';
 
@@ -50,7 +50,7 @@ function midplane(path, panel) {
 
 // Classification boxes, labels and exposure duration do not change the sampled ray.
 // Compare transport geometry once per immutable plan edit, including local mesh topology.
-const panelFields = ['id', 'role', 'x', 'y', 'z', 'w', 'd', 't', 'yaw'];
+const panelFields = ['id', 'role', 'x', 'y', 'z', 'w', 'd', 't', 'yaw', 'stackSpan'];
 const partFields = ['x', 'y', 'z', 'w', 'd', 'h'];
 function sameRows(a, b) {
   return a === b || Boolean(a && b && a.length === b.length && a.every((row, i) =>
@@ -177,13 +177,13 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     if (history.length > MEMORY) history.shift();
     cursor = history.length - 1;
   }
-  function unavailable() {
-    if (!plan || !selected) return 'Add an upper detector above a lower detector to view events.';
+  function unavailable(pair = selected) {
+    if (!plan || !pair) return 'Add an upper detector above a lower detector to view events.';
     const { intensity, efficiency, transmission } = plan.settings;
     if (intensity === 0) return 'Muon intensity is zero. Increase it in Exposure to sample events.';
     if (efficiency === 0) return 'Panel efficiency is zero. Increase it in Exposure to sample events.';
     if (transmission === 0) return 'Site transmission is zero. Increase it in Exposure to sample events.';
-    if (selected.hz === 0) return 'This detector pair has zero estimated rate. Adjust its geometry in Layout.';
+    if (pair.hz === 0) return 'This detector pair has zero estimated rate. Adjust its geometry in Layout.';
     return '';
   }
   function emitFrame() {
@@ -361,10 +361,21 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
       if (keyOf(pair) !== keyOf(selected)) selectPair(pair);
     }
   }
+  function replay(fit) {
+    const pair = pairs.find(item => keyOf(item) === keyOf(fit));
+    if (!pair) throw Error('The original detector pair is missing. Open the source revision to replay this fit.');
+    const blocked = unavailable(pair);
+    if (blocked) throw Error(blocked);
+    const setup = inspectInstrument(plan, pair.upperId, pair.lowerId);
+    const event = replayFit(setup,fit);
+    pause();
+    preparePair(pair.upperId,pair.lowerId);
+    if (!adoptInstrumentEvent(event,pair)) throw Error('The source event is unavailable for this layout.');
+  }
   function reset() {
     pendingPair = null; sources.value = 'auto';
     selectPair(pairs[0]);
   }
-  return { update, setActive, preparePair, reset, describeInstrument, adoptInstrumentEvent,
+  return { update, setActive, preparePair, reset, describeInstrument, adoptInstrumentEvent, replay,
     get currentPair() { return selection(); } };
 }

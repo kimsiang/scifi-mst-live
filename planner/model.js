@@ -5,7 +5,7 @@ import { physicalParameters } from './instrument-parameters.js';
 // mesh vertex is relative to the part's bounding-box centre.
 export const LIMITS = Object.freeze({
   panels: 12, parts: 128, zones: 24, measurements: 64,
-  triangles: 12_000, coordinate: 10_000_000, text: 100,
+  triangles: 12_000, coordinate: 10_000_000, text: 100, eventTrials: 400,
   fileBytes: 8 * 1024 * 1024, batchBytes: 16 * 1024 * 1024
 });
 
@@ -138,6 +138,28 @@ export function linkedStackSpan(panel, plan) {
   return setup ? (setup.nsl - 1) * setup.lever : undefined;
 }
 
+function validItemId(id) {
+  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/.test(id) &&
+    !['__proto__', 'constructor', 'prototype'].includes(id);
+}
+
+// A fitted point is historical evidence. Retain it when the operator moves
+// the zone, copies the survey, or removes one of the original detectors.
+function fitProvenance(value) {
+  const fit = record(value, 'ROI source fit');
+  const {upperId, lowerId, seed, tries} = fit;
+  if (!validItemId(upperId) || !validItemId(lowerId) || upperId === lowerId) fail('Invalid source detector pair.');
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) fail('Invalid source event seed.');
+  if (!Number.isInteger(tries) || tries < 1 || tries > LIMITS.eventTrials) fail('Invalid source event trial.');
+  const setupIssue = validateIssue(fit.setupIssue);
+  if (!setupIssue.revisionId) fail('A source fit needs its original revision ID.');
+  return {
+    source:oneOf(fit.source, ['instrument'], 'Source model'), upperId, lowerId, seed, tries,
+    poca:point(fit.poca, 3, 'Original PoCA'), thetaMrad:number(fit.thetaMrad, 'Fitted angle', 0, Math.PI * 1000),
+    setupIssue, origin:point(fit.origin, 3, 'Source instrument origin'), parameters:physicalParameters(fit.parameters)
+  };
+}
+
 export function validatePlan(raw) {
   record(raw, 'Plan');
   if (raw.version !== 1) fail('Unsupported plan version. Open a version 1 SciFi field plan.');
@@ -145,8 +167,7 @@ export function validatePlan(raw) {
   function identity(item) {
     record(item, 'Plan item');
     const id = item.id;
-    if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/.test(id) ||
-        ['__proto__', 'constructor', 'prototype'].includes(id) || ids.has(id)) fail('Plan items need unique, valid IDs.');
+    if (!validItemId(id) || ids.has(id)) fail('Plan items need unique, valid IDs.');
     ids.add(id);
     return { id, name: text(item.name, 'Item name') };
   }
@@ -188,7 +209,8 @@ export function validatePlan(raw) {
     return part;
   });
   const zones = list(raw.zones, LIMITS.zones, 'Zones').map(z => ({
-    ...box(z), kind: oneOf(z.kind, ['roi', 'exclusion'], 'Zone type')
+    ...box(z), kind: oneOf(z.kind, ['roi', 'exclusion'], 'Zone type'),
+    ...('provenance' in z ? {provenance:fitProvenance(z.provenance)} : {})
   }));
   const measurements = [];
   for (const m of list(raw.measurements, LIMITS.measurements, 'Measurements')) {

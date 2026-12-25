@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createEvents } from '../planner/events.js';
 import { defaultPlan, validatePlan } from '../planner/model.js';
-import { nextInstrumentEvent } from '../planner/instrument-events.js';
+import { captureFit, nextInstrumentEvent } from '../planner/instrument-events.js';
+import { issueFor } from '../planner/storage.js';
 
 // Only the DOM operations the controller uses. Event generation and plan validation
 // use the production modules; no timer, WebGL context or site deployment is required.
@@ -81,6 +82,48 @@ test('phone transport moves the same controls below the viewport and returns the
   assert.equal(host.find(n=>n.textContent==='Next'),next);
   assert.equal(dock.children.length,0);
   assert.equal(host.find(n=>n.className==='evt-number').textContent,id);
+});
+
+test('a moved region replays its source fit across a handover and rejects changed transport', t => {
+  const {events,update,host,press,frame} = fixture(t);
+  const plan = {...defaultPlan(), issue:issueFor()};
+  update(plan);
+  events.setActive(true);
+  press(host,'Next');
+  const event = frame();
+  const {pair,inspection} = events.describeInstrument();
+  const provenance = captureFit(event,pair,inspection,plan.issue);
+  const [x,y,z] = event.poca;
+  const region = {...plan.zones[0],x:x+5,y,z,provenance};
+  const moved = {...plan,issue:issueFor(plan.issue),zones:[region]};
+  const imported = validatePlan(JSON.parse(JSON.stringify(moved)));
+  const fit = imported.zones[0].provenance;
+  assert.equal(fit.setupIssue.revisionId,plan.issue.revisionId);
+  assert.deepEqual(fit.poca,event.poca);
+  assert.equal(imported.zones[0].x,fit.poca[0]+5);
+  events.setActive(false);
+  events.reset();
+  update(imported);
+  events.replay(fit);
+  events.setActive(true);
+  assert.deepEqual(frame(),event);
+  assert.equal(host.find(n=>n.className==='evt-play').textContent,'Play');
+  const replayed = frame();
+  assert.throws(() => events.replay({...fit,tries:1}),/reproduce/);
+  assert.throws(() => events.replay({...fit,thetaMrad:0}),/reproduce/);
+  assert.equal(frame(),replayed);
+  const changed = structuredClone(imported);
+  changed.instrument.parameters.thr += 1;
+  update(changed);
+  assert.throws(() => events.replay(fit),/setup has changed/);
+  changed.panels.pop();
+  const archived = validatePlan(changed);
+  assert.deepEqual(archived.zones[0].provenance,fit);
+  events.update(archived,[]);
+  assert.throws(() => events.replay(fit),/pair is missing/);
+  for (const patch of [{seed:-1},{tries:401},{poca:[1,2]},{upperId:fit.lowerId},{source:'geometry'}]) {
+    assert.throws(() => validatePlan({...moved,zones:[{...region,provenance:{...fit,...patch}}]}));
+  }
 });
 
 test('cold instrument inspection is independent of overlay source and does not sample', t => {

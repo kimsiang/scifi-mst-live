@@ -86,6 +86,7 @@ The tests cover registered CAD assemblies, finite-area numerical reference calcu
 
 - **v2.7.1** — Field review checks detector visibility, pending north and exposure edits, stack spans and clearance against structures. Overlapping mesh bounds require a clearance check and keep the drawing in draft. Revisions carry a unique key and parent reference. Compare the full keys when two teams edit separate copies of the same survey.
 - **v2.7.2** — Adaptive pair integration resolves reflected and offset layouts. If numerical agreement exceeds the 1% error budget, the forecast flags the unresolved result.
+- **v2.7.3** — Next pauses both displays. Replay a recent trace without adding it to the run. The imaging controls reject reversed angular limits. You can stop accumulation while keeping stored tracks. Regions placed at a fitted PoCA retain the original event and coordinates through edits and portable handover.
 
 ### Browser acceptance
 

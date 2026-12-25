@@ -72,6 +72,16 @@
 .edi-actions .edi-btn { min-height: 32px; border: 0; padding: 4px 6px; }
 .edi-delete { color: var(--danger); }
 .edi-hint { margin: 0; color: var(--edi-muted); font-size: .875rem; line-height: 1.45; }
+.edi-source {
+  display: grid; gap: 3px; padding: 8px 11px; min-width: 0;
+  background: var(--subtle); border-left: 3px solid var(--teal);
+  color: var(--slate); font-size: .875rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.edi-source strong { color: var(--heading); }
+.edi-source output { font-weight: 650; color: var(--teal-strong); }
+.edi-source .edi-btn { margin-top: 5px; justify-self: start; }
+.edi-replay-warning { color: var(--danger); }
+.edi-replay-warning:empty { display: none; }
 .edi-distance { font-variant-numeric: tabular-nums; color: var(--dimension); font-size: .95rem; font-weight: 650; }
 #scene-page #scene canvas:focus-visible { outline-offset: -3px; }
 #scene-page #pick-instruction { flex-wrap: wrap; }

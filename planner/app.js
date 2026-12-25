@@ -7,6 +7,7 @@ import { createEditor, focusInView } from './editor.js';
 import { createDrawing, drawSheet, reviewContent } from './drawing.js';
 import { createExposure } from './exposure.js';
 import { createEvents } from './events.js';
+import { captureFit } from './instrument-events.js';
 import { createLiveDisplay } from './live-display.js';
 
 const get = id => document.getElementById(id);
@@ -313,7 +314,17 @@ function picked({x,y,z}) {
   }
 }
 const scene = createScene(get('scene'),{onSelect:select,onMove:move,onPick:picked});
-const editor = createEditor(get('editor'),{onChange:apply,onSelect:select,onPick:pick,onMessage:text=>message(text)});
+const editor = createEditor(get('editor'),{
+  onChange:apply, onSelect:select, onPick:pick, onMessage:text=>message(text),
+  onReplay(fit) {
+    if (!allowChange()) return;
+    events.replay(fit);
+    preferredDisplay = 'survey';
+    message('');
+    showPage('events');
+    focusInView(get('scene').querySelector('canvas'));
+  }
+});
 const drawing = createDrawing(get('drawing'),{
   onChange:patch=>apply({...plan,drawing:{...plan.drawing,...patch}},selectedId,{sheet:true}),
   onPick:mode=>pick(mode, get('drawing').querySelector(`[data-act="pick-${mode}"]`)),
@@ -353,12 +364,13 @@ const events = createEvents(get('events'),{
   onExposure:()=>showPage('exposure'),
   onDrawing:()=>showPage('drawing'),
   onDetail:() => chooseDisplay('instrument'),
-  onMarkROI(event) {
+  onMarkROI(event,pair) {
     if (!event?.reconstructed || !event.poca?.every(Number.isFinite)) return;
     const [x,y,z] = event.poca.map(roundMm);
     const id = makeId('roi');
     const zone = {id,name:'PoCA ROI '+(plan.zones.filter(z=>z.kind==='roi').length+1),
-      kind:'roi',x,y,z,w:50,d:50,h:50};
+      kind:'roi',x,y,z,w:50,d:50,h:50,
+      provenance:captureFit(event,pair,events.describeInstrument().inspection,plan.issue)};
     if (apply({...plan,zones:[...plan.zones,zone]},id)) {
       showPage('layout');
       message('Added a 50 mm cubic ROI at the fitted PoCA. You can edit its size and position.');
