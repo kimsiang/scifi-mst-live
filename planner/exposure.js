@@ -1,4 +1,4 @@
-import { zoneLabel } from './model.js';
+import { LIMITS, zoneLabel } from './model.js';
 
 const DAY_IN_SECONDS = 86400;
 const number = new Intl.NumberFormat('en', { maximumSignificantDigits: 3 });
@@ -79,7 +79,7 @@ function setValue(input, value) {
   input.closest('label').querySelector('.exp-error').textContent = '';
 }
 
-export function createExposure(host, { onSettings, onInspectPair, onPending }) {
+export function createExposure(host, { onSettings, onInspectPair, onPending, onConfigurePair }) {
   const section = element('section', 'exp-workspace');
   const inputs = element('section', 'exp-settings');
   inputs.append(element('h2', 'exp-settings-heading', 'Exposure parameters'));
@@ -110,6 +110,17 @@ export function createExposure(host, { onSettings, onInspectPair, onPending }) {
   const inRoi = metric('Through any region of interest (ROI)');
   const rate = metric('Summed pair rate');
   tiles.append(expected.card, inRoi.card, rate.card);
+
+  const noPair = element('section', 'exp-block exp-no-pair');
+  noPair.hidden = true;
+  const configure = element('button');
+  configure.type = 'button';
+  configure.hidden = !onConfigurePair;
+  noPair.append(
+    element('h2', '', 'No valid pair'),
+    element('p', 'exp-note', 'To estimate coincidences, place a lower detector below an upper detector in Layout.'),
+    configure
+  );
 
   const results = element('div', 'exp-results');
   const breakdown = element('section', 'exp-block');
@@ -176,15 +187,28 @@ export function createExposure(host, { onSettings, onInspectPair, onPending }) {
       field.dispatchEvent(new Event('change'));
     }
   });
-  section.append(assumptions, tiles, inputs, results, method);
+  section.append(noPair, assumptions, tiles, inputs, results, method);
   host.replaceChildren(section);
 
   function render(plan, result) {
     const { days, intensity, efficiency, transmission = 1 } = plan.settings;
-    tiles.hidden = results.hidden = false;
-    const site = transmission === 1 ? 'Open sky (100% transmission)' : format(100 * transmission) + '% site transmission';
-    assumptions.textContent = 'Geometric estimate · ' + site + ' · ' + format(100 * efficiency)
-      + '% efficiency per panel. Material labels do not set transmission.';
+    const hasPairs = result.pairs.length > 0;
+    noPair.hidden = hasPairs;
+    tiles.hidden = results.hidden = !hasPairs;
+    tableArea.replaceChildren();
+    chart.replaceChildren();
+    if (!hasPairs) {
+      const missingRole = plan.panels.length < LIMITS.panels
+        ? ['upper', 'lower'].find(role => !plan.panels.some(panel => panel.role === role))
+        : undefined;
+      configure.textContent = missingRole ? 'Add ' + missingRole + ' detector' : 'Edit detector in Layout';
+      configure.onclick = () => onConfigurePair(missingRole);
+      assumptions.textContent = '';
+      pairSummary.textContent = '';
+      for (const tile of [expected, inRoi, rate]) {
+        tile.value.textContent = tile.unit.textContent = '';
+      }
+    }
     setValue(durationField.input, days);
     setValue(intensityField.input, intensity);
     setValue(efficiencyField.input, Number((efficiency * 100).toPrecision(12)));
@@ -196,6 +220,10 @@ export function createExposure(host, { onSettings, onInspectPair, onPending }) {
       return;
     }
     discard.hidden = true;
+    if (!hasPairs) return;
+    const site = transmission === 1 ? 'Open sky (100% transmission)' : format(100 * transmission) + '% site transmission';
+    assumptions.textContent = 'Geometric estimate · ' + site + ' · ' + format(100 * efficiency)
+      + '% efficiency per panel. Material labels do not set transmission.';
     const seconds = days * DAY_IN_SECONDS;
     const duration = days === 1 ? '1 day' : format(days) + ' days';
     const rois = plan.zones.filter(zone => zone.kind === 'roi');
@@ -210,59 +238,53 @@ export function createExposure(host, { onSettings, onInspectPair, onPending }) {
     rate.value.textContent = format(result.summedHz);
     rate.unit.textContent = unresolved ? 'Estimate unresolved' : 'coincidences per second';
 
-    pairSummary.textContent = result.pairs.length
-      ? result.pairs.length + (result.pairs.length === 1 ? ' pair.' : ' pairs. One muon can trigger multiple pairs.') + ' Counts cover ' + duration + '.'
-      : 'Place a lower-arm panel below an upper-arm panel to estimate coincidences.';
-    tableArea.replaceChildren();
-    if (result.pairs.length) {
-      if (unresolved) {
-        pairSummary.textContent += ' At least one pair could not meet the 1% numerical tolerance. Check its separation and offset.';
-      } else {
-        const error = result.pairs.reduce((sum, pair) => sum + pair.errorHz, 0) * seconds;
-        if (error > 0) {
-          const amount = error < 0.01 ? '< 0.01' : '≈ ' + format(error);
-          pairSummary.textContent += ' Estimated numerical error ' + amount + ' counts in total.';
-        }
+    pairSummary.textContent = result.pairs.length + (result.pairs.length === 1 ? ' pair.' : ' pairs. One muon can trigger multiple pairs.') + ' Counts cover ' + duration + '.';
+    if (unresolved) {
+      pairSummary.textContent += ' At least one pair could not meet the 1% numerical tolerance. Check its separation and offset.';
+    } else {
+      const error = result.pairs.reduce((sum, pair) => sum + pair.errorHz, 0) * seconds;
+      if (error > 0) {
+        const amount = error < 0.01 ? '< 0.01' : '≈ ' + format(error);
+        pairSummary.textContent += ' Estimated numerical error ' + amount + ' counts in total.';
       }
-      const table = element('table', 'exp-pairs');
-      const caption = element('caption', 'exp-sr-only', 'Coincidence estimates by detector pair');
-      const head = table.createTHead().insertRow();
-      for (const text of ['Upper / lower', 'Rate (Hz)', 'Expected', 'Any ROI']) {
-        const th = element('th', '', text);
-        th.scope = 'col';
-        head.append(th);
-      }
-      const body = table.createTBody();
-      for (const pair of result.pairs) {
-        const row = body.insertRow();
-        const pairName = element('th', 'exp-pair-name');
-        pairName.scope = 'row';
-        pairName.append(
-          element('span', '', panelNames.get(pair.upperId) || pair.upperId),
-          element('span', 'exp-pair-lower', panelNames.get(pair.lowerId) || pair.lowerId)
-        );
-        if (onInspectPair) {
-          const inspect = element('button', 'exp-inspect', 'Inspect events');
-          inspect.type = 'button';
-          inspect.setAttribute('aria-label', 'Inspect events for '+panelNames.get(pair.upperId)+' and '+panelNames.get(pair.lowerId));
-          inspect.onclick = () => onInspectPair(pair.upperId,pair.lowerId);
-          pairName.append(inspect);
-        }
-        row.append(pairName);
-        row.append(element('td', '', format(pair.hz)));
-        const count = element('td', '', pair.hz === null ? 'Unresolved' : formatCount(pair.hz * seconds));
-        if (result.pairs.length > 1 && pair.errorHz > 0) {
-          const error = countError(pair.errorHz * seconds, pair.hz * seconds);
-          count.append(element('br'), element('small', 'exp-share', error));
-        }
-        const roiCount = pair.roiHz === null ? 'Unresolved' : formatCount(pair.roiHz * seconds);
-        row.append(count, element('td', '', rois.length ? roiCount : '—'));
-      }
-      table.prepend(caption);
-      tableArea.append(table);
     }
+    const table = element('table', 'exp-pairs');
+    const caption = element('caption', 'exp-sr-only', 'Coincidence estimates by detector pair');
+    const head = table.createTHead().insertRow();
+    for (const text of ['Upper / lower', 'Rate (Hz)', 'Expected', 'Any ROI']) {
+      const th = element('th', '', text);
+      th.scope = 'col';
+      head.append(th);
+    }
+    const body = table.createTBody();
+    for (const pair of result.pairs) {
+      const row = body.insertRow();
+      const pairName = element('th', 'exp-pair-name');
+      pairName.scope = 'row';
+      pairName.append(
+        element('span', '', panelNames.get(pair.upperId) || pair.upperId),
+        element('span', 'exp-pair-lower', panelNames.get(pair.lowerId) || pair.lowerId)
+      );
+      if (onInspectPair) {
+        const inspect = element('button', 'exp-inspect', 'Inspect events');
+        inspect.type = 'button';
+        inspect.setAttribute('aria-label', 'Inspect events for '+panelNames.get(pair.upperId)+' and '+panelNames.get(pair.lowerId));
+        inspect.onclick = () => onInspectPair(pair.upperId,pair.lowerId);
+        pairName.append(inspect);
+      }
+      row.append(pairName);
+      row.append(element('td', '', format(pair.hz)));
+      const count = element('td', '', pair.hz === null ? 'Unresolved' : formatCount(pair.hz * seconds));
+      if (result.pairs.length > 1 && pair.errorHz > 0) {
+        const error = countError(pair.errorHz * seconds, pair.hz * seconds);
+        count.append(element('br'), element('small', 'exp-share', error));
+      }
+      const roiCount = pair.roiHz === null ? 'Unresolved' : formatCount(pair.roiHz * seconds);
+      row.append(count, element('td', '', rois.length ? roiCount : '—'));
+    }
+    table.prepend(caption);
+    tableArea.append(table);
 
-    chart.replaceChildren();
     chartNote.hidden = rois.length === 0;
     if (!rois.length) {
       chart.append(element('p', 'exp-empty', 'Add an ROI in Layout to forecast counts through it.'));

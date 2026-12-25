@@ -58,6 +58,18 @@ export function panelGeometry(panel) {
   return { ...panel, c: Math.cos(angle), s: Math.sin(angle), area: panel.w * panel.d };
 }
 
+// Eligibility depends on the applied geometry, even while the rate worker is busy.
+export function detectorPairs(panels) {
+  const lowers = panels.filter(panel => panel.role === 'lower');
+  const pairs = [];
+  for (const upper of panels.filter(panel => panel.role === 'upper')) {
+    for (const lower of lowers) {
+      if (lower.z < upper.z) pairs.push({upper, lower});
+    }
+  }
+  return pairs;
+}
+
 export function insidePanel(panel, x, y) {
   const dx = x - panel.x;
   const dy = y - panel.y;
@@ -386,22 +398,20 @@ export function estimate(plan) {
   const pairs = [];
   let summedHz = 0;
   let summedRoiHz = 0;
-  for (const upper of panels.filter(panel => panel.role === 'upper')) {
-    for (const lower of panels.filter(panel => panel.role === 'lower' && panel.z < upper.z)) {
-      const key = JSON.stringify([geometryKey(upper), geometryKey(lower), zoneKey]);
-      const coefficient = previousGeometry.get(key) || nextGeometry.get(key) || integratePair(upper, lower, zones);
-      nextGeometry.set(key, coefficient);
-      const hz = rate(coefficient.total);
-      const errorHz = rate(coefficient.error);
-      const roiHz = rate(coefficient.union);
-      const roiRates = Object.fromEntries(zones.map((zone, i) => [zone.id, rate(coefficient.byZone[i])]));
-      const roiErrorsHz = Object.fromEntries(zones.map((zone, i) => [zone.id, rate(coefficient.errors[i])]));
-      pairs.push({ upperId: upper.id, lowerId: lower.id, hz, errorHz, roiHz, roiRates, roiErrorsHz });
-      if (hz === null) summedHz = null;
-      else if (summedHz !== null) summedHz += hz;
-      if (roiHz === null) summedRoiHz = null;
-      else if (summedRoiHz !== null) summedRoiHz += roiHz;
-    }
+  for (const {upper, lower} of detectorPairs(panels)) {
+    const key = JSON.stringify([geometryKey(upper), geometryKey(lower), zoneKey]);
+    const coefficient = previousGeometry.get(key) || nextGeometry.get(key) || integratePair(upper, lower, zones);
+    nextGeometry.set(key, coefficient);
+    const hz = rate(coefficient.total);
+    const errorHz = rate(coefficient.error);
+    const roiHz = rate(coefficient.union);
+    const roiRates = Object.fromEntries(zones.map((zone, i) => [zone.id, rate(coefficient.byZone[i])]));
+    const roiErrorsHz = Object.fromEntries(zones.map((zone, i) => [zone.id, rate(coefficient.errors[i])]));
+    pairs.push({ upperId: upper.id, lowerId: lower.id, hz, errorHz, roiHz, roiRates, roiErrorsHz });
+    if (hz === null) summedHz = null;
+    else if (summedHz !== null) summedHz += hz;
+    if (roiHz === null) summedRoiHz = null;
+    else if (summedRoiHz !== null) summedRoiHz += roiHz;
   }
   previousGeometry = nextGeometry;
   return { pairs, summedHz, summedRoiHz };

@@ -1,10 +1,10 @@
 import { defaultPlan, roundMm, fromLiveGeometry, makeId, overlayInstrumentSetup, validatePlan } from './model.js';
 import { createStore, issueFor, reviewedIssue, reviewMatches } from './storage.js';
-import { collisions, estimate } from './physics.js';
+import { collisions, detectorPairs, estimate } from './physics.js';
 import { clearanceEnvelope } from './clearance.js';
 import { createScene } from './scene.js';
 import { createEditor, distinctName, focusInView } from './editor.js';
-import { createDrawing, drawSheet, reviewContent, reviewSummary } from './drawing.js';
+import { createDrawing, drawSheet, reviewContent, reviewScope, reviewSummary } from './drawing.js';
 import { createExposure } from './exposure.js';
 import { createEvents } from './events.js';
 import { captureFit, matchesFitSetup } from './instrument-events.js';
@@ -102,6 +102,7 @@ let pending = null;
 let inFlight = false;
 let worker;
 let editorPlan = null;
+let selectedConflict = null;
 let eventFrame = {event:null,layers:{},pair:null};
 let preferredDisplay = 'instrument';
 let nativeVisible = false;
@@ -150,12 +151,13 @@ function allowChange() {
   return false;
 }
 function inputHold() {
+  if (editor.pending()) return 'Correct or restore the edited field in Layout.';
   if (exposure.pendingField()) return 'Correct or restore the edited exposure settings.';
   if (drawing.northPending()) return 'Correct or restore north in Field drawing.';
   return '';
 }
 function drawingBlock() {
-  if (exposure.pendingField()) return inputHold();
+  if (editor.pending() || exposure.pendingField()) return inputHold();
   if (instrumentEdited) return 'Apply or discard the edited instrument before exporting.';
   if (saveFailure?.code === 'conflict') return 'Resolve the local revision conflict before exporting.';
   return '';
@@ -320,6 +322,7 @@ function picked({x,y,z}) {
 const scene = createScene(get('scene'),{onSelect:select,onMove:move,onPick:picked});
 const editor = createEditor(get('editor'),{
   onChange:apply, onSelect:select, onPick:pick, onMessage:text=>message(text),
+  onPending:syncPending, onUndo:undo, getConflict:()=>selectedConflict,
   onReplay(fit) {
     if (!allowChange()) return;
     events.replay(fit);
@@ -338,6 +341,16 @@ const drawing = createDrawing(get('drawing'),{
 });
 const exposure = createExposure(get('exposure'),{
   onSettings:patch=>apply({...plan,settings:{...plan.settings,...patch}}),
+  onConfigurePair(missingRole) {
+    if (!allowChange()) return;
+    showPage('layout');
+    if (missingRole) editor.openDetectorMenu(missingRole);
+    else {
+      const target = plan.panels.find(panel => panel.role === 'lower') ?? plan.panels[0];
+      select(target.id);
+      editor.focusSelection();
+    }
+  },
   onPending(restore) {
     if (restore) rateUI();
     syncPending();
@@ -345,7 +358,10 @@ const exposure = createExposure(get('exposure'),{
   onInspectPair:(upperId,lowerId)=>openEvents({upperId,lowerId})
 });
 get('fix-review').onclick = () => {
-  if (exposure.pendingField()) {
+  if (editor.pending()) {
+    showPage('layout');
+    editor.focusPending();
+  } else if (exposure.pendingField()) {
     showPage('exposure');
     focusInView(exposure.pendingField());
   } else {
@@ -586,6 +602,9 @@ function renderScene() {
 function renderConflicts() {
   const panel = get('conflicts');
   const conflicts = collisions(plan);
+  selectedConflict = null;
+  panel.tabIndex = -1;
+  panel.setAttribute('aria-label', 'All clearance conflicts');
   overlaps = conflicts.some(c => c.otherPanelId || (c.partId && !c.unchecked));
   const messages = [];
   panel.hidden = !conflicts.length;
@@ -605,6 +624,14 @@ function renderConflicts() {
       detail = first + ' enters ' + other + ' by ' + formatRate.format(conflict.penetrationMm) + ' mm.';
     } else {
       detail = first + (otherPanelId ? ' overlaps ' : ' touches or enters ') + other + '.';
+    }
+    // Prefer the deepest measured penetration, then other confirmed
+    // overlaps, exclusion or setup warnings, and finally unchecked meshes.
+    if ([panelId,otherPanelId,partId,zoneId].includes(selectedId)) {
+      const rank = conflict.penetrationMm ?? (otherPanelId ? 0 : conflict.unchecked ? -2 : -1);
+      if (!selectedConflict || rank > selectedConflict.rank) {
+        selectedConflict = {rank, detail, count:conflicts.length};
+      }
     }
     messages.push(detail);
     b.textContent = 'Review in Layout';
@@ -631,17 +658,17 @@ function renderConflicts() {
 }
 function candidatePairs() {
   if (pairResult) return pairResult.pairs;
-  const lower = plan.panels.filter(p=>p.role==='lower');
-  return plan.panels.filter(p=>p.role==='upper').flatMap(u=>
-    lower.filter(l=>l.z < u.z).map(l=>({upperId:u.id,lowerId:l.id})));
+  return detectorPairs(plan.panels).map(({upper,lower})=>({upperId:upper.id,lowerId:lower.id}));
 }
 function rateUI() {
-  events.update(plan,candidatePairs());
+  const pairs = candidatePairs();
+  events.update(plan,pairs);
   syncDisplay();
   get('panel-count').textContent = String(plan.panels.length);
-  get('pair-count').textContent = String(candidatePairs().length);
+  get('pair-count').textContent = String(pairs.length);
   const rate = get('rate-value');
-  if (overlaps) rate.textContent = 'On hold';
+  if (!pairs.length) rate.textContent = 'No valid pair';
+  else if (overlaps) rate.textContent = 'On hold';
   else if (!pairResult) rate.textContent = '…';
   else rate.textContent = pairResult.summedHz === null ? 'Unresolved' : formatRate.format(pairResult.summedHz)+' Hz';
   if (page === 'exposure') {
@@ -673,11 +700,13 @@ function pump() {
   }
 }
 function updateRates() {
-  if (overlaps) {
+  const hasPairs = detectorPairs(plan.panels).length > 0;
+  if (!hasPairs || overlaps) {
     // Discard results in flight so an old valid total cannot reappear.
     sequence++;
     lastKey = '';
-    pairResult = pending = null;
+    pending = null;
+    pairResult = hasPairs ? null : estimate(plan);
     rateUI();
     return;
   }
@@ -706,9 +735,10 @@ function render() {
   get('survey-label').textContent = plan.name + ' · R' + revision;
   get('datum').value = datum;
   const key = plan.issue.revisionId.slice(0,8);
-  get('issue-details').textContent = `R${revision} · ${key}\n${state} · ${date}\n${id}`;
+  const scope = reviewScope(plan);
+  get('issue-details').textContent = `R${revision} · ${key}\n${state} · ${date}\n${id}\n${scope.label}`;
   get('forecast-revision').textContent = 'Applied survey · ' + plan.name + ' · ' + id + ' · R' + revision + ' · ' + key;
-  get('review-plan').textContent = state === 'reviewed' ? 'Return to draft' : 'Mark reviewed';
+  get('review-plan').textContent = scope.action;
   fileTrigger.setAttribute('aria-label','Survey file: '+plan.name);
   get('undo').disabled = !history.length;
   get('undo').textContent = history.length ? 'Undo ' + history.at(-1).action : 'Undo edit';
@@ -831,7 +861,8 @@ async function changeReview() {
     focusInView(get('drawing').querySelector('[data-act="auto-fit"]'));
     return;
   }
-  if (!confirm(reviewSummary(plan,sheet) + '\n\nMark this survey as reviewed? Further edits start a draft.')) return;
+  const question = sheet.scope.pairCount ? 'Mark this survey as reviewed?' : 'Mark only the geometry as reviewed?';
+  if (!confirm(reviewSummary(plan,sheet) + '\n\n' + question + ' Further edits start a draft.')) return;
   const source = plan;
   reviewing = true;
   syncPending();
@@ -856,7 +887,8 @@ function canReplace() {
   if (!allowChange()) return false;
   if (saveFailure && !confirm('This survey has unsaved local changes. Continue without saving them?')) return false;
   if (drawing.sectionPending() && !confirm('Discard unapplied section coordinates?')) return false;
-  if (inputHold() && !confirm('Discard unapplied exposure or north edits?')) return false;
+  if (inputHold() && !confirm('Discard unapplied layout, exposure or north edits?')) return false;
+  editor.reset();
   drawing.reset();
   exposure.reset();
   return true;
