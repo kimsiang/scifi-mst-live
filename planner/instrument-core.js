@@ -31,16 +31,33 @@ export const SIM = (() => {
   const PS = { X0: 413.1 }, AL = { X0: 88.97 };
 
   // ---------- random numbers ----------
+  // Display seeds are part of saved ROI provenance. Batches use a separate
+  // starting point and odd increment so neither stream retraces the other.
+  const EVENT_INCREMENT = 0x6D2B79F5;
+  let increment = EVENT_INCREMENT;
   let s0 = 0x9E3779B9;
-  function seed(v) { s0 = v | 0; spare = null; }
-  function rnd() { s0 = (s0 + 0x6D2B79F5) | 0; let t = Math.imul(s0 ^ (s0 >>> 15), 1 | s0); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
   let spare = null;
+  function seed(value) {
+    s0 = value | 0;
+    increment = EVENT_INCREMENT;
+    spare = null;
+  }
+  function seedBatch(value) {
+    seed(value ^ 0xA511E9B3);
+    increment = 0x9E3779B9;
+  }
+  function rnd() {
+    s0 = (s0 + increment) | 0;
+    let t = Math.imul(s0 ^ (s0 >>> 15), 1 | s0);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
   // Replay synchronously without advancing the exposure's random stream or its cached Gaussian.
   function withSeed(value, generate) {
-    const previous = s0, previousSpare = spare;
+    const previous = s0, previousSpare = spare, previousIncrement = increment;
     seed(value);
     try { return generate(); }
-    finally { s0 = previous; spare = previousSpare; }
+    finally { s0 = previous; spare = previousSpare; increment = previousIncrement; }
   }
   function gauss() { if (spare !== null) { const g = spare; spare = null; return g; }
     let u = 0; while (u < 1e-12) u = rnd(); const v = rnd(), m = Math.sqrt(-2 * Math.log(u));
@@ -376,7 +393,7 @@ export const SIM = (() => {
     return ev;
   }
 
-  return { build, simulate, matAt, seed, withSeed, FLUX, MATS };
+  return { build, simulate, matAt, seed, seedBatch, withSeed, FLUX, MATS };
 })();
 
 export const DEF = {
