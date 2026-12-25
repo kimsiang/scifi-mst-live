@@ -192,6 +192,8 @@ input[type=range] { min-width: 0; min-height: 24px; }
 .expo dd { margin: 0; color: var(--ink); }
 .imgtools .chk { color: var(--mute); }
 .image-meta { margin-bottom: .65rem; text-wrap: balance; }
+.scale-tools { display: flex; align-items: center; gap: .35rem .9rem; flex-wrap: wrap; margin-bottom: .7rem; }
+.scale-tools button { margin-left: auto; }
 .slices { align-items: start; }
 .slice { min-width: 0; }
 .sh { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem .5rem; font-size: .875rem; margin-bottom: .35rem; }
@@ -200,7 +202,8 @@ input[type=range] { min-width: 0; min-height: 24px; }
 .slice input[type=range] { width: 100%; }
 .cbar { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; color: var(--dim); font-size: .78rem; margin-top: .5rem; }
 .cbar i { width: clamp(6rem, 20vw, 9rem); height: .625rem; }
-.cbar span { overflow-wrap: anywhere; }
+.cbar b { overflow-wrap: anywhere; color: var(--ink); font-weight: 600; }
+.slice .meta { margin: .25rem 0 0; }
 .imgp.collapsed #slice-data { display: none; }
 @media (min-width: 1600px) { .stagebox { height: min(54vh,730px); } }
 @media (max-width: 920px) {

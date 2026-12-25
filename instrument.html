@@ -55,19 +55,27 @@
         <div id="slice-data">
           <p class="image-meta" id="grid-status" role="status" hidden></p>
           <p class="image-meta" id="imgTag"></p>
+          <div class="scale-tools">
+            <label class="chk"><input type="checkbox" id="shared-scale" checked> Share colour scale</label>
+            <span class="meta" id="cLo"></span>
+            <button type="button" class="plain-button" id="slice-accumulate" hidden>Accumulate tracks</button>
+          </div>
           <div class="slices">
             <div class="slice">
               <div class="sh"><b>Plan · X–Y</b><span id="zLab">Z = —</span></div>
-              <canvas id="cxy" aria-label="Horizontal scattering-density slice" aria-describedby="cLo cHi"></canvas>
+              <canvas id="cxy" aria-label="Horizontal scattering-density slice" aria-describedby="cLo z-support cHi"></canvas>
               <input type="range" id="zSl" min="0" max="10" value="5" aria-label="Plan slice height">
+              <div class="cbar"><i id="slice-scale" aria-hidden="true"></i><b id="cHi"></b></div>
+              <p class="meta" id="z-support"></p>
             </div>
             <div class="slice">
               <div class="sh"><b>Section · X–Z</b><span id="yLab">Y = —</span></div>
-              <canvas id="cxz" aria-label="Vertical scattering-density slice" aria-describedby="cLo cHi"></canvas>
+              <canvas id="cxz" aria-label="Vertical scattering-density slice" aria-describedby="cLo y-support section-range"></canvas>
               <input type="range" id="ySl" min="0" max="10" value="5" aria-label="Section position">
+              <div class="cbar"><i id="section-scale" aria-hidden="true"></i><b id="section-range"></b></div>
+              <p class="meta" id="y-support"></p>
             </div>
           </div>
-          <div class="cbar"><span id="cLo">Colour scale</span><i id="slice-scale" aria-hidden="true"></i><span id="cHi"></span></div>
         </div>
       </section>
     </div>
@@ -264,6 +272,8 @@ function reportSetupChange(applied = false) {
     }
     for (const id of ['play', 'step', 'burst', 'reset']) $(id).disabled = changed;
     $('log').inert = changed;
+    IMG.dirty = true;
+    scheduleFrame();
     $('run-status').textContent = changed ? 'Run paused for review' : 'Playback paused';
   }
   if (applied || changed || changedSetup) {
@@ -326,7 +336,8 @@ const SCHEMA = {
   img: [
     { g: 'Voxel grid' },
     { k: 'vox', l: 'Voxel size', min: 2, max: 50, step: 1, u: 'mm' },
-    { k: 'minCnt', l: 'Min. PoCA per voxel', min: 1, max: 30, step: 1, u: '' },
+    { k: 'minCnt', l: 'Min. PoCA points', min: 1, max: 30, step: 1, u: '' },
+    { note: 'The minimum applies to each pooled slice bin and to each individual voxel in 3D.' },
     { k: 'slab', l: 'Slice thickness', min: 1, max: 9, step: 2, u: 'voxels' },
     { g: 'Estimator' },
     { k: 'est', l: 'Voxel score', opts: [['mean', '⟨θ²⟩ per PoCA'], ['path', 'Σθ² per path length'], ['count', 'PoCA density']] },
@@ -404,7 +415,7 @@ function account(ev) {
 }
 
 /* ---------------- scattering-density image ---------------- */
-const IMG = { nx: 1, ny: 1, nz: 1, v: 10, x0: 0, y0: 0, z0: 0, sum: null, cnt: null, n: 0, lo: 0, hi: 1, dirty: true };
+const IMG = { nx: 1, ny: 1, nz: 1, v: 10, x0: 0, y0: 0, z0: 0, sum: null, cnt: null, n: 0, dirty: true };
 const MIB = 1024 * 1024;
 const GRID_LIMIT = 64 * MIB;
 const CELL_BYTES = Float64Array.BYTES_PER_ELEMENT + Uint32Array.BYTES_PER_ELEMENT + Float32Array.BYTES_PER_ELEMENT;
@@ -550,19 +561,34 @@ function addPath(ax, bx, ay, by, start, end) {
 }
 function scoreSC(sm, c, nv, L) { if (c < P.minCnt) return NaN; const s = P.est === 'count' ? c / nv : P.est === 'path' ? (L > 0 ? 10 * sm / L : NaN) : sm / c; return P.logScale ? Math.log10(Math.max(s, 1e-3)) : s; }
 function score(k) { return scoreSC(IMG.sum[k], IMG.cnt[k], 1, IMG.len[k]); }
-function sliceScores(mode) {   // pooled over ±(slab−1)/2 voxels along the viewing axis
-  const nx = IMG.nx, nb = mode === 'xy' ? IMG.ny : IMG.nz, h = (P.slab - 1) >> 1, out = new Float32Array(nx * nb);
-  const c0 = mode === 'xy' ? +$('zSl').value : +$('ySl').value, cmax = mode === 'xy' ? IMG.nz - 1 : IMG.ny - 1;
-  for (let b = 0; b < nb; b++) for (let a = 0; a < nx; a++) { let sm = 0, c = 0, nv = 0, L = 0;
-    for (let q = Math.max(0, c0 - h); q <= Math.min(cmax, c0 + h); q++) { const k = mode === 'xy' ? (q * IMG.ny + b) * nx + a : (b * IMG.ny + q) * nx + a; sm += IMG.sum[k]; c += IMG.cnt[k]; L += IMG.len[k]; nv++; }
-    out[b * nx + a] = scoreSC(sm, c, nv, L); }
-  return out; }
-function imgRange() {
-  const N = IMG.cnt.length, vals = []; for (let k = 0; k < N; k++) { const s = score(k); if (s === s) vals.push(s); }
-  if (vals.length < 2) { IMG.lo = 0; IMG.hi = 1; IMG.nvalid = vals.length; return vals; }
-  vals.sort((a, b) => a - b); IMG.lo = vals[Math.floor(0.02 * (vals.length - 1))]; IMG.hi = vals[Math.floor(0.995 * (vals.length - 1))];
-  if (IMG.hi <= IMG.lo) IMG.hi = IMG.lo + 1e-6; IMG.nvalid = vals.length; return vals;
+function sliceScores(mode) {
+  const plan = mode === 'xy';
+  const {nx, ny, nz} = IMG;
+  const centre = +$(plan ? 'zSl' : 'ySl').value;
+  const radius = (P.slab - 1) / 2;
+  const first = Math.max(0, centre - radius);
+  const last = Math.min((plan ? nz : ny) - 1, centre + radius);
+  const depth = last - first + 1;
+  const rows = plan ? ny : nz;
+  const scores = new Float32Array(nx * rows);
+  const values = [];
+  for (let row = 0; row < rows; row++) {
+    for (let x = 0; x < nx; x++) {
+      let sum = 0, count = 0, length = 0;
+      for (let plane = first; plane <= last; plane++) {
+        const k = ((plan ? plane * ny + row : row * ny + plane) * nx) + x;
+        sum += IMG.sum[k];
+        count += IMG.cnt[k];
+        length += IMG.len[k];
+      }
+      const i = row * nx + x;
+      scores[i] = scoreSC(sum, count, depth, length);
+      if (Number.isFinite(scores[i])) values.push(scores[i]);
+    }
+  }
+  return {scores, values, depth};
 }
+
 const COLOUR_STOPS = [
   [0,    [6, 20, 42]],
   [0.22, [11, 46, 138]],
@@ -587,13 +613,13 @@ for (let stop = 1; stop < COLOUR_STOPS.length; stop++) {
   }
 }
 const legendStops = COLOUR_STOPS.map(([position, rgb]) => `rgb(${rgb.join(', ')}) ${position * 100}%`);
-$('slice-scale').style.backgroundImage = `linear-gradient(90deg, ${legendStops.join(', ')})`;
+for (const id of ['slice-scale','section-scale']) $(id).style.backgroundImage = `linear-gradient(90deg, ${legendStops.join(', ')})`;
 function cm(t) {
   const i = clamp(Math.round(t * COLOUR_STEPS), 0, COLOUR_STEPS) * 3;
   return [CMAP[i], CMAP[i + 1], CMAP[i + 2]];
 }
 
-function drawSlice(cv, mode, sc) {
+function drawSlice(cv, mode, sc, range) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const R = G.imgR, W = cv.clientWidth || 200;
   const ext = mode === 'xy' ? [2 * R.hx, 2 * R.hy] : [2 * R.hx, 2 * R.hz];
@@ -607,10 +633,10 @@ function drawSlice(cv, mode, sc) {
   const nx = IMG.nx, nb = mode === 'xy' ? IMG.ny : IMG.nz;
   const off = document.createElement('canvas'); off.width = nx; off.height = nb;
   const oc = off.getContext('2d'), id = oc.createImageData(nx, nb);
-  const iz = +$('zSl').value, iy = +$('ySl').value, span = IMG.hi - IMG.lo;
+  const iz = +$('zSl').value, iy = +$('ySl').value;
   for (let b = 0; b < nb; b++) for (let a = 0; a < nx; a++) {
     const s = sc[b * nx + a], row = nb - 1 - b, o = (row * nx + a) * 4;
-    if (s === s) { const c = cm((s - IMG.lo) / span); id.data[o] = c[0]; id.data[o + 1] = c[1]; id.data[o + 2] = c[2]; }
+    if (Number.isFinite(s)) { const c = cm(colourPosition(s, range)); id.data[o] = c[0]; id.data[o + 1] = c[1]; id.data[o + 2] = c[2]; }
     else { id.data[o] = 4; id.data[o + 1] = 12; id.data[o + 2] = 22; }
     id.data[o + 3] = 255; }
   oc.putImageData(id, 0, 0);
@@ -659,22 +685,48 @@ function drawSlice(cv, mode, sc) {
   if (mode === 'xy') { const hz = (G.obj.HZ); const zc = IMG.z0 + (iz + 0.5) * IMG.v; $('zLab').textContent = `z = ${nf(zc)} mm${Math.abs(zc) > hz ? ' · outside slab' : ''}`; }
   else { const yc = IMG.y0 + (iy + 0.5) * IMG.v; $('yLab').textContent = `y = ${nf(yc)} mm`; }
 }
-function sliceRange(arr) {   // each slice gets its own 2–99.5 percentile window
-  const vals = []; for (let i = 0; i < arr.length; i++) if (arr[i] === arr[i]) vals.push(arr[i]);
-  vals.sort((x, y) => x - y);
-  if (vals.length > 1) { IMG.lo = vals[Math.floor(0.02 * (vals.length - 1))]; IMG.hi = vals[Math.floor(0.995 * (vals.length - 1))]; if (IMG.hi <= IMG.lo) IMG.hi = IMG.lo + 1e-6; }
-  else { IMG.lo = 0; IMG.hi = 1; }
-  const f = (v) => P.logScale ? nf(10 ** v, 1) : nf(v, v < 10 ? 1 : 0); return `${f(IMG.lo)}–${f(IMG.hi)}`;
+function sliceRange(values) {
+  if (!values.length) return null;
+  values.sort((a,b) => a-b);
+  // Clip only when each excluded tail contains at least one full sample.
+  const n = values.length;
+  const lo = values[n >= 200 ? Math.floor(0.02 * n) : 0];
+  const hi = values[n >= 200 ? n - 1 - Math.floor(0.005 * n) : n - 1];
+  if (lo < hi) return {lo, hi};
+  return {lo:values[0], hi:values[n - 1]};
+}
+function colourPosition(value, {lo, hi}) {
+  return hi === lo ? 0.5 : (value - lo) / (hi - lo);
+}
+function describeRange(range, values) {
+  if (!values.length) return 'No qualifying bins';
+  const units = P.est === 'count' ? 'PoCA/voxel' : P.est === 'path' ? 'mrad²/cm' : 'mrad²';
+  const format = value => (P.logScale ? 10 ** value : value).toLocaleString('en-US', {maximumSignificantDigits:5});
+  const low = format(range.lo), high = format(range.hi);
+  const limits = low === high ? low : low + '–' + high;
+  const point = values.length === 1 && range.lo !== range.hi ? ' · Value ' + format(values[0]) : '';
+  return limits + ' ' + units + point;
 }
 function drawImages() {
   if (rebinTimer !== null || $('imgp').classList.contains('collapsed')) return;
-  const a = sliceScores('xy'), b = sliceScores('xz');
-  const ra = sliceRange(a); drawSlice($('cxy'), 'xy', a);
-  const rb = sliceRange(b); drawSlice($('cxz'), 'xz', b);
-  const u = P.est === 'count' ? 'PoCA/voxel' : P.est === 'path' ? 'mrad²/cm' : 'mrad²';
-  $('cLo').textContent = P.logScale ? 'Log colour scale' : 'Colour scale';
-  $('cHi').textContent = `Plan ${ra} ${u} · Section ${rb} ${u}`;
-  $('imgTag').textContent = `${nf(IMG.n)} PoCA ${IMG.n === 1 ? 'point' : 'points'} · ${IMG.nx} × ${IMG.ny} × ${IMG.nz} grid · ${P.vox} mm voxels · ${P.slab * P.vox} mm slice`;
+  const plan = sliceScores('xy'), section = sliceScores('xz');
+  const shared = $('shared-scale').checked;
+  const joint = shared ? sliceRange(plan.values.concat(section.values)) : null;
+  function paint(slice, mode, canvas, label, ramp, support) {
+    const range = shared ? joint : sliceRange(slice.values);
+    drawSlice($(canvas), mode, slice.scores, range);
+    $(label).textContent = describeRange(range, slice.values);
+    $(ramp).hidden = !slice.values.length || range.lo === range.hi;
+    const count = slice.values.length;
+    const bins = count === 1 ? '1 qualifying bin' : nf(count) + ' qualifying bins';
+    const extent = nf(slice.depth * IMG.v) + ' mm' + (slice.depth < P.slab ? ' · clipped at edge' : '');
+    $(support).textContent = count ? extent + ' · ' + bins : extent;
+  }
+  paint(plan, 'xy', 'cxy', 'cHi', 'slice-scale', 'z-support');
+  paint(section, 'xz', 'cxz', 'section-range', 'section-scale', 'y-support');
+  $('cLo').textContent = (shared ? 'Shared' : 'Independent') + (P.logScale ? ' · log scale' : ' · linear scale');
+  $('slice-accumulate').hidden = Boolean(plan.values.length && section.values.length) || Boolean(burst) || changedSetup;
+  $('imgTag').textContent = `${nf(IMG.n)} PoCA ${IMG.n === 1 ? 'point' : 'points'} · ${IMG.nx} × ${IMG.ny} × ${IMG.nz} grid · ${P.vox} mm voxels · Minimum ${P.minCnt} per pooled bin`;
   if (S.directionOnly) $('imgTag').textContent += ` · Parallel fits excluded: ${nf(S.directionOnly)}`;
 }
 
@@ -2111,6 +2163,7 @@ function batchTrialLimit() {
 }
 function setBatch(next, status = '', progress = '') {
   burst = next;
+  $('slice-accumulate').hidden = true;
   const button = $('burst');
   button.textContent = next ? 'Stop and keep tracks' : 'Accumulate ' + nf(P.burst) + ' tracks';
   button.title = (next ? 'Stop and keep tracks' : 'Accumulate accepted tracks') + ' (B with detector focused)';
@@ -2217,7 +2270,11 @@ document.querySelectorAll('[data-cam]').forEach(b => b.onclick = () => fitCamera
 document.querySelectorAll('[data-slab]').forEach(b => b.onclick = () => { slabMode = b.dataset.slab; applySlab(); });
 $('explode').oninput = () => { explodeV = $('explode').value / 100; applyExplode(); };
 $('sh_vox').onchange = () => { applyVis(); vox3dDirty = true; };
-$('sh_truth').onchange = () => { IMG.dirty = true; };
+$('shared-scale').onchange = $('sh_truth').onchange = () => { IMG.dirty = true; scheduleFrame(); };
+$('slice-accumulate').onclick = () => {
+  $('burst').focus();
+  if (!burst) $('burst').click();
+};
 $('zSl').oninput = $('ySl').oninput = () => { IMG.dirty = true; };
 $('shortcuts').onclick = () => {
   const panel = $('playback-keys');

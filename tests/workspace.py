@@ -730,6 +730,41 @@ class Workspace(unittest.TestCase):
         page.click("#discard-setup")
         expect(totals).to_have_text(stopped)
 
+    def test_slice_support_and_linked_ranges(self):
+        page = self.workspace()
+        frame = page.frame_locator("#live-frame")
+        expect(frame.locator("#play")).to_have_text("Play")
+        plan = frame.locator("#cHi")
+        section = frame.locator("#section-range")
+        shared = frame.locator("#shared-scale")
+        expect(shared).to_be_checked()
+        bounds = re.compile(r"([\d,.]+)\s*[–—-]\s*([\d,.]+)")
+        for label in (plan, section):
+            expect(label).to_contain_text("No qualifying bins")
+            expect(label).not_to_contain_text(bounds)
+        for axis in ("z", "y"):
+            expect(frame.locator(f"#{axis}-support")).to_contain_text("60 mm")
+
+        frame.locator("#slice-accumulate").click()
+        expect(frame.locator("#burst-status")).to_contain_text("Batch complete", timeout=90000)
+        for label in (plan, section):
+            expect(label).to_contain_text(bounds)
+        linked = bounds.search(plan.inner_text()).groups()
+        self.assertEqual(bounds.search(section.inner_text()).groups(), linked)
+        shared.uncheck()
+        expect(frame.locator("#cLo")).to_contain_text("Independent")
+        self.assertNotEqual(bounds.search(plan.inner_text()).groups(), bounds.search(section.inner_text()).groups())
+        shared.check()
+        expect(frame.locator("#cLo")).not_to_contain_text("Independent")
+        for label in (plan, section):
+            self.assertEqual(bounds.search(label.inner_text()).groups(), linked)
+
+        for axis in ("z", "y"):
+            frame.locator(f"#{axis}Sl").press("Home")
+            support = frame.locator(f"#{axis}-support")
+            expect(support).to_contain_text("40 mm")
+            expect(support).to_contain_text("clipped")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -146,7 +146,7 @@ test('direction-only fits contribute to tracking and stay out of the voxel and p
 test('the slice lookup table and legend align at all six calibrated colour stops', () => {
   const ramp = {style:{}};
   const cm = runInNewContext(section('const COLOUR_STOPS =', 'function drawSlice(') + '\ncm', {
-    $:id => id === 'slice-scale' && ramp,
+    $:id => id === 'slice-scale' ? ramp : {style:{}},
     clamp:(value, min, max) => Math.max(min, Math.min(value, max))
   });
   const reference = [
@@ -159,23 +159,45 @@ test('the slice lookup table and legend align at all six calibrated colour stops
   }
 });
 
-test('plan and section ranges report the selected estimator units and log scale', () => {
+test('colour limits handle empty, single, two, constant and dense slices', () => {
   const P = {...DEF};
-  const fields = {imgp:{classList:{contains:()=>false}}, cLo:{}, cHi:{}, imgTag:{}};
-  const drawImages = runInNewContext(section('function drawImages()', '/* ---------------- UI: tuning drawer') +
-    '\ndrawImages', {
-    P, S:{directionOnly:0}, IMG:{n:2, nx:20, ny:20, nz:10}, rebinTimer:null,
-    $:id => fields[id], nf:String, drawSlice(){},
-    sliceScores:mode => mode, sliceRange:mode => mode === 'xy' ? '1–7' : '3–9'
-  });
-  for (const [est, unit] of [['mean', 'mrad²'], ['count', 'PoCA/voxel'], ['path', 'mrad²/cm']]) {
+  const {sliceRange, describeRange, colourPosition} = runInNewContext(
+    section('function sliceRange(', 'function drawImages(') +
+      '\n({sliceRange, describeRange, colourPosition})', {P}
+  );
+  const label = values => describeRange(sliceRange(values), values);
+  assert.equal(label([]), 'No qualifying bins');
+  assert.equal(label([100]), '100 mrad²');
+  assert.equal(label([2500,100]), '100–2,500 mrad²');
+  assert.equal(label([100,100]), '100 mrad²');
+  assert.equal(colourPosition(100,sliceRange([100])),0.5);
+  const joint = sliceRange([0,100,200,400]);
+  assert.equal(colourPosition(200,joint),0.5);
+  assert.equal(label(Array.from({length:200},(_,i)=>i)), '4–198 mrad²');
+  P.logScale = 1;
+  for (const [est, unit] of [['mean','mrad²'],['count','PoCA/voxel'],['path','mrad²/cm']]) {
     P.est = est;
-    for (const logScale of [0, 1]) {
-      P.logScale = logScale;
-      drawImages();
-      assert.equal(fields.cLo.textContent, P.logScale ? 'Log colour scale' : 'Colour scale');
-      assert.equal(fields.cHi.textContent, `Plan 1–7 ${unit} · Section 3–9 ${unit}`);
-    }
+    assert.equal(label([1,2]),'10–100 ' + unit);
+  }
+});
+
+test('pooled thresholds and displayed thickness follow the actual slice extent', () => {
+  const IMG = {nx:1,ny:1,nz:3,v:20,cnt:[2,2,2],sum:[200,200,200],len:[1,1,1]};
+  const P = {...DEF, minCnt:5, slab:3};
+  const centre = {value:1};
+  const {score, sliceScores} = runInNewContext(
+    section('function scoreSC(', 'const COLOUR_STOPS =') +
+      '\n({score, sliceScores})', {IMG, P, $:() => centre}
+  );
+  assert.ok([0,1,2].every(i=>Number.isNaN(score(i))));
+  const full = sliceScores('xy');
+  assert.equal(full.depth*IMG.v,60);
+  assert.equal(full.scores[0],100);
+  for (const edge of [0,2]) {
+    centre.value = edge;
+    const clipped = sliceScores('xy');
+    assert.equal(clipped.depth*IMG.v,40);
+    assert.equal(clipped.values.length,0);
   }
 });
 
@@ -183,7 +205,7 @@ test('path scoring recovers the short oblique chord in occupied voxel 4111', () 
   const P = {...DEF, est:'path', minCnt:1, slab:1};
   const G = SIM.build(P);
   const probe = runInNewContext([
-    section('const CAP =', 'function imgRange('),
+    section('const CAP =', 'const COLOUR_STOPS ='),
     '({IMG, account, imgReset, score})'
   ].join('\n'), {
     P, G, performance, clearTimeout, $:() => ({}),
