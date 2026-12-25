@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { defaultPlan, validatePlan } from '../planner/model.js';
-import { createStore, issueFor } from '../planner/storage.js';
+import { createStore, issueFor, reviewedIssue, reviewMatches } from '../planner/storage.js';
 
 class MemoryStorage {
   items = new Map();
@@ -48,6 +48,63 @@ test('issue metadata is validated, retained and returned to draft after an edit'
   }
   const issue = {...first, date:'2024-02-29',id:'ABCDEF123456'};
   assert.deepEqual(validatePlan({...plan,issue}).issue,issue);
+});
+
+test('review survives portable JSON, local storage and recalculation of linked dimensions', async () => {
+  const draft = survey();
+  draft.panels[0].yaw = 12.5;
+  const issue = await reviewedIssue(draft);
+  assert.equal(issue.parentRevisionId, draft.issue.revisionId);
+  assert.equal(issue.state, 'reviewed');
+  assert.match(issue.reviewDigest, /^v1:[a-f0-9]{64}$/);
+  const plan = {...draft, issue};
+  const store = createStore(new MemoryStorage());
+  store.write(plan);
+  const reopened = store.load();
+  assert.equal(await reviewMatches(reopened), true);
+  const portable = JSON.parse(JSON.stringify(reopened));
+  portable.selectedPair = {upperId:'upper-arm', lowerId:'lower-arm'};
+  portable.settings = Object.fromEntries(Object.entries(portable.settings).reverse());
+  portable.measurements[0].a[0] += 1;
+  assert.equal(await reviewMatches(portable), true);
+  assert.equal(await reviewMatches(draft), false);
+  assert.equal(issueFor(issue).reviewDigest, undefined);
+});
+
+test('review binds the issued revision, geometry, forecast, drawing and free measurements', async () => {
+  const draft = survey();
+  draft.measurements[0].panelIds = null;
+  const reviewed = {...draft, issue:await reviewedIssue(draft)};
+  assert.equal(await reviewMatches(reviewed), true);
+  for (const change of [
+    plan => { plan.issue.datum = 'Bench B'; },
+    plan => { plan.issue.revision++; },
+    plan => { plan.settings.days = 30; },
+    plan => { plan.drawing.northDeg = 90; },
+    plan => { plan.drawing.layers = {zones:false}; },
+    plan => { plan.instrument.parameters.noise = 0; },
+    plan => { plan.panels[0].x++; },
+    plan => { plan.parts[1].faces[0].reverse(); },
+    plan => { plan.zones[0].x++; },
+    plan => { plan.measurements[0].a[0]++; }
+  ]) {
+    const copy = structuredClone(reviewed);
+    change(copy);
+    assert.equal(await reviewMatches(validatePlan(copy)), false, change.toString());
+  }
+});
+
+test('legacy and unreadable checksums allow opening the plan for a fresh review', async () => {
+  const draft = survey();
+  const legacy = issueFor(draft.issue, {state:'reviewed'});
+  for (const issue of [legacy, {...legacy, reviewDigest:'invalid'}]) {
+    const loaded = validatePlan({...draft, issue});
+    assert.equal(await reviewMatches(loaded), false);
+    const next = issueFor(loaded.issue);
+    assert.equal(next.state, 'draft');
+    assert.equal(next.parentRevisionId, legacy.revisionId);
+    assert.notEqual(next.revisionId, legacy.revisionId);
+  }
 });
 
 test('independent reviews of one portable survey keep separate revision histories', () => {

@@ -22,6 +22,42 @@ export function issueFor(previousIssue = null, patch = {}) {
   });
 }
 
+// The checksum detects edits to the issued contents. validatePlan orders the
+// fields deterministically and drops display preferences such as selectedPair.
+async function reviewDigest(plan) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Open the planner over HTTPS or on localhost to verify and issue a reviewed plan.');
+  }
+  const normalized = validatePlan(plan);
+  delete normalized.issue.reviewDigest;
+  for (const measurement of normalized.measurements) {
+    // Linked endpoints are derived from the panels. Trigonometric rounding
+    // can vary between browsers even for identical survey coordinates.
+    if (measurement.panelIds) {
+      delete measurement.a;
+      delete measurement.b;
+    }
+  }
+  const bytes = new TextEncoder().encode(JSON.stringify(normalized));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return 'v1:' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function reviewedIssue(plan) {
+  const issue = issueFor(plan.issue, {state:'reviewed'});
+  return {...issue, reviewDigest:await reviewDigest({...plan, issue})};
+}
+
+export async function reviewMatches(plan) {
+  if (plan?.issue?.state !== 'reviewed' || !plan.issue.reviewDigest) return false;
+  try {
+    return plan.issue.reviewDigest === await reviewDigest(plan);
+  } catch {
+    // Allow a draft to open even if the current browser cannot check the file.
+    return false;
+  }
+}
+
 function conflict() {
   const error = new Error('Another revision of this survey is saved. Open it or save your work as a separate copy.');
   error.code = 'conflict';

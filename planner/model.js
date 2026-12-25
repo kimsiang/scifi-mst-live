@@ -134,7 +134,13 @@ export function validateIssue(value) {
   if (parentRevisionId !== null && !validKey(parentRevisionId)) fail('Invalid parent revision ID.');
   if (parentRevisionId === revisionId) fail('A revision cannot be its own parent.');
   if (revision === 1 && parentRevisionId !== null) fail('The first revision cannot have a parent.');
-  return {...issue, revisionId, parentRevisionId};
+  const result = {...issue, revisionId, parentRevisionId};
+  // Keep legacy and unrecognised reviews readable for reissue as drafts.
+  const {reviewDigest} = value;
+  if (state === 'reviewed' && typeof reviewDigest === 'string' && /^v1:[a-f0-9]{64}$/.test(reviewDigest)) {
+    result.reviewDigest = reviewDigest;
+  }
+  return result;
 }
 
 // Only the original instrument arms share its stack by definition. Extra

@@ -165,6 +165,68 @@ class Workspace(unittest.TestCase):
         page.click("#new-plan")
         expect(page.locator("#review-plan")).to_be_disabled()
 
+    def test_field_review_scope_and_mobile_section_feedback(self):
+        page = self.workspace("/planner/#drawing", 390, 844)
+        page.click(".fd-details summary")
+        page.fill('[data-xy="2"]', "-500")
+        page.click('[data-act="section"]')
+        endpoint = page.locator('[data-xy="2"]')
+        expect(endpoint).to_be_focused()
+        expect(endpoint).to_have_attribute("aria-describedby", "section-error")
+        expect(page.locator("#section-error")).to_be_in_viewport()
+        expect(page.locator("[data-act=svg]")).to_be_disabled()
+        page.click('[data-act="discard"]')
+        expect(page.locator("#section-error")).to_be_hidden()
+        page.uncheck("[data-layer=zones]")
+        page.click(".fd-review")
+        expect(page.locator(".fd-review-hold")).to_contain_text("ROI and exclusions (2)")
+        expect(page.locator(".fd-omitted")).to_contain_text("Bench access strip")
+        expect(page.locator(".fd-approve")).to_be_disabled()
+        expect(page.locator("#review-plan")).to_be_disabled()
+        self.assertIn("DRAFT", self.download(page, "[data-act=svg]").decode())
+        page.click(".fd-restore")
+        expect(page.locator(".fd-approve")).to_be_enabled()
+        expect(page.locator(".fd-summary")).to_contain_text("Bench access strip")
+        expect(page.locator(".fd-summary")).to_contain_text("North 0°")
+        expect(page.locator(".fd-summary")).to_contain_text("Transmission 100%")
+
+    def test_reviewed_file_requires_matching_contents(self):
+        page = self.workspace("/planner/#drawing")
+        page.on("dialog", lambda d: d.accept())
+        page.click("#survey-trigger")
+        page.click("#review-plan")
+        reviewed = json.loads(self.download(page, "#save-plan"))
+        source = reviewed["issue"]
+        self.assertEqual(source["state"], "reviewed")
+        for edited in (False, True):
+            with self.subTest(edited=edited):
+                if edited:
+                    reviewed["drawing"]["northDeg"] = 90
+                    reviewed["settings"]["days"] = 30
+                other = self.workspace("/planner/#layout")
+                other.set_input_files("#plan-file", {
+                    "name":"handover.json", "mimeType":"application/json",
+                    "buffer":json.dumps(reviewed).encode(),
+                })
+                expect(other.locator("#message")).to_contain_text("Opened")
+                other.click("#drawing-tab")
+                label = "DRAFT" if edited else "REVIEWED"
+                expect(other.locator(".fd-issue")).to_contain_text(label)
+                other.reload()
+                expect(other.locator(".fd-issue")).to_contain_text(label)
+                other.click("#survey-trigger")
+                issue = json.loads(self.download(other, "#save-plan"))["issue"]
+                if edited:
+                    self.assertEqual(issue["revision"], source["revision"] + 1)
+                    self.assertEqual(issue["parentRevisionId"], source["revisionId"])
+                    self.assertNotEqual(issue["revisionId"], source["revisionId"])
+                else:
+                    self.assertEqual(issue, source)
+                svg = self.download(other, "[data-act=svg]").decode()
+                self.assertIn(label, svg)
+                self.assertIn(issue["revisionId"], svg)
+                other.close()
+
     def test_independent_handoffs_have_distinct_sheet_keys(self):
         page = self.workspace("/planner/#layout")
         page.click("#survey-trigger")
@@ -319,9 +381,10 @@ class Workspace(unittest.TestCase):
         ])
         page.click("#drawing-tab")
         page.click(".fd-review")
-        expect(page.locator("#survey-trigger")).to_be_in_viewport()
-        expect(page.locator("#review-plan")).to_be_focused()
-        page.click("#review-plan")
+        expect(page.locator("#survey-file")).not_to_have_attribute("open", "")
+        expect(page.locator(".fd-approve")).to_be_focused()
+        page.click(".fd-approve")
+        expect(page.locator(".fd-issue")).to_contain_text("REVIEWED")
         svg = self.download(page, "[data-act=svg]").decode()
         for label in ("REVIEWED", "Z1 · PoCA ROI 3", "Z2 · PoCA ROI 3", "PoCA ROI 4"):
             self.assertTrue(label in svg, f"Missing drawing label {label}")
