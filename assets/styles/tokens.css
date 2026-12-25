@@ -44,5 +44,11 @@
   --fibre-truth: #58daf7;
   --fibre-fit: #8da8ff;
   --image-bg: #09131e;
+  /* Material truth, shared by the slice canvas and 3D outlines.
+     The six calibrated scattering-density stops are defined separately. */
+  --image-void: #ffb547;
+  --image-corrosion: #ff5c6c;
+  --image-rebar: rgba(255,255,255,0.55);
+  --image-slab-face: rgba(169,180,191,0.5);
   --shadow: #142d4224;
 }

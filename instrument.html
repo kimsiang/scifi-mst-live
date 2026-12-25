@@ -98,7 +98,7 @@
                 <dt>MC</dt><dd>Monte Carlo simulation provides the reference values.</dd>
                 <dt>PoCA</dt><dd>Point of closest approach between the incoming and outgoing track fits.</dd>
               </dl>
-              <p>In the survey workspace, choose <strong>Mark ROI in survey</strong> to pause on a fit inside the structure. Confirm the region of interest with <strong>Add ROI at PoCA</strong>.</p>
+              <p>In the survey workspace, choose <strong>Preview ROI in survey</strong> to inspect a fit inside the structure. Select <strong>Add 50 mm ROI</strong> to create a region of interest at the fitted point.</p>
             </details>
             <span class="sr" role="status" id="step-status"></span>
             <div class="transport">
@@ -108,7 +108,7 @@
               <div class="pace"><label class="sr" for="playback-rate">Playback rate</label><select id="playback-rate" title="Playback rate, in events per second"><option value="2000">0.5 event/s</option><option value="1000">1 event/s</option><option value="500" selected>2 events/s</option><option value="150">6.7 events/s</option></select></div>
             </div>
             <div class="event-actions">
-              <button type="button" id="survey-roi" class="plain-button" hidden>Mark ROI in survey</button>
+              <button type="button" id="survey-roi" class="plain-button" hidden>Preview ROI in survey</button>
               <button type="button" class="plain-button" id="shortcuts" aria-expanded="false" aria-controls="playback-keys">Keyboard shortcuts</button>
             </div>
             <div id="playback-keys" hidden>
@@ -219,8 +219,24 @@ import { DEFAULT_PAIR, displayEventId, FIRST_SEED, SEED_STEP } from './planner/e
    APP — parameters, accumulators, image reconstruction, UI, and the three.js scene.
    ===================================================================================================== */
 const $ = (id) => document.getElementById(id);
+const tokens = getComputedStyle(document.documentElement);
+const truthColors = {
+  void: tokens.getPropertyValue('--image-void').trim(),
+  corrosion: tokens.getPropertyValue('--image-corrosion').trim(),
+  rebar: tokens.getPropertyValue('--image-rebar').trim(),
+  slab: tokens.getPropertyValue('--image-slab-face').trim()
+};
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const nf = (v, d = 0) => (v == null || !isFinite(v)) ? '–' : v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const numberFormats = new Map();
+function nf(value, digits = 0) {
+  if (value == null || !isFinite(value)) return '–';
+  if (!numberFormats.has(digits)) {
+    numberFormats.set(digits, new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: digits, maximumFractionDigits: digits
+    }));
+  }
+  return numberFormats.get(digits).format(value);
+}
 
 const P = {...DEF};
 const options = new URLSearchParams(location.search);
@@ -264,9 +280,36 @@ if (embedded && options.has('parameters')) {
 // Keep the applied simulation and its typed arrays untouched while editing geometry.
 const draft = primary ? physicalParameters(P, {live:true}) : P;
 const physicalSnapshot = (values = P) => JSON.stringify(physicalParameters(values, {live:true}));
-if (primary) $('tuneTag').textContent = 'Review geometry edits before applying. The detector shows the current run until you apply.';
 let appliedPhysical = primary ? physicalSnapshot() : null;
 let requestedPhysical = null, changedSetup = false;
+const configuration = document.querySelector('.tune');
+function labelConfiguration() {
+  const dimensions = setup => nf(setup.detX) + ' × ' + nf(setup.detY) + ' mm';
+  $('assembly-title').textContent = configuration.open || changedSetup
+    ? 'Applied detector · ' + dimensions(P) : 'Detector assembly';
+  $('tuneTag').classList.toggle('edited', changedSetup);
+  $('tuneTag').textContent = changedSetup
+    ? 'Edited settings · ' + dimensions(draft) + ' active area'
+    : 'Review geometry edits before applying them to the survey.';
+}
+if (primary) {
+  labelConfiguration();
+  configuration.addEventListener('toggle', () => {
+    labelConfiguration();
+    // Opening the drawer at the foot of the viewport should reveal its first fields.
+    // A jump from the comparison dialog already centres the requested control.
+    if (configuration.open && document.activeElement === configuration.querySelector('summary')) {
+      configuration.scrollIntoView({block:'start'});
+    }
+  });
+  // A pending edit adds a review bar above the frame, reducing its usable height.
+  window.addEventListener('resize', () => {
+    const field = document.activeElement;
+    if (!configuration.open || !configuration.contains(field)) return;
+    const rect = field.getBoundingClientRect();
+    if (rect.bottom > innerHeight - 6 || rect.top < 6) field.scrollIntoView({block:'center'});
+  });
+}
 function reportSetupChange(applied = false) {
   if (!primary) return;
   const changed = physicalSnapshot(draft) !== appliedPhysical;
@@ -283,6 +326,7 @@ function reportSetupChange(applied = false) {
   }
   if (applied || changed || changedSetup) {
     changedSetup = changed;
+    labelConfiguration();
     parent.postMessage({type:'scifi:live-dirty', dirty:changed, applied}, location.origin);
   }
 }
@@ -382,7 +426,14 @@ function stGrow(need) {
 const RING = 20000;
 const S = { gen: 0, trig: 0, acc: 0, directionOnly: 0, stop: 0, out: 0, fail: 0, elig: 0, match: 0, lElig: 0, lMatch: 0, res: new Float32Array(RING), nres: 0, dth: new Float32Array(RING), ndth: 0,
   cellE: new Float64Array(25), cellM: new Float64Array(25) };
-function resetStats() { Object.assign(S, { gen: 0, trig: 0, acc: 0, directionOnly: 0, stop: 0, out: 0, fail: 0, elig: 0, match: 0, lElig: 0, lMatch: 0, nres: 0, ndth: 0 }); S.cellE.fill(0); S.cellM.fill(0); ST.n = 0; }
+function resetStats() {
+  Object.assign(S, { gen: 0, trig: 0, acc: 0, directionOnly: 0, stop: 0, out: 0, fail: 0,
+    elig: 0, match: 0, lElig: 0, lMatch: 0, nres: 0, ndth: 0 });
+  S.cellE.fill(0);
+  S.cellM.fill(0);
+  ST.n = 0;
+  displayedTrials = -1;
+}
 
 function account(ev) {
   S.gen++;
@@ -641,7 +692,7 @@ function drawSlice(cv, mode, sc, range) {
   const nx = IMG.nx, nb = mode === 'xy' ? IMG.ny : IMG.nz;
   const spanX = nx * IMG.v, spanB = nb * IMG.v;
   const b0 = mode === 'xy' ? IMG.y0 : IMG.z0;
-  const padL = 42, padB = 32, padT = 8, padR = 14;
+  const padL = 57, padB = 34, padT = 8, padR = 18;
   const pw = Math.min(W - padL - padR, 330 * spanX / spanB), ph = pw * spanB / spanX;
   const H = Math.round(ph + padT + padB);
   cv.style.aspectRatio = `${W} / ${H}`;
@@ -666,7 +717,7 @@ function drawSlice(cv, mode, sc, range) {
   // truth overlay
   if ($('sh_truth').checked) {
     ctx.save(); ctx.beginPath(); ctx.rect(gx, gy, gw, gh); ctx.clip();
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = truthColors.rebar; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
     for (const b of G.bars) {
       if (mode === 'xy') { const dz = zc - b.z; if (Math.abs(dz) >= b.r) continue; const hw = Math.sqrt(b.r * b.r - dz * dz);
         if (b.ax === 0) { ctx.strokeRect(X(-G.obj.HX), Yv(b.a + hw), X(G.obj.HX) - X(-G.obj.HX), Yv(b.a - hw) - Yv(b.a + hw)); }
@@ -678,26 +729,26 @@ function drawSlice(cv, mode, sc, range) {
     ctx.setLineDash([]);
     const v = G.void;
     if (v) { const ok = mode === 'xy' ? Math.abs(zc - v.cz) < v.h : Math.abs(yc - v.cy) < v.h;
-      if (ok) { ctx.strokeStyle = '#FFB547'; ctx.lineWidth = 1.5; const b2 = mode === 'xy' ? v.cy : v.cz;
+      if (ok) { ctx.strokeStyle = truthColors.void; ctx.lineWidth = 1.5; const b2 = mode === 'xy' ? v.cy : v.cz;
         ctx.strokeRect(X(v.cx - v.h), Yv(b2 + v.h), X(v.cx + v.h) - X(v.cx - v.h), Yv(b2 - v.h) - Yv(b2 + v.h)); } }
     const cb = G.corr;
     if (cb) { const c = cb.corr; let ok, y0, y1;
       if (mode === 'xy') { ok = Math.abs(zc - cb.z) < cb.r; y0 = cb.a - cb.r; y1 = cb.a + cb.r; } else { ok = Math.abs(yc - cb.a) < cb.r; y0 = cb.z - cb.r; y1 = cb.z + cb.r; }
-      if (ok) { ctx.strokeStyle = '#FF5C6C'; ctx.lineWidth = 1.5; ctx.strokeRect(X(c.c - c.h), Yv(y1), X(c.c + c.h) - X(c.c - c.h), Yv(y0) - Yv(y1)); } }
-    if (mode === 'xz') { ctx.strokeStyle = 'rgba(169,180,191,0.5)'; ctx.setLineDash([2, 4]);
+      if (ok) { ctx.strokeStyle = truthColors.corrosion; ctx.lineWidth = 1.5; ctx.strokeRect(X(c.c - c.h), Yv(y1), X(c.c + c.h) - X(c.c - c.h), Yv(y0) - Yv(y1)); } }
+    if (mode === 'xz') { ctx.strokeStyle = truthColors.slab; ctx.setLineDash([2, 4]);
       for (const z of [-G.obj.HZ, G.obj.HZ]) { ctx.beginPath(); ctx.moveTo(gx, Yv(z)); ctx.lineTo(gx + gw, Yv(z)); ctx.stroke(); } ctx.setLineDash([]); }
     ctx.restore();
   }
   // axes
   ctx.strokeStyle = 'rgba(110,160,255,0.35)'; ctx.lineWidth = 1; ctx.strokeRect(gx + 0.5, gy + 0.5, gw - 1, gh - 1);
-  ctx.fillStyle = '#b8cbd8'; ctx.font = '11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ctx.fillStyle = '#b8cbd8'; ctx.font = '12px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   const tick = (span) => span > 1200 ? 400 : span > 600 ? 200 : span > 250 ? 100 : 50;
   const tx = tick(spanX);
   for (let x = Math.ceil(IMG.x0 / tx) * tx; x <= -IMG.x0 + 1e-6; x += tx) ctx.fillText(String(x), X(x), gy + gh + 4);
   ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
   const ty = tick(spanB);
   for (let y = Math.ceil(b0 / ty) * ty; y <= -b0 + 1e-6; y += ty) ctx.fillText(String(y), gx - 4, Yv(y));
-  ctx.save(); ctx.translate(Math.max(9, gx-35), gy + gh / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.fillText(mode === 'xy' ? 'y mm' : 'z mm', 0, 0); ctx.restore();
+  ctx.save(); ctx.translate(Math.max(9, gx-48), gy + gh / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.fillText(mode === 'xy' ? 'y mm' : 'z mm', 0, 0); ctx.restore();
   ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText('x (mm)', gx + gw / 2, H);
   if (mode === 'xy') $('zLab').textContent = `z = ${zc} mm${Math.abs(zc) > G.obj.HZ ? ' · outside slab' : ''}`;
   else $('yLab').textContent = `y = ${yc} mm`;
@@ -1172,13 +1223,29 @@ function showEvent(ev, seed, tries, replay) {
   log.prepend(line); while (log.children.length > 3) log.lastChild.remove();
   syncReplayControls();
 }
+// Sort a copy in double precision. The ring retains acquisition order, and
+// the original upper-median convention applies to both even-sized samples.
+const deviations = new Float64Array(RING);
 function robustSigma(arr, n) {
-  const m = Math.min(n, arr.length); if (m < 30) return NaN; const a = Array.from(arr.subarray(0, m)).sort((x, y) => x - y);
-  const med = a[m >> 1]; const dev = a.map(x => Math.abs(x - med)).sort((x, y) => x - y); return 1.4826 * dev[m >> 1];
+  const size = Math.min(n, arr.length);
+  if (size < 30) return NaN;
+  const values = deviations.subarray(0, size);
+  values.set(arr.subarray(0, size));
+  values.sort();
+  const median = values[size >> 1];
+  for (let i = 0; i < size; i++) values[i] = Math.abs(values[i] - median);
+  values.sort();
+  return 1.4826 * values[size >> 1];
 }
 function rmsCore(arr, n, cut) { const m = Math.min(n, arr.length); if (m < 30) return NaN; let s = 0, s2 = 0, k = 0;
   for (let i = 0; i < m; i++) { const x = arr[i]; if (Math.abs(x) <= cut) { s += x; s2 += x * x; k++; } } if (k < 10) return NaN; const mu = s / k; return Math.sqrt(Math.max(0, s2 / k - mu * mu)); }
 const chip = (ok) => ok == null ? '' : `<span class="chip ${ok ? 'ok' : 'no'}">${ok ? 'Within target' : 'Outside target'}</span>`;
+const performancePanel = document.querySelector('.performance');
+let displayedTrials = -1;
+let displayedSigma;
+performancePanel.addEventListener('toggle', () => {
+  if (performancePanel.open) scheduleFrame();
+});
 function angularSampleLabel() {
   const tracks = Math.min(S.ndth, RING) / 2;
   const sample = tracks === 1 ? '1 track' : nf(tracks) + ' tracks';
@@ -1186,24 +1253,35 @@ function angularSampleLabel() {
     (S.ndth > RING ? 'last ' : '') + sample + ' · resolution = 1.4826 × MAD';
 }
 function updateKpi() {
+  // The Parts inspector and run review also read these totals while the
+  // performance panel is collapsed. Only the panel needs the distribution.
+  $('nev').textContent = `${nf(S.acc)} ${S.acc === 1 ? 'track' : 'tracks'} · ${nf(S.gen)} μ`;
+  const area = P.detX * P.detY / 100;
+  const seconds = S.gen / (SIM.FLUX.phi * area);
+  $('k_rate').textContent = `${nf(SIM.FLUX.phi * area * (S.gen ? S.acc / S.gen : 0) * 60, 0)}/min`;
+  if (!performancePanel.open) return;
+  if (displayedTrials === S.gen) {
+    drawHist(displayedSigma);
+    return;
+  }
+  displayedTrials = S.gen;
   const eff = S.elig ? S.match / S.elig : NaN;
   $('k_eff').innerHTML = isFinite(eff) ? `${nf(eff * 100, 1)}%${chip(eff >= 0.95)}` : '–';
   $('k_effr').textContent = `target ≥ 95% · fibre layer ${S.lElig ? nf(100 * S.lMatch / S.lElig, 1) + '%' : '–'}`;
   const sp = rmsCore(S.res, S.nres, 2 * G.pitch * P.gang);
   $('k_pos').innerHTML = isFinite(sp) ? `${nf(sp, 3)}${chip(sp < 1.0)}` : '–';
-  const sa = robustSigma(S.dth, S.ndth);
+  displayedSigma = robustSigma(S.dth, S.ndth);
   $('angle-sample').textContent = angularSampleLabel();
-  $('k_ang').innerHTML = isFinite(sa) ? `${nf(sa, 2)}${chip(sa < 5)}` : '–';
+  $('k_ang').innerHTML = isFinite(displayedSigma)
+    ? `${nf(displayedSigma, 2)}${chip(displayedSigma < 5)}` : '–';
   let mn = Infinity, mx = -Infinity, ok = true;
   for (let i = 0; i < 25; i++) { if (S.cellE[i] < 200) { ok = false; break; } const e = S.cellM[i] / S.cellE[i]; mn = Math.min(mn, e); mx = Math.max(mx, e); }
   const uni = ok ? (mx - mn) / ((mx + mn) / 2) : NaN;
   $('k_uni').innerHTML = isFinite(uni) ? `${nf(uni * 100, 1)}%${chip(uni < 0.05)}` : '<span style="font-size:12px;color:var(--dim)">Collecting samples</span>';
-  $('nev').textContent = `${nf(S.acc)} ${S.acc === 1 ? 'track' : 'tracks'} · ${nf(S.gen)} μ`;
-  const area = P.detX * P.detY / 100, T = S.gen / (SIM.FLUX.phi * area);
-  $('k_exp').textContent = T < 120 ? `${nf(T, 0)} s` : T < 7200 ? `${nf(T / 60, 1)} min` : `${nf(T / 3600, 1)} h`;
+  $('k_exp').textContent = seconds < 120 ? `${nf(seconds)} s` :
+    seconds < 7200 ? `${nf(seconds / 60, 1)} min` : `${nf(seconds / 3600, 1)} h`;
   $('k_acc').textContent = S.gen ? `${nf(100 * S.acc / S.gen, 1)}%` : '–';
-  $('k_rate').textContent = `${nf(SIM.FLUX.phi * area * (S.gen ? S.acc / S.gen : 0) * 60, 0)}/min`;
-  drawHist(sa);
+  drawHist(displayedSigma);
 }
 function drawHist(sig) {
   const cv = $('hist'); if (!cv.offsetParent) return; const dpr = Math.min(2, devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight;
@@ -1214,9 +1292,9 @@ function drawHist(sig) {
   for (let i = 0; i < n; i++) { const b = Math.floor((S.dth[i] + R) / (2 * R) * NB); if (b >= 0 && b < NB) h[b]++; }
   const mx = Math.max(...h), bw = W / NB;
   c.fillStyle = '#237b73';
-  for (let b = 0; b < NB; b++) { const hh = (H - 12) * h[b] / mx; c.fillRect(b * bw + 0.5, H - 12 - hh, bw - 1, hh); }
-  c.strokeStyle = 'rgba(138,162,183,0.6)'; c.beginPath(); c.moveTo(W / 2, 0); c.lineTo(W / 2, H - 12); c.stroke();
-  c.fillStyle = '#44586a'; c.font = '11px monospace'; c.textBaseline = 'bottom';
+  for (let b = 0; b < NB; b++) { const hh = (H - 15) * h[b] / mx; c.fillRect(b * bw + 0.5, H - 15 - hh, bw - 1, hh); }
+  c.strokeStyle = 'rgba(138,162,183,0.6)'; c.beginPath(); c.moveTo(W / 2, 0); c.lineTo(W / 2, H - 15); c.stroke();
+  c.fillStyle = '#44586a'; c.font = '12px monospace'; c.textBaseline = 'bottom';
   c.textAlign = 'left'; c.fillText(`−${nf(R, 1)}`, 0, H); c.textAlign = 'right'; c.fillText(`+${nf(R, 1)} mrad`, W, H); c.textAlign = 'center'; c.fillText('0', W / 2, H);
 }
 
@@ -1605,7 +1683,7 @@ function buildSlab() {
           const pa = m.geometry.attributes.position; for (let i = 0; i < pa.count; i++) { const k = 1 + rr(-0.22, 0.22); pa.setX(i, pa.getX(i) * k); pa.setZ(i, pa.getZ(i) * k); } m.geometry.computeVertexNormals();
           for (let i = 0; i < 26; i++) { const fl = new THREE.Mesh(new THREE.TetrahedronGeometry(rr(1.2, 3.4)), M.rust);
             const an = rr(0, 6.28), rd = b.r * rr(0.8, 1.5); fl.position.copy(V3(c.c + rr(-c.h, c.h), b.a + Math.cos(an) * rd, b.z + Math.sin(an) * rd)); fl.rotation.set(rr(0, 3), rr(0, 3), 0); s.add(fl); } }
-        s.add(boxEdges(c.c, b.a, b.z, c.h + 6, b.r * 1.9, b.r * 1.9, 0xFF5C6C, 0.85)); }
+        s.add(boxEdges(c.c, b.a, b.z, c.h + 6, b.r * 1.9, b.r * 1.9, truthColors.corrosion, 0.85)); }
       else cyl(b.r, 2 * o.HX, steelFor(2 * o.HX, 2 * b.r), V3(0, b.a, b.z), 0);
     } else cyl(b.r, 2 * o.HY, steelFor(2 * o.HY, 2 * b.r), V3(b.a, 0, b.z), 1);
   }
@@ -1615,7 +1693,7 @@ function buildSlab() {
       const sx = x * k * (0.8 + 0.2 * v.h / n), sy = y * k * (0.8 + 0.2 * v.h / n), sz = z * k * (0.8 + 0.2 * v.h / n); pa.setXYZ(i, sx, sy, sz); }
     g.computeVertexNormals();
     const m = new THREE.Mesh(g, stdMat({ map: rep(T.concSec, 0.6, 0.6), bumpMap: rep(T.concSec, 0.6, 0.6), bumpScale: 3, color: 0x55524C, roughness: 1 }));
-    m.position.copy(V3(v.cx, v.cy, v.cz)); s.add(m); s.add(boxEdges(v.cx, v.cy, v.cz, v.h, v.h, v.h, 0xFFB547, 0.95)); }
+    m.position.copy(V3(v.cx, v.cy, v.cz)); s.add(m); s.add(boxEdges(v.cx, v.cy, v.cz, v.h, v.h, v.h, truthColors.void, 0.95)); }
 }
 function buildReadout() {
   const T = textures(), M = T.M, { px, py, zFloor, fo } = STAND, s = grp.ro;
@@ -2362,7 +2440,7 @@ function advanceSimulation() {
   }
   const {size, firstTrial, firstTrack, started} = burst;
   const deadline = started + BATCH_TIME_MS;
-  const end = Math.min(deadline, performance.now() + (primary ? 7 : 28));
+  const end = Math.min(deadline, performance.now() + 7);
   const trialLimit = batchTrialLimit();
   while (S.acc - firstTrack < size && S.gen < trialLimit && ST.n < CAP && performance.now() < end) {
     account(SIM.simulate(G, false));
@@ -2378,7 +2456,11 @@ function advanceSimulation() {
     burst.warned = true;
     $('burst-status').textContent = lowAcceptanceHelp;
   }
-  $('burst-progress').textContent = batchProgress();
+  const now = performance.now();
+  if (!burst.lastProgress || now - burst.lastProgress >= 100) {
+    $('burst-progress').textContent = batchProgress();
+    burst.lastProgress = now;
+  }
   if (Math.random() < 0.35) SFX.tick(Math.random() * 1.6 - 0.8);
 }
 function rebuildAll() {

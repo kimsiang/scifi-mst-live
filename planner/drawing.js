@@ -3,12 +3,9 @@ import { PRINT_PIXELS_PER_MM, withPrintDensity } from './png.js';
 import { clearanceEnvelope } from './clearance.js';
 import { detectorPairs } from './physics.js';
 import { corrosionSummary, instrumentCompatibility } from './model.js';
+import { sheetColors as colors } from './visual-roles.js';
 
 const namespace = 'http://www.w3.org/2000/svg';
-const colors = {
-  paper: '#ffffff', ink: '#162c44', muted: '#455c72', line: '#b6c6ce', grid: '#e6edf0',
-  upper: '#285e9c', lower: '#126a64', roi: '#976020', exclusion: '#a53b52', cut: '#a2365e'
-};
 const layerNames = {parts: 'Structure', panels: 'Detectors', zones: 'ROI and exclusions', dimensions: 'Dimensions', labels: 'Labels'};
 const printLabelMm = 3.2;
 const precisionNote = 'Lengths and coordinates rounded to 0.01 mm · Full values in survey JSON';
@@ -148,9 +145,9 @@ function viewTransform(range,box,choice){
 }
 function paint(o,type,ink){
   if(type==='clearance')return {stroke:colors.muted,fill:'none',dash:'1.8 1.2'};
-  if(type==='parts')return {stroke:ink,fill:'#dfe8ed',dash:null};
-  if(type==='panels')return o.role==='upper'?{stroke:colors.upper,fill:'#cbdff4'}:{stroke:colors.lower,fill:'#c5e6dd'};
-  return o.kind==='roi'?{stroke:colors.roi,fill:'#fae8b6',dash:'1.8 1'}:{stroke:colors.exclusion,fill:'#f7d4d9',dash:'3 1'};
+  if(type==='parts')return {stroke:ink,fill:colors.fill.part,dash:null};
+  if(type==='panels')return {stroke:colors[o.role],fill:colors.fill[o.role]};
+  return {stroke:colors[o.kind],fill:colors.fill[o.kind],dash:o.kind==='roi'?'1.8 1':'3 1'};
 }
 function shortText(value,n){const s=String(value??'');return s.length>n?s.slice(0,n-1)+'…':s;}
 function drawBox(group,points,fill,stroke,width,dash){
@@ -852,7 +849,7 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
       <p class="fd-blocked" role="status" hidden></p>
       <p class="fd-draft" hidden>Unresolved clearance conflicts. Every export is marked DRAFT.</p>
       <p class="fd-print-guide">Print <strong data-paper></strong> landscape at 100% with zero margins and browser headers and footers off. Check the printed scale bar.</p>
-      <p class="fd-issue" role="status"><strong></strong><span class="fd-scope"></span><span class="fd-name"></span><span></span></p>
+      <p class="fd-issue" role="status"><span><strong></strong> · <b class="fd-name"></b></span><span class="fd-scope"></span><span></span></p>
       <div class="fd-warn fd-export-warning" hidden>
         <span data-reason id="fd-export-reason"></span>
         <button type="button" data-act="auto-fit" aria-describedby="fd-export-reason">Auto fit</button>

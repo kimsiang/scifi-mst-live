@@ -155,6 +155,8 @@ input[type=range] { min-width: 0; min-height: 24px; }
 .audio { margin-top: .6rem; }
 .panel > summary { padding: .8rem 1rem; color: var(--ink); }
 .panel[open] > summary { border-bottom: 1px solid var(--line); }
+.tune { scroll-margin-block-start: .8rem; }
+#tuneTag.edited { color: var(--amber); font-weight: 650; }
 .tune .tabs { width: 100%; margin: .55rem 0 .65rem; }
 .tabs button { flex: 1; }
 .grp { font-weight: 650; font-size: .9rem; margin:.95rem 0 .35rem; }
@@ -270,7 +272,7 @@ input[type=range] { min-width: 0; min-height: 24px; }
 .compact-playback .page-head { margin-bottom: .25rem; }
 .compact-playback .page-head p { display: none; }
 .compact-playback .assembly-head { padding-block: .25rem; }
-.compact-playback .assembly-head h2 { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.compact-playback .console-grid:not(:has(.tune[open])) .assembly-head h2 { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 .compact-playback .camera { width: 100%; }
 .compact-playback .camera button { flex: 1; }
 @media (min-width: 611px) and (max-height: 480px) {
@@ -287,6 +289,33 @@ input[type=range] { min-width: 0; min-height: 24px; }
 }
 
 /* Keep the instrument readable when the text size changes independently of the viewport. */
+@media (min-width: 921px) {
+  @container instrument (width > 37rem) {
+    /* The live assembly follows the editor. Keep slices accessible above it. */
+    .console-grid:has(.tune[open]) .visual-column {
+      align-self: stretch;
+      grid-template-rows: auto 1fr;
+      align-items: start;
+    }
+    .console-grid:has(.tune[open]) .assembly {
+      grid-row: 2;
+      position: sticky;
+      top: .8rem;
+      display: flex;
+      flex-direction: column;
+      height: min(100dvh - 3.2rem, 880px);
+      min-height: min-content;
+    }
+    .console-grid:has(.tune[open]) .stagebox {
+      height: auto;
+      flex: 1 0 180px;
+    }
+  }
+  @container controls (max-width: 32rem) {
+    .console-grid:has(.tune[open]) :is(.assembly-head, .spec-strip div) { padding-block: .35rem; }
+    .console-grid:has(.tune[open]) .legend { padding: .32rem .5rem; gap: .25rem .5rem; }
+  }
+}
 @container instrument (max-width: 37rem) {
   .console-grid { display: flex; flex-direction: column; align-items: stretch; }
   .visual-column, .inspection-column { display: contents; }

@@ -11,14 +11,16 @@ Plan a detector deployment, inspect individual simulated muons in that layout, e
 1. **Events** opens the SciFi-MST Live instrument console for the example reinforced-concrete survey. Orbit the detector, use the camera presets, step through cosmic muons, and inspect the scattering-density slices. **Survey overlay** places the selected muon in survey coordinates alongside the planned regions of interest (ROIs). Both views remember their camera while you switch between them.
 2. In **Layout**, select a detector to edit its footprint, elevation and yaw. Drag a selected item to move it, or enter surveyed coordinates in millimetres. Use **Add object** for another detector, an ROI, a keep-clear box or a dimension. Open the survey file menu in the masthead and choose **New plan** to start an empty survey.
 3. Use **Import CAD** for registered multipart OBJ or ASCII/binary STL files. Select the source units before importing. The importer retains shared coordinates and separate model components. Use a tessellated mesh export from CAD. The planner accepts up to 12,000 triangles per plan.
-4. Select **Inspect events** from a detector or an exposure row to open that pair. The **Instrument** and **Survey overlay** switches share the selected fibre event, including its fitted tracks, cluster positions and PoCA. Choose **Review** to compare instrument changes, then **Apply to survey** to commit them. Offset arms and arbitrary CAD assemblies open in the survey overlay, which explains the available event model.
+4. Select **Inspect events** from a detector or an exposure row to open that pair. The **Instrument** and **Survey overlay** switches share the selected fibre event, including its fitted tracks, cluster positions and PoCA. Choose **Review** to compare instrument changes, then **Apply and start new run** to commit them. To keep the current run, choose **Back**, then **Discard**. Offset arms and arbitrary CAD assemblies open in the survey overlay, which explains the available event model.
 5. Open **Exposure**. The planner pairs every upper panel with each lower panel beneath it. Enter the deployment duration and local flux assumptions to see the expected coincidences for each pair and region of interest (ROI).
 6. In **Field drawing**, set the section line and north direction. Choose the sheet size, plan scale, section scale and layers. Export **SVG** or **PNG**, or use **Print / PDF** with landscape paper at 100% to preserve the stated scales. Check the scale bar on the physical print.
 7. In the survey file menu, **Save plan** downloads editable JSON with the geometry, fields and drawing preferences. **Open plan** restores it on another device. The working draft is also saved in the current browser when space is available. The Undo action in the file menu names the change it will reverse.
 
+Plan files include the setup and marked regions with their source fits. The accumulated event sample lives in the current tab. A temporary zero rate or an incompatible preview suspends it. Restore the original detector pair, origin and settings to resume. Starting a different run or reloading the page clears the sample.
+
 ### From a muon to a field plan
 
-In the example survey, open **Events**, pause on a reconstructed muon and select **Mark ROI in survey** for an eligible fit. This opens **Survey overlay** with the region action focused. Compare the simulated path with the two fitted segments. Use **Previous** and **Next** to browse the event history. **Add ROI at PoCA** creates an editable 50 mm inspection cube for a fitted PoCA inside the structure bounds and between the arms. In **Exposure**, read the expected coincidences through that ROI, or select **Inspect events** on another detector pair. **Field drawing** uses the same volumes for the field team.
+In the example survey, open **Events**, pause on a reconstructed muon and select **Preview ROI in survey** for an eligible fit. This opens **Survey overlay** with the region action focused. Compare the simulated path with the two fitted segments. Use **Previous** and **Next** to browse the event history. **Add 50 mm ROI** creates an editable cube at a fitted PoCA inside the structure bounds and between the arms. The survey revision advances when you add the region. In **Exposure**, read the expected coincidences through that ROI, or select **Inspect events** on another detector pair. **Field drawing** uses the same volumes for the field team.
 
 | Event source | Applies to | Readouts |
 | --- | --- | --- |
@@ -58,6 +60,12 @@ Each simulated tracker arm becomes **one horizontal effective plane** at the mea
 The forecast integrates a configurable vertical intensity with an approximate cos²θ angular distribution over both finite apertures. It includes geometrical projection, pair efficiency and a user-supplied site transmission factor. Material labels do not determine this factor. A pair contributes to the combined ROI count once when its ray segment intersects any ROI. A muon crossing several pairs can produce several coincidences. The pair integral uses adaptive quadrature. For centre-plane separation H and horizontal displacement r, the kernel H⁴/(H²+r²)³ is the planar Laplacian of [log(1+r²/H²) + r²/(H²+r²)]/8. Integrating over the two rectangular boundaries reduces the numerical work. Direct aperture quadrature avoids cancellation at large distances. Counts through partial ROIs use adaptive sampling. A full-coverage ROI inherits the pair’s integration error. The numerical error estimate excludes uncertainty in site flux, transmission and detector response. A site count prediction requires measured flux or transmission and detector calibration. The separate Python research framework provides the transport and reconstruction studies.
 
 [Sea-level muon intensity and angular distribution, Particle Data Group §30.3.1](https://pdg.lbl.gov/2022/reviews/rpp2022-rev-cosmic-rays.pdf)
+
+### Reading the overlays
+
+In the detector and slices, amber outlines mark voids and coral outlines mark section loss on the bottom reinforcement. Dashed lines distinguish rebar from the slab faces. Turning off the bottom mesh suspends section loss and keeps the requested settings. The density legend uses its own six calibrated stops.
+
+The [viewport tokens](assets/styles/tokens.css) define the material overlays. [Survey and print colours](planner/visual-roles.js) distinguish the upper and lower arms, structures, inspection regions and exclusions. The field sheet embeds the print inks and uses separate dash patterns for ROI and exclusion boundaries.
 
 ## Run locally and verify
 
@@ -103,6 +111,7 @@ Run `node tests/verify-transport.mjs` for a longer comparison of display and bat
 - **v2.9.0-rc.2** — Interactive events borrow the simulator without advancing or rewinding the batch sequence. The angular KPI and histogram pool x and y residuals for up to 10,000 accepted tracks. The cloud, slices and 3D frame use the same voxel boundaries. Ties at the mesh limit are sampled across the image, with drawn and qualifying counts shown.
 - **v2.9.0-rc.3** — Count fibres at exact pitch boundaries, suspend bottom-bar corrosion when its mesh is absent, and clip the stopping step to the remaining muon range.
 - **v2.9.0-rc.4** — Keep a run through zero exposure, reopening a matching plan and reversible geometry changes. Protect drafts, make presets atomic and put scale recovery beside exports.
+- **v2.9.0** — Keep the applied detector in view while editing, bring playback beside the survey, clarify ROI creation, and identify the active site on phones. Group object and file actions by task. Reuse number formatters and compute the angular distribution on demand. Survey and field sheet colours share named roles.
 
 ### Browser acceptance
 

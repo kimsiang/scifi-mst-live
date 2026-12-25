@@ -6,6 +6,7 @@ import { formatMm, formatMrad, LIMITS, zoneLabel } from './model.js';
 
 const MEMORY = 64;
 const INTERVAL_MS = 1200;
+const ADD_ROI = 'Add 50 mm ROI';
 const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const momentum = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const coords = value => value.map(formatMm).join(', ');
@@ -130,7 +131,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   const points = element('dl', 'evt-values');
   locations.append(element('p', 'evt-note', 'Simulated path at each arm midplane in survey (world) coordinates, x, y, z in mm.'), points);
   const actions = element('div', 'evt-actions');
-  const mark = button('Add ROI at PoCA', () => {
+  const mark = button(ADD_ROI, () => {
     const event = history[cursor]?.event;
     const existing = existingROI?.(event, selected, inspection);
     if (existing || !markUnavailable(event)) {
@@ -158,7 +159,8 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
   openLayout.setAttribute('aria-describedby', reason.id);
   fitActions.append(mobileFit, mark);
   player.append(mobileNumber, fitActions, transport, reason, cadence, openLayout, announcement);
-  box.append(heading, status, values, player);
+  box.append(heading, status, values);
+  (transportHost ?? box).append(player);
   const narrow = transportHost && window.matchMedia?.('(max-width: 800px)');
   const compact = transportHost && window.matchMedia?.('(max-width: 950px) and (max-height: 690px)');
   const normalPosition = transportHost?.nextElementSibling;
@@ -169,9 +171,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
       if (compact.matches) transportHost.parentElement.prepend(transportHost);
       else normalPosition.before(transportHost);
     }
-    player.className = mobile ? 'evt-player evt-mobile-player' : 'evt-player';
-    const parent = mobile ? transportHost : box;
-    if (player.parentNode !== parent) parent.append(player);
+    player.className = mobile ? 'evt-player evt-mobile-player' : 'evt-player evt-desktop-player';
   }
   if (narrow) {
     narrow.addEventListener('change', placeTransport);
@@ -259,7 +259,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     detail.hidden = !hasFibre;
     detail.disabled = Boolean(blocked);
     const existing = existingROI?.(event, selected, inspection);
-    mark.textContent = existing ? 'View existing ROI' : 'Add ROI at PoCA';
+    mark.textContent = existing ? 'View existing ROI' : ADD_ROI;
     mark.title = existing ? 'Select the existing region in Layout' : 'Add a region of interest (ROI) at the fitted point of closest approach';
     reason.textContent = existing ? 'This fit already has a region. Use Duplicate in Layout for a copy.' : markUnavailable(event);
     mark.disabled = !existing && Boolean(reason.textContent);
@@ -356,7 +356,7 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     let roiAction = '';
     if (!blocked && event?.poca && onMarkROI) {
       if (existingROI?.(event, selected, inspection)) roiAction = 'View ROI in survey';
-      else if (!markUnavailable(event)) roiAction = 'Mark ROI in survey';
+      else if (!markUnavailable(event)) roiAction = 'Preview ROI in survey';
     }
     return { pair: selection(), inspection, blocked, seed: event?.seed ?? FIRST_SEED,
       resumeSeed: event ? nextSeed : undefined, event, roiAction };

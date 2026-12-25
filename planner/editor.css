@@ -48,8 +48,13 @@
 .edi-btn svg { width: 16px; height: 16px; }
 .edi-btn:disabled { opacity: .55; cursor: progress; }
 .edi-menu, .edi-import { border-top: 1px solid var(--edi-stroke); padding: 10px 14px; background: var(--subtle); }
-.edi-menu { display: grid; gap: 4px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.edi-choice { justify-content: flex-start; border: 0; background: transparent; text-align: left; padding-inline: 5px; }
+.edi-menu { display: grid; gap: 12px; }
+.edi-choices {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 6px;
+  border: 0; margin: 0; padding: 0; min-width: 0;
+}
+.edi-choices legend { padding: 0 0 4px; color: var(--edi-muted); font-size: .8125rem; font-weight: 650; }
+.edi-choice { justify-content: flex-start; text-align: left; padding-inline: 8px; overflow-wrap: anywhere; }
 .edi-import { display: grid; gap: 9px; }
 .edi-import .edi-solid { justify-self: start; background: var(--blue); border-color: var(--blue); color: var(--surface); }
 .edi-import .edi-solid:hover { background: var(--navy); }

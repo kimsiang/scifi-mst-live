@@ -4,6 +4,7 @@ import { zoneLabel } from './model.js';
 import { buildHardwareView } from './hardware-render.js';
 import { clearanceEnvelope } from './clearance.js';
 import { displayPath } from './instrument-events.js';
+import { surveyColors as PALETTE } from './visual-roles.js';
 
 const PI = Math.PI, RAD = PI / 180;
 const ISO = { az: -57 * RAD, el: 25 * RAD };
@@ -17,13 +18,6 @@ const FACES = [
   [0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4],
   [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]
 ];
-const PALETTE = {
-  upper: ['#325688', '#5391d3', '#a4daff'],
-  lower: ['#1b6263', '#389c98', '#8aede2'],
-  roi: ['#d99338', '#f5b24f', '#ffd084'],
-  exclusion: ['#cb586b', '#dc6c75', '#ffa3a8'],
-  part: ['#344e65', '#6f889a', '#a7bac6']
-};
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const minus = (a, b) => a.map((v, i) => v - b[i]);
 const midpoint = (a, b) => a.map((v, i) => (v + b[i]) / 2);

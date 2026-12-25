@@ -50,6 +50,24 @@ test('a resumed ROI, fresh Next and replay leave the continuous batch stream int
   assert.deepEqual(Array.from({length:62},sample),baseline.slice(2));
 });
 
+test('the reusable MAD buffer preserves precision, median convention and ring order', () => {
+  const sigma = runInNewContext('const RING = 20000;\n' +
+    section('const deviations =', 'function rmsCore(') + '\nrobustSigma');
+  const data = Float32Array.from({length:20000}, (_,i) => 100 * Math.sin(i * 0.025));
+  const original = data.slice();
+  for (const count of [20002, 501, 30, 29]) {
+    if (count < 30) {
+      assert.ok(Number.isNaN(sigma(data,count)));
+      continue;
+    }
+    const sample = Array.from(data.subarray(0,count)).sort((a,b) => a-b);
+    const middle = Math.floor(sample.length / 2);
+    const deviations = sample.map(value => Math.abs(value - sample[middle])).sort((a,b) => a-b);
+    assert.equal(sigma(data,count),1.4826 * deviations[middle]);
+  }
+  assert.deepEqual(data,original);
+});
+
 test('angular resolution reports the pooled x/y sample size through wraparound', () => {
   const {S, account, angularSampleLabel, resetStats} = runInNewContext([
     section('const CAP =', '/* ---------------- scattering-density'),

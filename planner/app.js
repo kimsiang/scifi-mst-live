@@ -419,6 +419,7 @@ const events = createEvents(get('events'),{
       provenance:captureFit(event,pair,events.describeInstrument().inspection,plan.issue)};
     if (apply({...plan,zones:[...plan.zones,zone]},id,{action:'ROI addition',localFeedback:true})) {
       showPage('layout');
+      get('roi-added-revision').textContent = 'R' + plan.issue.revision;
       editor.confirmRegion();
     }
   }
@@ -447,7 +448,7 @@ function showChanges() {
   get('comparison-pair').textContent = names.join(' / ') + ' · Survey R' + plan.issue.revision;
   get('comparison-reset').textContent = 'Applying starts a new run and clears the event history, ' +
     runCounts(get('live-frame').readRunTotals()) +
-    '. Choose Discard to keep this run.';
+    '. To keep this run, choose Back, then Discard.';
   get('comparison-apply').textContent = 'Apply and start new run';
   const table = get('comparison-changes');
   table.replaceChildren();
@@ -981,17 +982,27 @@ get('use-live').onclick = () => {
   }
 };
 get('dismiss-live').onclick = () => {livePlan=null;get('offered-setup').hidden=true;};
+function showRecoverySelection() {
+  const selected = get('recover-list').selectedOptions[0];
+  get('recover-selection').textContent = selected?.dataset.description || '';
+}
+get('recover-list').addEventListener('change', showRecoverySelection);
 function recentSurveys() {
   const list = get('recover-list');
   try {
-    const options = store.list().map(({key,name,issue}) =>
-      new Option('R' + issue.revision + ' · ' + issue.revisionId.slice(0,8) + ' · ' + issue.date + ' · ' + name,key));
+    const options = store.list().map(({key,name,issue}) => {
+      const revision = 'R' + issue.revision + ' · ' + issue.revisionId.slice(0,8);
+      const option = new Option(revision + ' · ' + name,key);
+      option.dataset.description = name + ' · R' + issue.revision + ' · ' + issue.date;
+      return option;
+    });
     list.replaceChildren(...options);
   } catch (error) {
     list.replaceChildren();
     storageStatus(error);
   }
   get('recover-plan').disabled = list.disabled = !list.options.length;
+  showRecoverySelection();
 }
 fileMenu.addEventListener('toggle', () => {
   if (fileMenu.open) recentSurveys();

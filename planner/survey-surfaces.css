@@ -292,6 +292,10 @@
 #drawing .fd-layer-list label { min-height: 31px; }
 #drawing .fd-setup > .fd-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
 #drawing .fd-setup > .fd-actions [data-act=print] { grid-column: 1/-1; }
+#drawing .fd-export button { padding-inline: .32em; }
+@container sheet-settings (max-width: 18em) {
+  #drawing .fd-setup > .fd-export { grid-template-columns: minmax(0, 1fr); }
+}
 @container sheet-settings (min-width: 27em) {
   #drawing .fd-setup > .fd-fields { grid-template-columns: repeat(3,minmax(0,1fr)); }
   #drawing .fd-setup > .fd-fields > label:first-child { grid-column: auto; }

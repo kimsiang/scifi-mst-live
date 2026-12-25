@@ -331,6 +331,22 @@ class Workspace(unittest.TestCase):
         page.click("#discard-setup")
         expect(width).to_have_value("500")
 
+    def test_guide_keeps_active_run(self):
+        page = self.workspace()
+        frame = page.frame_locator("#live-frame")
+        frame.locator("#step").click()
+        event = frame.locator("#evn")
+        totals = frame.locator("#nev")
+        expect(totals).to_contain_text("2 tracks")
+        selected = event.text_content()
+        counts = totals.text_content()
+        page.context.route("https://github.com/**", lambda route: route.fulfill(body="Workspace guide"))
+        with page.expect_popup() as opened:
+            page.locator(".guide-link").click()
+        opened.value.close()
+        expect(event).to_have_text(selected)
+        expect(totals).to_have_text(counts)
+
     def test_focused_roi_handoff(self):
         page = self.workspace(width=390, height=844)
         frame = page.frame_locator("#live-frame")
@@ -343,13 +359,41 @@ class Workspace(unittest.TestCase):
         expect(frame.locator("#evn")).to_contain_text("S2674696762 · T32")
         selected = frame.locator("#evn").inner_text()
         expect(frame.locator("#kv")).to_contain_text("-12.193")
+        expect(frame.locator("#survey-roi")).to_have_text("Preview ROI in survey")
         frame.locator("#survey-roi").click()
         expect(page.locator(".evt-number")).to_have_text(selected)
+        expect(page.locator("#survey-revision")).to_have_text("R1")
         mark = page.locator(".evt-mark")
+        expect(mark).to_have_text("Add 50 mm ROI")
         expect(mark).to_be_focused()
         expect(mark).to_be_in_viewport()
         mark.click()
+        expect(page.locator("#survey-revision")).to_have_text("R2")
+        expect(page.locator("#roi-added-status")).to_contain_text("R2 · 50 mm cube")
         expect(page.locator('#object-properties [aria-label="Centre X (mm)"]')).to_have_value("-12.193")
+
+    def test_survey_playback_below_scene_with_pending_edit(self):
+        page = self.workspace(width=1440, height=900)
+        frame = page.frame_locator("#live-frame")
+        expect(frame.locator("#play")).to_have_text("Play")
+        play = page.locator("#event-transport .evt-play")
+        for edited in (False, True):
+            if edited:
+                page.click("#instrument-mode")
+                frame.locator(".tune summary").first.click()
+                width = frame.locator("#n_detX")
+                width.fill("510")
+                width.press("Enter")
+                expect(page.locator("#edited-setup")).to_be_visible()
+            page.click("#survey-mode")
+            expect(play).to_be_in_viewport(ratio=1)
+            scene = page.locator(".viewport-card").bounding_box()
+            self.assertGreaterEqual(play.bounding_box()["y"], scene["y"] + scene["height"])
+        page.click("#review-setup")
+        expect(page.locator("#comparison-reset")).to_contain_text("choose Back, then Discard")
+        page.click("#comparison-back")
+        page.click("#discard-setup")
+        expect(page.locator("#edited-setup")).to_be_hidden()
 
     def test_short_screen_playback(self):
         for width, height in [(320, 568), (667, 375), (844, 390)]:
@@ -371,7 +415,7 @@ class Workspace(unittest.TestCase):
                 guide = frame.locator(".event-guide summary")
                 guide.press("Enter")
                 expect(frame.locator(".event-guide dl")).to_contain_text("Monte Carlo")
-                expect(frame.locator(".event-guide p")).to_contain_text("Add ROI at PoCA")
+                expect(frame.locator(".event-guide p")).to_contain_text("Add 50 mm ROI")
                 guide.press("Enter")
                 frame.locator("#step").tap()
                 page.tap("#survey-mode")
