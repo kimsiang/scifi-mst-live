@@ -20,6 +20,7 @@ test('impossible cover and reinforcement are rejected before transport or applyi
 
 test('legacy slab metadata can round-trip but cannot drive an inconsistent fibre event', () => {
   const plan = defaultPlan();
+  delete plan.instrument.corrosion;
   plan.parts[0].h = thin.objZ;
   Object.assign(plan.instrument.parameters, {objZ:thin.objZ, barD:thin.barD});
   const reopened = validatePlan(JSON.parse(JSON.stringify(plan)));

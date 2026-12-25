@@ -2,6 +2,7 @@ import { appendDrawingMark } from './drawing-mark.js';
 import { PRINT_PIXELS_PER_MM, withPrintDensity } from './png.js';
 import { clearanceEnvelope } from './clearance.js';
 import { detectorPairs } from './physics.js';
+import { corrosionSummary, instrumentCompatibility } from './model.js';
 
 const namespace = 'http://www.w3.org/2000/svg';
 const colors = {
@@ -452,11 +453,13 @@ export function reviewSummary(plan, sheet) {
   const north = ((plan.drawing.northDeg % 360) + 360) % 360;
   const exclusions = zones.filter(zone => zone.kind === 'exclusion');
   const regionCount = zones.length - exclusions.length;
+  const instrument = plan.instrument && instrumentCompatibility(plan);
   return [
     plan.name + ' · R' + issue.revision + ' · ' + issue.datum,
     scope.label,
     'North ' + fmt(north) + '° · Plan 1 : ' + fmt(sheet.scales[0]) + ' · Section 1 : ' + fmt(sheet.scales[1]),
     'Detectors ' + plan.panels.length + ' · Regions ' + regionCount + ' · Exclusions ' + exclusions.length,
+    instrument?.ok && 'Rebar corrosion · ' + corrosionSummary(instrument.parameters),
     exclusions.length ? 'Keep clear · ' + exclusions.map(z => z.name).join(', ') : '',
     scope.pairCount && 'Exposure ' + settings.days + ' d · Flux ' + settings.intensity + ' m⁻² s⁻¹ sr⁻¹',
     scope.pairCount && 'Efficiency ' + +(100 * settings.efficiency).toPrecision(12) + '% · Transmission ' + +(100 * settings.transmission).toPrecision(12) + '%'

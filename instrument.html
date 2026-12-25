@@ -209,9 +209,9 @@
 
 
 <script type="module">
-import { SIM, DEF, slabGeometryError } from './planner/instrument-core.js';
+import { SIM, DEF, corrosionSetup, slabGeometryError } from './planner/instrument-core.js';
 import { physicalParameters } from './planner/instrument-parameters.js';
-import { formatMm, formatMrad, fromLiveGeometry } from './planner/model.js';
+import { corrosionSummary, formatMm, formatMrad, fromLiveGeometry } from './planner/model.js';
 import { createScene } from './planner/scene.js';
 import { displayPath, projectEvent } from './planner/instrument-events.js';
 import { DEFAULT_PAIR, displayEventId, FIRST_SEED, SEED_STEP } from './planner/event-id.js';
@@ -890,6 +890,15 @@ function renderTab() {
       i.onchange = () => setParam(c.k, i.checked ? 1 : 0); row.appendChild(i); }
     else numericControl(row, c);
     host.appendChild(row);
+    if (c.k === 'corrOn') {
+      const note = document.createElement('div');
+      note.id = 'corrosion-status';
+      note.className = 'note';
+      note.setAttribute('role', 'status');
+      host.appendChild(note);
+      $('p_meshBot').setAttribute('aria-describedby', note.id);
+      $('p_corrOn').setAttribute('aria-describedby', note.id);
+    }
     if (c.k === 'thMax') {
       const message = document.createElement('p');
       message.id = 'angle-feedback';
@@ -906,6 +915,19 @@ function renderTab() {
       showGridBudget(P.vox);
     }
   }
+  if (tab === 'obj') syncCorrosionControls();
+}
+function syncCorrosionControls() {
+  const status = $('corrosion-status');
+  if (!status) return;
+  const available = Boolean(draft.meshBot);
+  $('p_corrOn').checked = available && Boolean(draft.corrOn);
+  for (const input of $('tbody').querySelectorAll('[id^="p_corr"], input[id^="n_corr"]')) {
+    input.disabled = !available;
+  }
+  status.textContent = available ? corrosionSummary(draft)
+    : draft.corrOn ? 'Corrosion suspended. Turn on Bottom mesh to reuse these settings.'
+    : 'Turn on Bottom mesh to include corrosion.';
 }
 function syncVoxelControl() {
   syncNumericControl('vox');
@@ -961,6 +983,7 @@ function setParam(k, v, live) {
     }
   }
   if (kind === 'geo') {
+    if (['meshBot', 'corrOn', 'objZ', 'barD', 'cover'].includes(k)) syncCorrosionControls();
     if (primary) {
       reportSetupChange();
       renderBudget();
@@ -1015,7 +1038,7 @@ function currentSetup(geometry = SIM.build(P), parameters = P) {
     return planes.reduce((sum, s) => sum + s.mid, 0) / planes.length;
   };
   const {detX,detY,objX,objY,objZ} = parameters;
-  return {parameters:{...parameters},detX,detY,objX,objY,objZ,
+  return {parameters:{...parameters},corrosion:corrosionSetup(parameters),detX,detY,objX,objY,objZ,
     upperZ:midplane(0),lowerZ:midplane(1),panelThickness:geometry.slT,bars:geometry.bars,void:geometry.void};
 }
 if (embedded) {
@@ -1860,7 +1883,7 @@ function definePARTS() {
       d: `Carbon-fibre skins on an aluminium honeycomb core give a flat, stiff support with little material; the cut-away corner shows the core and the fibres underneath. The physics model charges ${nf(P.support, 1)} mm aluminium-equivalent per superlayer, which adds to the scattering inside the trackers.`,
       k: [['Support per superlayer', `${nf(P.support, 1)} mm Al eq.`], ['Frame section', '30 × ' + nf(hF) + ' mm'], ['Panel thickness', `${tP} mm each side`]] },
     { en: 'Reinforced-concrete slab', zh: '钢筋混凝土板', a: [-o.HX * 0.75, -o.HY, o.HZ * 0.4], off: [-96, 6], bb: [-o.HX, o.HX, -o.HY, o.HY, -o.HZ, o.HZ],
-      d: `The object under test: a ${P.objX} × ${P.objY} × ${P.objZ} mm slab on two piers. Muons lose energy (≈ 0.43 MeV/mm) and scatter in it; the front quadrant is cut away so the reinforcement, the void and the corrosion are visible.`,
+      d: `The ${P.objX} × ${P.objY} × ${P.objZ} mm slab rests on two piers. Muons lose energy (≈ 0.43 MeV/mm) and scatter in it. The cutaway shows the interior.`,
       k: [['Concrete X₀ · ρ', '115.5 mm · 2.30 g/cm³'], ['Thickness', `${P.objZ} mm = ${nf(P.objZ / 115.5, 2)} X₀`], ['Display', 'Slab buttons: cut · solid · ghost · off']] },
     { en: 'Rebar mesh', zh: '钢筋网', a: [anyBar ? (anyBar.ax === 1 ? anyBar.a : 0) : 0, -o.HY * 0.8, anyBar ? anyBar.z : 0], off: [-80, -36], bb: [-o.HX, o.HX, -o.HY, o.HY, -o.HZ, o.HZ],
       d: `Ribbed steel bars in ${[P.meshBot && 'bottom', P.meshTop && 'top'].filter(Boolean).join(' and ') || 'no'} mesh${P.meshBot && P.meshTop ? 'es' : ''}: longitudinal bars outermost, transverse bars inside. Steel's short radiation length makes each bar a strong local scatterer.`,
@@ -1870,7 +1893,8 @@ function definePARTS() {
       k: [['Size', `${nf(2 * G.void.h)} mm cube`], ['Centre', `${nf(G.void.cx)}, ${nf(G.void.cy)}, ${nf(G.void.cz)} mm`]] }] : []),
     ...(G.corr ? [{ en: 'Corroded bar', zh: '锈蚀钢筋', a: [G.corr.corr.c, G.corr.a, G.corr.z], off: [84, 40], bb: [G.corr.corr.c - G.corr.corr.h, G.corr.corr.c + G.corr.corr.h, G.corr.a - 20, G.corr.a + 20, G.corr.z - 20, G.corr.z + 20],
       d: `A bottom bar with ${P.corrLoss}% section loss over ${nf(2 * G.corr.corr.h)} mm. Less steel means less scattering along this stretch than along the healthy bar.`,
-      k: [['Remaining Ø', `${nf(2 * G.corr.corr.r, 1)} of ${P.barD} mm`], ['Section loss', `${P.corrLoss}%`], ['Centre x · bar y', `${nf(G.corr.corr.c)} · ${nf(G.corr.a)} mm`]] }] : []),
+      k: [['Remaining Ø', `${nf(2 * G.corr.corr.r, 1)} of ${P.barD} mm`], ['Section loss', `${P.corrLoss}%`],
+        ['Centre x · bar y', `${formatMm(G.corr.corr.c)} · ${formatMm(G.corr.a)} mm`], ['Slab-local z', `${formatMm(G.corr.z)} mm`]] }] : []),
     { en: 'SciFi superlayer · bottom', zh: '闪烁光纤超层（下）', a: [-fo.x, -fo.y, B0.mid], off: [-90, 22], bb: modBB(B0),
       d: `Identical modules below the slab measure the outgoing direction. Together with the incoming track they give the scattering angle and the point of closest approach (PoCA).`,
       k: [['Layers below slab', String(G.layers.length / 2)], ['Lowest plane', `z = ${nf(B0.bot)} mm`]] },
@@ -2194,6 +2218,8 @@ if (primary && window.frameElement) {
     const before = JSON.parse(appliedPhysical);
     const applied = effectiveDefects(before);
     const edited = effectiveDefects(draft);
+    const oldTarget = corrosionSummary(before);
+    const newTarget = corrosionSummary(draft);
     const changes = [];
     for (const group of ['det', 'obj', 'img']) {
       let section = '';
@@ -2201,6 +2227,15 @@ if (primary && window.frameElement) {
         if (spec.g) section = spec.g;
         const key = spec.k;
         if (!Object.hasOwn(before, key)) continue;
+        if (key === 'corrOn') {
+          if (oldTarget !== newTarget) changes.push({
+            key, group, section, label:'Corrosion target', unit:'',
+            before:oldTarget, after:newTarget, requested:null
+          });
+          continue;
+        }
+        const stored = key.startsWith('corr') && !(draft.meshBot && draft.corrOn);
+        if (stored && before[key] === draft[key]) continue;
         const oldValue = applied[key] ?? before[key];
         const newValue = edited[key] ?? draft[key];
         if (before[key] === draft[key] && oldValue === newValue) continue;
@@ -2210,7 +2245,7 @@ if (primary && window.frameElement) {
           return String(value);
         };
         changes.push({
-          key, group, section, label:spec.l, unit:spec.u || '',
+          key, group, section:stored ? 'Stored corrosion settings' : section, label:spec.l, unit:spec.u || '',
           before:describe(oldValue), after:describe(newValue),
           requested:draft[key] === newValue ? null : draft[key]
         });
@@ -2221,6 +2256,7 @@ if (primary && window.frameElement) {
   window.frameElement.focusSurveySetting = ({group,key}) => {
     document.querySelector('.tune').open = true;
     $('tab-' + group).click();
+    if (key.startsWith('corr') && !draft.meshBot) key = 'meshBot';
     const control = $('n_' + key) || $('p_' + key);
     control?.focus({preventScroll:true});
     control?.scrollIntoView({block:'center'});

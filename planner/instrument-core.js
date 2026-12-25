@@ -16,12 +16,25 @@ export function slabGeometryError({meshTop, meshBot, barD, barS, cover, objX, ob
   return '';
 }
 
+function outerBarZ({objZ, cover, barD}, mesh) {
+  return mesh * (objZ / 2 - cover - barD / 2);
+}
+
+// corrOn records the request. The only target is a longitudinal bottom bar.
+// The effective elevation is relative to the slab centre, even in a translated survey.
+export function corrosionSetup(parameters) {
+  const requested = parameters.corrOn && parameters.corrLoss > 0;
+  const state = !requested ? 'off' : parameters.meshBot ? 'active' : 'suspended';
+  return {mesh:'bottom', state, z:state === 'active' ? outerBarZ(parameters, -1) : null};
+}
+
 /* =====================================================================================================
    SIM — pure physics, no rendering. Units: mm, MeV, mrad where noted.
    Coordinates: x, y horizontal (slab length x, width y), z vertical up, object centred at the origin.
    ===================================================================================================== */
 export const SIM = (() => {
   const MMU = 105.658;
+  const STOP_ENERGY = MMU + 2;   // total energy at the 2 MeV kinetic cutoff
   // X0 in mm; dE/dx in MeV/mm (≈1.1 × minimum-ionising, a fair mean for cosmic muons of a few GeV)
   const MATS = [
     { name: 'air',      X0: 303900, dEdx: 0.00024 },
@@ -90,6 +103,18 @@ export const SIM = (() => {
   }
 
   // ---------- geometry ----------
+  function fibresAcross(span, pitch) {
+    // Avoid losing the last channel when a complete row fits (220 / 1.1).
+    // Keep finer imported dimensions at their original precision.
+    const spanUm = Math.round(span * 1000);
+    const pitchUm = Math.round(pitch * 1000);
+    if (spanUm / 1000 === span && pitchUm / 1000 === pitch) {
+      return Math.floor(spanUm / pitchUm);
+    }
+    const count = span / pitch;
+    return Math.floor(count + Number.EPSILON * count);
+  }
+
   function build(P) {
     const slabError = slabGeometryError(P);
     if (slabError) throw new RangeError(slabError);
@@ -111,7 +136,7 @@ export const SIM = (() => {
       sls.push(sl);
       seq.forEach(([proj, st], j) => {
         const span = proj === 0 ? P.detX : P.detY, len = proj === 0 ? P.detY : P.detX;
-        const n = Math.max(2, Math.floor(span / pitch));
+        const n = Math.max(2, fibresAcross(span, pitch));
         const off = st * pitch / 4;
         const L = { id: layers.length, trk, sl: sl.id, s, j, proj, z: top - (j + 0.5) * P.fibD, n,
           u0: -(n - 1) / 2 * pitch + off, half: len / 2 };
@@ -132,17 +157,19 @@ export const SIM = (() => {
       const n = Math.floor(2 * lim / P.barS); const out = []; for (let i = 0; i <= n; i++) out.push((i - n / 2) * P.barS); return out; };
     const meshes = []; if (P.meshBot) meshes.push(-1); if (P.meshTop) meshes.push(1);
     for (const sg of meshes) {
-      const zo = sg * (HZ - P.cover - br);
+      const zo = outerBarZ(P, sg);
       const zi = zo - sg * 2 * br;
       for (const y of positions(HY)) bars.push({ ax: 0, a: y, z: zo, r: br, mesh: sg });
       for (const x of positions(HX)) bars.push({ ax: 1, a: x, z: zi, r: br, mesh: sg });
     }
     G.bars = bars; G.corr = null;
-    if (P.corrOn && P.corrLoss > 0) {
-      const cand = bars.filter(b => b.ax === 0).sort((a, b) => (a.mesh - b.mesh) || (Math.abs(a.a - P.corrY) - Math.abs(b.a - P.corrY)));
-      if (cand.length) { const b = cand[0];
-        const h = Math.min(P.corrLen / 2, HX), c = Math.max(-HX + h, Math.min(HX - h, P.corrX));
-        b.corr = { c, h, r: br * Math.sqrt(Math.max(0, 1 - P.corrLoss / 100)) }; G.corr = b; }
+    if (corrosionSetup(P).state === 'active') {
+      const candidates = bars.filter(b => b.mesh === -1 && b.ax === 0);
+      candidates.sort((a, b) => Math.abs(a.a - P.corrY) - Math.abs(b.a - P.corrY));
+      const h = Math.min(P.corrLen / 2, HX);
+      const c = Math.max(-HX + h, Math.min(HX - h, P.corrX));
+      G.corr = candidates[0];
+      G.corr.corr = { c, h, r: br * Math.sqrt(Math.max(0, 1 - P.corrLoss / 100)) };
     }
     G.void = null;
     if (P.voidOn) { const h = Math.min(P.voidS / 2, HX, HY, HZ);
@@ -311,7 +338,6 @@ export const SIM = (() => {
     }
     let dirIn = null, dirOut = null, inArea = true, cw = 0, cx = 0, cy = 0, cz = 0, stopped = false;
     transport: for (const el of G.order) {
-      if (stopped) break;
       if (el.sl) {
         const sl = el.sl, half = sl.layers.length / 2;
         if (sl.trk === 1 && !dirOut) dirOut = d.slice();
@@ -349,18 +375,36 @@ export const SIM = (() => {
           for (let k = 0; k < n; k++) { const s = (k + 0.5) * L / n; tTot += (L / n) / MATS[matAt(G, pos[0] + s * d[0], pos[1] + s * d[1], pos[2] + s * d[2])].X0; } }
         const step = P.step, o = G.obj; let k = 0;
         while (k++ < 20000) {
-          const mx = pos[0] + 0.5 * step * d[0], my = pos[1] + 0.5 * step * d[1], mz = pos[2] + 0.5 * step * d[2];
+          let mx = pos[0] + 0.5 * step * d[0], my = pos[1] + 0.5 * step * d[1], mz = pos[2] + 0.5 * step * d[2];
           if (mx < -o.HX - 1e-6 || mx > o.HX + 1e-6 || my < -o.HY - 1e-6 || my > o.HY + 1e-6 || mz < -o.HZ - 1e-6 || mz > o.HZ + 1e-6) break;
           const m = matAt(G, mx, my, mz), M = MATS[m];
-          ev.len[m === 0 ? 2 : m - 1] += step;
-          const de = M.dEdx * step; E -= de; ev.dE += de;
-          if (E < MMU + 2) { stopped = true; break; }
+          // Near the cutoff the muon may reach a slab face before it stops.
+          let distance = step;
+          if (E - M.dEdx * step <= STOP_ENERGY) {
+            const boundary = boxHit(pos, d, o);
+            if (!boundary) break;
+            const range = (E - STOP_ENERGY) / M.dEdx;
+            stopped = range <= boundary[1];
+            distance = Math.min(range, boundary[1]);
+            mx = pos[0] + 0.5 * distance * d[0];
+            my = pos[1] + 0.5 * distance * d[1];
+            mz = pos[2] + 0.5 * distance * d[2];
+          }
+          ev.len[m === 0 ? 2 : m - 1] += distance;
+          const loss = M.dEdx * distance;
+          E = stopped ? STOP_ENERGY : E - loss;
+          ev.dE = stopped ? ev.E0 - E : ev.dE + loss;
           p = Math.sqrt(E * E - MMU * MMU);
-          pos[0] += step * d[0]; pos[1] += step * d[1]; pos[2] += step * d[2];
-          if (m > 0) { const t2 = kick(d, highland(p, E, step / M.X0, tTot)); cw += t2; cx += t2 * mx; cy += t2 * my; cz += t2 * mz; }
+          pos[0] += distance * d[0]; pos[1] += distance * d[1]; pos[2] += distance * d[2];
           // This is the truth path for ROI intersections. Only the renderer
           // can simplify it. Batches never allocate a path.
           if (keepDisplay) ev.path.push(pos.slice());
+          if (stopped) break transport;
+          if (m > 0) {
+            const t2 = kick(d, highland(p, E, distance / M.X0, tTot));
+            cw += t2; cx += t2 * mx; cy += t2 * my; cz += t2 * mz;
+          }
+          if (distance < step) break;
         }
       }
     }
