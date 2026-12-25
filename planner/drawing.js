@@ -497,7 +497,9 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     }
   }
   const clipped=views.map((v,i)=>v.clipped?(i?'section':'plan'):null).filter(Boolean);
-  const warning=clipped.length?'Selected scale exceeds the '+clipped.join(' and ')+' frame. Choose Auto or a larger denominator.':'';
+  let warning = '';
+  if (clipped.length === 2) warning = 'Plan and section exceed sheet.';
+  else if (clipped.length) warning = clipped[0] === 'plan' ? 'Plan exceeds sheet.' : 'Section exceeds sheet.';
   const issue=plan.issue ?? {id:'Unassigned',revision:'—',date:'Undated',datum:'Unspecified',state:'draft'};
   const contentWarning = reviewContent(plan);
   const hiddenLayers = Object.entries(layerNames).filter(([key]) => !cfg.layers[key]).map(([,name]) => name);
@@ -770,7 +772,7 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
   root.innerHTML=`
     <section class="fd-worktable" aria-label="Field sheet">
       <div class="fd-warn" hidden>
-        <span role="status"></span>
+        <span><span data-reason></span> Choose Auto fit or a larger denominator.</span>
         <button type="button" data-act="auto-fit">Auto fit</button>
         <label><input type="checkbox" data-draft> Allow clipped export marked DRAFT</label>
       </div>
@@ -816,6 +818,10 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
         <label>Plan scale<select data-key="planScale"></select></label>
         <label>Section scale<select data-key="sectionScale"></select></label>
       </div>
+      <div class="fd-warn fd-scale-warning" hidden>
+        <span data-reason id="fd-scale-reason" role="status"></span>
+        <button type="button" data-act="auto-fit" aria-describedby="fd-scale-reason">Auto fit</button>
+      </div>
       <details class="fd-details">
         <summary>Section, north and drawing style</summary>
         <div class="fd-detail-grid">
@@ -847,7 +853,11 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
       <p class="fd-draft" hidden>Unresolved clearance conflicts. Every export is marked DRAFT.</p>
       <p class="fd-print-guide">Print <strong data-paper></strong> landscape at 100% with zero margins and browser headers and footers off. Check the printed scale bar.</p>
       <p class="fd-issue" role="status"><strong></strong><span class="fd-scope"></span><span class="fd-name"></span><span></span></p>
-      <div class="fd-actions fd-export" role="group" aria-label="Drawing exports">
+      <div class="fd-warn fd-export-warning" hidden>
+        <span data-reason id="fd-export-reason"></span>
+        <button type="button" data-act="auto-fit" aria-describedby="fd-export-reason">Auto fit</button>
+      </div>
+      <div class="fd-actions fd-export" role="group" aria-label="Drawing exports" aria-describedby="fd-export-reason">
         <button type="button" data-act="svg">Download SVG</button>
         <button type="button" data-act="png">Download PNG</button>
         <button type="button" data-act="print">Print / PDF</button>
@@ -1060,6 +1070,9 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
       }
       const numeric=key==='northDeg'||(key.endsWith('Scale')&&val!=='auto');
       onChange({[key]:numeric?Number(val):val});report('');
+      if (sheet.warning && (key === 'paper' || key.endsWith('Scale'))) {
+        $('.fd-scale-warning').scrollIntoView({block:'nearest'});
+      }
     }
   });
   root.addEventListener('click',async e=>{
@@ -1086,7 +1099,12 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
       }
       if(action==='review'){$('.fd-details').open=true;inputs[0].focus();return;}
       if(action==='auto-fit'){
-        onChange(Object.fromEntries(output.clipped.map(view=>[view+'Scale','auto'])));
+        const fromExports = e.target.closest('.fd-export-warning');
+        const scales = output.clipped.map(view => view + 'Scale');
+        if (onChange(Object.fromEntries(scales.map(key => [key,'auto']))) === false) return;
+        const target = (fromExports && $('.fd-export button:enabled')) || $(`[data-key="${scales[0]}"]`);
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'center'});
         return;
       }
       if(action==='section'){
@@ -1139,8 +1157,15 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
     }
     if(!pending)cfg.section.flat().forEach((v,i)=>{inputs[i].value=String(v);});
     root.querySelectorAll('[data-layer]').forEach(el=>{el.checked=cfg.layers[el.dataset.layer];});
-    $('.fd-warn').hidden=!sheet.warning;
-    $('.fd-warn span').textContent=sheet.warning;
+    for (const warning of root.querySelectorAll('.fd-warn')) {
+      warning.hidden = !sheet.warning;
+      warning.querySelector('[data-reason]').textContent = sheet.warning;
+    }
+    for (const view of ['plan','section']) {
+      const scale = $(`[data-key="${view}Scale"]`);
+      if (sheet.clipped.includes(view)) scale.setAttribute('aria-describedby','fd-scale-reason');
+      else scale.removeAttribute('aria-describedby');
+    }
     $('.fd-draft').hidden=!conflictMessages.length && !sheet.contentWarning;
     $('.fd-draft').textContent=(sheet.contentWarning || 'Unresolved clearance conflicts.')+' Every export is marked DRAFT.';
     $('[data-paper]').textContent=cfg.paper;

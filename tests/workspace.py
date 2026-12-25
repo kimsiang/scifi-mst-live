@@ -95,7 +95,14 @@ class Workspace(unittest.TestCase):
         page.select_option("[data-key=planScale]", "1")
         for action in ("svg", "png", "print"):
             expect(page.locator(f"[data-act={action}]")).to_be_disabled()
-        page.click("[data-act=auto-fit]")
+        expect(page.locator("#fd-export-reason")).to_contain_text("Plan exceeds sheet")
+        page.locator(".fd-export-warning button").press("Enter")
+        expect(page.locator("[data-act=svg]")).to_be_focused()
+        page.select_option("[data-key=sectionScale]", "1")
+        expect(page.locator("#fd-scale-reason")).to_contain_text("Section exceeds sheet")
+        page.locator(".fd-scale-warning button").press("Enter")
+        expect(page.locator("[data-key=sectionScale]")).to_be_focused()
+        expect(page.locator("[data-act=svg]")).to_be_enabled()
         page.click("#survey-trigger")
         data = self.download(page, "#save-plan")
         saved = json.loads(data)
@@ -998,6 +1005,84 @@ class Workspace(unittest.TestCase):
             support = frame.locator(f"#{axis}-support")
             expect(support).to_contain_text("40 mm")
             expect(support).to_contain_text("clipped")
+
+    def test_restore_exposure_draft_preserves_applied_forecast(self):
+        for action, width in (("click", 1440), ("tap", 390), ("escape", 1440)):
+            with self.subTest(action=action):
+                page = self.workspace("/planner/#exposure", width, 844)
+                transmission = page.get_by_label("Site transmission (%)")
+                restore = page.get_by_role("button", name="Restore applied values")
+                metrics = page.locator(".exp-metrics")
+                expect(metrics).to_be_visible()
+                original = metrics.inner_text()
+                revision = page.locator("#forecast-revision")
+                applied = revision.inner_text()
+                for draft in ("60", "101"):
+                    transmission.fill(draft)
+                    expect(metrics).to_be_hidden()
+                    if action == "escape":
+                        transmission.press("Escape")
+                    elif action == "tap":
+                        restore.tap()
+                    else:
+                        restore.click()
+                    expect(transmission).to_have_value("100")
+                    expect(transmission).to_be_focused()
+                    expect(metrics).to_be_visible()
+                    self.assertEqual(metrics.inner_text(), original)
+                    self.assertEqual(revision.inner_text(), applied)
+                    expect(page.locator("#undo")).to_be_disabled()
+                transmission.fill("60")
+                transmission.press("Tab")
+                expect(page.locator(".exp-assumptions")).to_contain_text("60% site transmission")
+                expect(page.locator("#survey-revision")).to_have_text("R2")
+
+    def test_duration_preset_replaces_draft_in_one_revision(self):
+        for action, width in (("click", 1440), ("tap", 390), ("keyboard", 1440)):
+            with self.subTest(action=action):
+                page = self.workspace("/planner/#exposure", width, 844)
+                duration = page.get_by_label("Exposure time (days)")
+                preset = page.get_by_role("button", name="2 weeks")
+                revision = page.locator("#survey-revision")
+                expect(preset).to_be_visible()
+                original_top = preset.bounding_box()["y"]
+                duration.fill("12")
+                self.assertEqual(preset.bounding_box()["y"], original_top)
+                expect(page.locator(".exp-presets [aria-pressed=true]")).to_have_count(0)
+                if action == "keyboard":
+                    duration.press("Tab")
+                    page.keyboard.press("Tab")
+                    expect(preset).to_be_focused()
+                    expect(revision).to_have_text("R1")
+                    page.keyboard.press("Enter")
+                elif action == "tap":
+                    preset.tap()
+                else:
+                    preset.click()
+                expect(duration).to_have_value("14")
+                expect(revision).to_have_text("R2")
+                expect(page.locator(".exp-metric-unit").first).to_have_text("over 14 days")
+                expect(preset).to_have_attribute("aria-pressed", "true")
+
+    def test_invalid_duration_clears_and_restores_preset(self):
+        page = self.workspace("/planner/#exposure")
+        duration = page.get_by_label("Exposure time (days)")
+        day = page.get_by_role("button", name="1 day", exact=True)
+        selected = page.locator(".exp-presets [aria-pressed=true]")
+        expect(selected).to_have_text("1 day")
+        active_color = day.evaluate("button => getComputedStyle(button).backgroundColor")
+        duration.fill("0")
+        expect(selected).to_have_count(0)
+        self.assertNotEqual(day.evaluate("button => getComputedStyle(button).backgroundColor"), active_color)
+        expect(duration).to_have_attribute("aria-invalid", "true")
+        expect(page.locator(".exp-duration [role=alert]")).to_contain_text("greater than zero")
+        expect(page.locator(".exp-metrics")).to_be_hidden()
+        page.get_by_role("button", name="Restore applied values").click()
+        expect(duration).to_have_value("1")
+        expect(selected).to_have_text("1 day")
+        expect(day).to_have_css("background-color", active_color)
+        expect(page.locator(".exp-metrics")).to_be_visible()
+        expect(page.locator("#survey-revision")).to_have_text("R1")
 
 
 if __name__ == "__main__":

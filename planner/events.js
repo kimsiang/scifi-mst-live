@@ -73,7 +73,7 @@ function hasFlux(plan) {
     (plan.settings.transmission ?? 1) > 0);
 }
 
-export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onDetail, onMarkROI, existingROI, transportHost, allowPairChange = () => true }) {
+export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onDetail, onMarkROI, existingROI, transportHost, runNavigation, allowPairChange = () => true }) {
   let plan = null, pairs = [], selected = null, pendingPair = null, inspection = null, needsInspection = true;
   let history = [], cursor = -1, timer = null, active = false;
   let nextSeed = FIRST_SEED;
@@ -340,6 +340,12 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     needsInspection = false;
     inspection = selected ? inspectInstrument(plan, selected.upperId, selected.lowerId) : null;
     if (sources.value === 'instrument' && !inspection?.supported) sources.value = 'auto';
+    const run = runNavigation?.(selected, inspection);
+    if (run?.saved && !unavailable()) {
+      ({history, cursor, nextSeed} = run.saved);
+      sources.value = run.saved.source;
+      delete run.saved;
+    }
   }
   function describeInstrument() {
     if (!selected) return null;
@@ -385,6 +391,10 @@ export function createEvents(host, { onFrame, onEdit, onExposure, onDrawing, onD
     else paint();
   }
   function selectPair(pair) {
+    const run = runNavigation?.(selected, inspection);
+    if (run && history[cursor]?.event?.source === 'instrument') {
+      run.saved = {history, cursor, nextSeed, source:sources.value};
+    }
     selected = pair ?? null;
     pairSelect.value = keyOf(selected);
     resetHistory(); inspection = null; needsInspection = true;

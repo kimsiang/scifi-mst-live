@@ -35,7 +35,7 @@ function metric(label) {
   return { card, value, unit };
 }
 
-function field(labelText, unitText, config, update) {
+function field(labelText, unitText, config, update, group) {
   const label = element('label', 'exp-field');
   const title = element('span', 'exp-field-label', labelText);
   const line = element('span', 'exp-input-line');
@@ -57,7 +57,11 @@ function field(labelText, unitText, config, update) {
     if (feedback.textContent !== message) feedback.textContent = message;
   };
   input.addEventListener('input', check);
-  input.addEventListener('change', () => {
+  // A duration and its presets form one edit. Tab can move between them
+  // without applying the typed value before a preset is activated.
+  const control = group ?? input;
+  control.addEventListener('focusout', event => {
+    if (control.contains(event.relatedTarget) || !input.hasAttribute('data-pending')) return;
     check();
     if (!input.validity.valid) return;
     delete input.dataset.pending;
@@ -84,7 +88,8 @@ export function createExposure(host, { onSettings, onInspectPair, onPending, onC
   const inputs = element('section', 'exp-settings');
   inputs.append(element('h2', 'exp-settings-heading', 'Exposure parameters'));
   const durationBlock = element('div', 'exp-duration');
-  const durationField = field('Exposure time', 'days', { min: 0, max: 36525, positive: true }, days => onSettings({ days }));
+  const durationField = field('Exposure time', 'days', { min: 0, max: 36525, positive: true },
+    days => onSettings({ days }), durationBlock);
   const presets = element('div', 'exp-presets');
   presets.setAttribute('role', 'group');
   presets.setAttribute('aria-label', 'Exposure duration presets');
@@ -154,6 +159,7 @@ export function createExposure(host, { onSettings, onInspectPair, onPending, onC
   assumptions.setAttribute('role', 'status');
   const discard = element('button', 'exp-preset', 'Restore applied values');
   discard.type = 'button';
+  discard.setAttribute('aria-keyshortcuts', 'Escape');
   discard.hidden = true;
   inputs.append(discard);
   function pendingField() {
@@ -163,31 +169,44 @@ export function createExposure(host, { onSettings, onInspectPair, onPending, onC
     for (const input of inputs.querySelectorAll('[data-pending]')) delete input.dataset.pending;
     discard.hidden = true;
   }
-  discard.addEventListener('click', () => {
+  function restore() {
     const field = pendingField();
     reset();
     onPending(true);
     field?.focus();
+  }
+  // Keep the draft focused until click, including on browsers where tapping
+  // a button blurs an input without giving the button focus.
+  inputs.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    if (event.target === discard || (presets.contains(event.target) && durationBlock.contains(document.activeElement))) {
+      event.preventDefault();
+    }
   });
+  discard.addEventListener('click', restore);
+  inputs.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !pendingField()) return;
+    event.preventDefault();
+    restore();
+  });
+  function updatePresets() {
+    const input = durationField.input;
+    const days = input.hasAttribute('data-pending') ? null : input.valueAsNumber;
+    for (const option of presetButtons) option.button.setAttribute('aria-pressed', String(option.days === days));
+  }
   function pause() {
     tiles.hidden = results.hidden = true;
     // The field announces its own error. Keep the forecast status quiet until valid.
-    assumptions.textContent = inputs.querySelector(':invalid') ? '' : 'Press Enter or leave the field to recalculate.';
+    assumptions.textContent = inputs.querySelector(':invalid') ? '' : 'Press Enter to recalculate or Escape to restore applied values.';
     discard.hidden = false;
   }
   inputs.addEventListener('input', event => {
     event.target.dataset.pending = '';
+    updatePresets();
     pause();
     onPending(false);
   });
-  inputs.addEventListener('focusout', event => {
-    const field = event.target;
-    if (field.matches('.exp-input:valid[data-pending]')) {
-      // Restoring the original value before blur does not fire a change event.
-      field.dispatchEvent(new Event('change'));
-    }
-  });
-  section.append(noPair, assumptions, tiles, inputs, results, method);
+  section.append(noPair, inputs, assumptions, tiles, results, method);
   host.replaceChildren(section);
 
   function render(plan, result) {
@@ -213,7 +232,7 @@ export function createExposure(host, { onSettings, onInspectPair, onPending, onC
     setValue(intensityField.input, intensity);
     setValue(efficiencyField.input, Number((efficiency * 100).toPrecision(12)));
     setValue(transmissionField.input, Number((transmission * 100).toPrecision(12)));
-    for (const option of presetButtons) option.button.setAttribute('aria-pressed', String(option.days === days));
+    updatePresets();
 
     if (pendingField()) {
       pause();

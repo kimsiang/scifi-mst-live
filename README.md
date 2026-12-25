@@ -102,6 +102,7 @@ Run `node tests/verify-transport.mjs` for a longer comparison of display and bat
 - **v2.9.0-rc.1** — Previous and Next walk the last three instrument events before Next generates a fresh event. Replay preserves run totals. Fitted angles use two decimals across views and retain full precision in the survey. The inspector groups measurements by task and exposes the event glossary. Mobile headers show the survey ID and revision. Empty plans link to Layout and survey switches have a consistent Undo action.
 - **v2.9.0-rc.2** — Interactive events borrow the simulator without advancing or rewinding the batch sequence. The angular KPI and histogram pool x and y residuals for up to 10,000 accepted tracks. The cloud, slices and 3D frame use the same voxel boundaries. Ties at the mesh limit are sampled across the image, with drawn and qualifying counts shown.
 - **v2.9.0-rc.3** — Count fibres at exact pitch boundaries, suspend bottom-bar corrosion when its mesh is absent, and clip the stopping step to the remaining muon range.
+- **v2.9.0-rc.4** — Keep a run through zero exposure, reopening a matching plan and reversible geometry changes. Protect drafts, make presets atomic and put scale recovery beside exports.
 
 ### Browser acceptance
 

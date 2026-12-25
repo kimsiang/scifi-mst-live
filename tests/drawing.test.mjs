@@ -211,9 +211,14 @@ test('clipping is marked on the sheet and auto fit resolves only the affected vi
   plan.drawing.sectionScale = 25;
   const sheet = drawSheet(plan);
   assert.deepEqual(sheet.clipped,['plan']);
+  assert.equal(sheet.warning,'Plan exceeds sheet.');
   assert.ok(labels(sheet.svg).includes('DRAFT'));
   assert.ok(sheet.filename.endsWith('-DRAFT'));
+  plan.drawing.sectionScale = 1;
+  assert.equal(drawSheet(plan).warning,'Plan and section exceed sheet.');
   plan.drawing.planScale = 'auto';
+  assert.equal(drawSheet(plan).warning,'Section exceeds sheet.');
+  plan.drawing.sectionScale = 25;
   const fitted = drawSheet(plan);
   assert.equal(fitted.warning,'');
   assert.equal(fitted.draft,false);

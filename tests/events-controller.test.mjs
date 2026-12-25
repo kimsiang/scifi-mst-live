@@ -266,6 +266,39 @@ test('the visible event key and its accessible details follow the actual detecto
   assert.equal(number.dataset.eventId,number.textContent);
 });
 
+test('a suspended run restores the selected fit, prior history and independent forward cursor', t => {
+  const run = {};
+  const {events,update,press,host,frame} = fixture(t,{
+    runNavigation:(pair,inspection) => inspection?.supported ? run : undefined
+  });
+  const plan = defaultPlan();
+  update(plan);
+  events.setActive(true);
+  const first = frame();
+  press(host,'Next');
+  const second = frame();
+  press(host,'Next');
+  const third = frame();
+  press(host,'Previous');
+  const resume = events.describeInstrument().resumeSeed;
+  const blocked = validatePlan({...plan,settings:{...plan.settings,transmission:0}});
+  const offset = validatePlan({...plan,panels:plan.panels.map((p,i) => i ? p : {...p,x:p.x + 10})});
+  for (const preview of [blocked,offset]) {
+    update(preview);
+    assert.notEqual(frame(),second);
+    update(plan);
+    assert.equal(frame(),second);
+    assert.equal(events.describeInstrument().resumeSeed,resume);
+  }
+  press(host,'Previous');
+  assert.equal(frame(),first);
+  press(host,'Next');
+  press(host,'Next');
+  assert.equal(frame(),third);
+  press(host,'Next');
+  assert.equal(frame().seed,resume);
+});
+
 test('unrelated pairs, incompatible layouts and unavailable exposure reject native handoffs', t => {
   const {events,update,frame} = fixture(t);
   const plan = defaultPlan();

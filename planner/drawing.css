@@ -82,6 +82,9 @@
   .field-drawing .fd-preview-views button{padding-inline:.2rem}
   .field-drawing .fd-dimension-list li{column-gap:.5rem;padding-inline:.6rem}
 }
+@container (max-width:12em) {
+  .field-drawing .fd-preview-views { grid-template-columns:minmax(0,1fr); gap:7px; }
+}
 .field-drawing .fd-warn:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:.5rem .7rem}
 .field-drawing .fd-warn label{display:flex;align-items:center;gap:.35rem;min-height:2.75rem}
 .field-drawing :is(.fd-print-guide,.fd-pending,.fd-draft,.fd-blocked){font-size:.875rem;line-height:1.45;margin:.75rem 0}

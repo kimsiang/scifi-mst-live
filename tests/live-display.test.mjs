@@ -89,6 +89,31 @@ test('apply native edits in place and reject stale frames after a new survey geo
   assert.equal(received.length,0);
 });
 
+test('replacing a different run requires an explicit choice with its counts', t => {
+  const {live,frames,context} = fixture(t);
+  live.show(context);
+  const frame = frames[0];
+  frame.readRunTotals = () => ({tracks:1001,trials:8944,points:829});
+  const original = live.navigation(context.pair,context.inspection);
+  live.hide();
+  assert.ok(live.show(structuredClone(context)));
+  live.hide();
+  const changed = {...context,inspection:{...context.inspection,origin:[0,0,0]}};
+  window.confirm = message => {
+    assert.match(message,/1,001 tracks, 8,944 trials and 829 image points/);
+    return false;
+  };
+  assert.equal(live.show(changed),false);
+  assert.equal(frame.removed,undefined);
+  assert.equal(live.navigation(context.pair,context.inspection),original);
+  assert.equal(live.navigation(context.pair,changed.inspection),undefined);
+  window.confirm = () => true;
+  assert.ok(live.show(changed));
+  assert.equal(frame.removed,true);
+  assert.equal(frames.length,2);
+  assert.equal(live.navigation(context.pair,context.inspection),undefined);
+});
+
 test('take the final visible muon before the survey handles input', t => {
   const {context,live,frames,received,receive} = fixture(t);
   live.show(context);

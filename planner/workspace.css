@@ -68,6 +68,7 @@ body { background: var(--paper); container: workspace / inline-size; }
   font: 500 .95rem var(--sans);
 }
 .file-status { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-height: 41px; }
+.plan-scope { color: var(--slate); font-size: .8125rem; line-height: 1.45; margin: 8px 0; }
 #plan-error:empty { display: none; }
 #plan-error { margin: 0; color: var(--danger); font-size: .9rem; overflow-wrap: anywhere; }
 #draft-state { color: var(--slate); font-size: .8rem; }
