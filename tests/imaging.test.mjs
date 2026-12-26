@@ -201,18 +201,72 @@ test('pooled thresholds and displayed thickness follow the actual slice extent',
   }
 });
 
-test('path scoring recovers the short oblique chord in occupied voxel 4111', () => {
-  const P = {...DEF, est:'path', minCnt:1, slab:1};
+function imageProbe(est) {
+  const P = {...DEF, est, minCnt:1, slab:1};
   const G = SIM.build(P);
+  const fields = {};
   const probe = runInNewContext([
     section('const CAP =', 'const COLOUR_STOPS ='),
-    '({IMG, account, imgReset, score})'
+    section('function inPts(', 'function ptsColor('),
+    '({IMG, ST, account, imgReset, score, inPts, sliceScores, stGrow, imgAdd})'
   ].join('\n'), {
-    P, G, performance, clearTimeout, $:() => ({}),
+    P, G, performance, clearTimeout, $:id => fields[id] ??= {},
     clamp:(v,low,high) => Math.max(low,Math.min(high,v)),
     syncVoxelControl(){}, scheduleFrame(){}, ptsAdd(){}
   });
   probe.imgReset();
+  return {...probe, P, G, fields};
+}
+
+test('cloud and image share the half-open faces of rounded grids on all axes', () => {
+  const {P, IMG, ST, stGrow, imgReset, inPts, imgAdd} = imageProbe('count');
+  stGrow(1);
+  ST.th[0] = 10;
+  // A 500 × 500 × 350 mm request rounds outwards in z at 20 mm,
+  // and inwards in z but outwards in x and y at 23 mm.
+  for (const [voxel, xy, z] of [[20, 250, 180], [23, 253, 172.5]]) {
+    P.vox = voxel;
+    imgReset();
+    for (const [axis, half] of [['px', xy], ['py', xy], ['pz', z]]) {
+      for (const [position, inside] of [
+        [-half-0.01, false], [-half, true], [half-0.01, true], [half, false]
+      ]) {
+        ST[axis][0] = position;
+        const before = IMG.n;
+        imgAdd(0);
+        assert.equal(IMG.n - before, Number(inside));
+        assert.equal(inPts(0), inside);
+      }
+      ST[axis][0] = 0;
+    }
+    assert.equal(IMG.cnt.reduce((sum, count) => sum + count), 6);
+  }
+});
+
+test('seed 3011 appears in the cloud and both slices only while its edge voxel is included', () => {
+  const {P, G, fields, IMG, account, inPts, sliceScores, imgReset} = imageProbe('count');
+  const event = SIM.withSeed(3011, () => SIM.simulate(G, true));
+  assert.ok(event.poca.z > G.imgR.hz && event.poca.z < 180);
+  account(event);
+  assert.equal(inPts(0), true);
+  assert.equal(IMG.n, 1);
+  fields.zSl.value = IMG.nz - 1;
+  fields.ySl.value = Math.floor((event.poca.y - IMG.y0) / IMG.v);
+  for (const mode of ['xy', 'xz']) assert.deepEqual(Array.from(sliceScores(mode).values), [1]);
+
+  P.vox = 10;
+  imgReset();
+  assert.equal(inPts(0), false);
+  assert.equal(IMG.n, 0);
+  P.ptsIn = 0;
+  assert.equal(inPts(0), true);
+  P.thMin = 20;
+  assert.equal(inPts(0), false);
+});
+
+test('path scoring recovers the short oblique chord in occupied voxel 4111', () => {
+  const probe = imageProbe('path');
+  const {G} = probe;
   probe.account(SIM.withSeed(175, () => SIM.simulate(G, true)));
   const k = 4111;
   assert.equal(probe.IMG.cnt[k], 1);

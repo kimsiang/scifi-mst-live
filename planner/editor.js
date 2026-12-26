@@ -254,21 +254,32 @@ export function createEditor(host, { onChange, onSelect, onPick, onMessage, onRe
     obj.id = makeId(group);
     return appendObject(group, obj);
   }
-  for (const [type, label] of [['upper', 'Upper detector'], ['lower', 'Lower detector'], ['roi', 'Region of interest (ROI)'],
-    ['exclusion', 'Exclusion zone'], ['parts', 'Structure'], ['measurements', 'Manual dimension']]) {
-    addMenu.append(button(label, () => {
+  function choice(type, label, accessibleName) {
+    const item = button(label, () => {
       if (addObject(type)) openPanel('edit');
-    }, type, `edi-choice edi-${type}`));
+    }, type, `edi-choice edi-${type}`);
+    if (accessibleName) item.setAttribute('aria-label', accessibleName);
+    return item;
   }
-
-  addMenu.append(button('Pick dimension', event => startPick('measure', event.currentTarget), 'measurements', 'edi-choice edi-measurements'));
+  function choiceGroup(label, ...items) {
+    const group = el('fieldset', 'edi-choices');
+    group.append(el('legend', '', label), ...items);
+    addMenu.append(group);
+    return group;
+  }
+  choiceGroup('Detectors', choice('upper', 'Upper', 'Upper detector'), choice('lower', 'Lower', 'Lower detector'));
+  choiceGroup('Regions', choice('roi', 'ROI', 'Region of interest (ROI)'), choice('exclusion', 'Exclusion', 'Exclusion zone'));
+  const structures = choiceGroup('Structures', choice('parts', 'Structure'));
+  const pickDimension = button('Pick points', event => startPick('measure', event.currentTarget), 'place', 'edi-choice edi-measurements');
+  pickDimension.setAttribute('aria-label', 'Pick points for dimension');
+  choiceGroup('Dimensions', choice('measurements', 'Manual', 'Manual dimension'), pickDimension);
 
   // Reuse the same form and event handlers when the inspector moves below the scene.
   function arrangeInspector() {
     commands.hidden = phone.matches;
     importButton.classList.toggle('edi-choice', phone.matches);
     if (phone.matches) {
-      addMenu.append(importButton);
+      structures.append(importButton);
       bar.before(added);
       strip.append(addMenu, importer, form);
     } else {

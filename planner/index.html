@@ -26,7 +26,7 @@
     <span class="product-name">SciFi Muography</span>
   </a>
   <div class="mast-actions">
-    <a class="guide-link" href="https://github.com/kimsiang/scifi-mst-live#use-the-workspace" aria-label="Workspace guide"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5c3-1 6.5-.7 9 1.5C14.5 4.3 18 4 21 5v14c-3-1-6.5-.7-9 1.5C9.5 18.3 6 18 3 19zM12 6.5v14"/></svg><span>Guide</span></a>
+    <a class="guide-link" href="https://github.com/kimsiang/scifi-mst-live#use-the-workspace" target="_blank" rel="noopener" aria-label="Workspace guide (opens in a new tab)" title="Open the guide in a new tab"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5c3-1 6.5-.7 9 1.5C14.5 4.3 18 4 21 5v14c-3-1-6.5-.7-9 1.5C9.5 18.3 6 18 3 19zM12 6.5v14"/></svg><span>Guide</span></a>
     <details id="survey-file" class="survey-file">
       <summary id="survey-trigger" aria-label="Survey file">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7V4.5h6.5l2.2 2.7h8.8V19H3z"/></svg>
@@ -49,18 +49,20 @@
           <button id="save-plan" class="primary" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2.5v9m-3.7-3.7L10 11.5l3.7-3.7M3 12.5v4h14v-4"/></svg>Save plan</button>
           <input id="plan-file" type="file" hidden accept=".json,application/json">
         </div>
+        <p class="plan-scope">Plans save the setup and regions. Accumulated tracks stay in this tab until you reload or start a new run.</p>
         <p id="plan-error" role="alert"></p>
         <div class="issue-controls">
           <output id="issue-details"></output>
-          <button id="review-plan" type="button">Mark reviewed</button>
+          <button id="review-plan" class="file-action" type="button">Mark reviewed</button>
         </div>
         <div id="review-hold" tabindex="-1" hidden>
           <span role="status"></span>
-          <button type="button" id="fix-review">Check input</button>
+          <button type="button" id="fix-review" class="file-action">Check input</button>
         </div>
         <label for="recover-list">Recent local revisions</label>
-        <select id="recover-list"></select>
-        <button id="recover-plan" type="button">Recover as a copy</button>
+        <select id="recover-list" aria-describedby="recover-selection"></select>
+        <p id="recover-selection"></p>
+        <button id="recover-plan" class="file-action" type="button">Recover as a copy</button>
       </div>
     </details>
   </div>
@@ -118,7 +120,7 @@
         <section class="viewport-card" aria-label="Deployment geometry">
           <div class="viewport-top"><h2 id="scene-title">Survey volume</h2><span class="unit-tag">mm <span> / </span> Z up</span></div>
           <div class="viewport-tools">
-            <div class="camera-group" role="group" aria-label="Camera view"><button data-camera="orbit" aria-pressed="true">Orbit</button><button data-camera="top" aria-pressed="false">Plan</button><button data-camera="front" aria-pressed="false">Front</button></div>
+            <div class="camera-group" role="group" aria-label="Camera view"><button data-camera="orbit" aria-pressed="true">Orbit</button><button data-camera="top" aria-pressed="false">Top</button><button data-camera="front" aria-pressed="false">Front</button></div>
             <div class="zoom-group"><button id="minus" title="Zoom out" aria-label="Zoom out">−</button><button id="plus" title="Zoom in" aria-label="Zoom in">+</button><button id="fit">Fit</button></div>
           </div>
           <div id="scene" role="group" aria-label="Three-dimensional deployment scene"></div>
@@ -128,7 +130,7 @@
         </section>
         <div id="selection-strip" hidden>
           <div id="roi-added" hidden>
-            <div id="roi-added-status" role="status" tabindex="-1"><strong></strong>50 mm cube at the fitted point</div>
+            <div id="roi-added-status" role="status" tabindex="-1"><strong></strong><span id="roi-added-revision"></span> · 50 mm cube at the fitted point</div>
             <button id="undo-roi" type="button" class="edi-btn" aria-label="Undo ROI addition">Undo</button>
           </div>
         </div>

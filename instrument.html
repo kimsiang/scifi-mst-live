@@ -43,6 +43,7 @@
         <div class="legend" role="group" aria-label="Detector overlays">
           <span><i class="truth"></i>Simulated path</span><span><i class="fit"></i>Track fit</span>
           <span><i class="hit"></i>Fibre hit</span><span><i class="poca"></i>PoCA</span>
+          <p id="voxel-status" class="webgl-only" hidden></p>
         </div>
         <dl class="spec-strip" id="sub"></dl>
       </section>
@@ -97,7 +98,7 @@
                 <dt>MC</dt><dd>Monte Carlo simulation provides the reference values.</dd>
                 <dt>PoCA</dt><dd>Point of closest approach between the incoming and outgoing track fits.</dd>
               </dl>
-              <p>In the survey workspace, choose <strong>Mark ROI in survey</strong> to pause on a fit inside the structure. Confirm the region of interest with <strong>Add ROI at PoCA</strong>.</p>
+              <p>In the survey workspace, choose <strong>Preview ROI in survey</strong> to inspect a fit inside the structure. Select <strong>Add 50 mm ROI</strong> to create a region of interest at the fitted point.</p>
             </details>
             <span class="sr" role="status" id="step-status"></span>
             <div class="transport">
@@ -107,7 +108,7 @@
               <div class="pace"><label class="sr" for="playback-rate">Playback rate</label><select id="playback-rate" title="Playback rate, in events per second"><option value="2000">0.5 event/s</option><option value="1000">1 event/s</option><option value="500" selected>2 events/s</option><option value="150">6.7 events/s</option></select></div>
             </div>
             <div class="event-actions">
-              <button type="button" id="survey-roi" class="plain-button" hidden>Mark ROI in survey</button>
+              <button type="button" id="survey-roi" class="plain-button" hidden>Preview ROI in survey</button>
               <button type="button" class="plain-button" id="shortcuts" aria-expanded="false" aria-controls="playback-keys">Keyboard shortcuts</button>
             </div>
             <div id="playback-keys" hidden>
@@ -178,11 +179,11 @@
           <div class="stats">
             <div class="stat"><div class="l">Plane efficiency</div><div class="v" id="k_eff">—</div><div class="r" id="k_effr">Target ≥ 95%</div></div>
             <div class="stat"><div class="l">Plane resolution (mm)</div><div class="v" id="k_pos">—</div><div class="r">Target &lt; 1.0 mm</div></div>
-            <div class="stat"><div class="l">Angular resolution (mrad)</div><div class="v" id="k_ang">—</div><div class="r">Target &lt; 5 mrad</div></div>
+            <div class="stat"><div class="l">Angular resolution (mrad)</div><div class="v" id="k_ang">—</div><div class="r">Pooled x and y · target &lt; 5 mrad</div></div>
             <div class="stat"><div class="l">Efficiency variation</div><div class="v" id="k_uni">—</div><div class="r">5 × 5 cells · target &lt; 5%</div></div>
           </div>
-          <canvas id="hist" aria-label="Histogram of projected scattering-angle residuals"></canvas>
-          <p class="cap">Δθx = reconstruction − truth, last 20,000 tracks</p>
+          <canvas id="hist" aria-label="Pooled x and y angular residuals" aria-describedby="angle-sample"></canvas>
+          <p class="cap" id="angle-sample"></p>
           <dl class="expo"><div><dt>Equivalent exposure</dt><dd id="k_exp">—</dd></div><div><dt>Accepted fraction</dt><dd id="k_acc">—</dd></div><div><dt>Estimated rate</dt><dd id="k_rate">—</dd></div></dl>
         </div>
       </details>
@@ -208,9 +209,9 @@
 
 
 <script type="module">
-import { SIM, DEF, slabGeometryError } from './planner/instrument-core.js';
+import { SIM, DEF, corrosionSetup, slabGeometryError } from './planner/instrument-core.js';
 import { physicalParameters } from './planner/instrument-parameters.js';
-import { formatMm, formatMrad, fromLiveGeometry } from './planner/model.js';
+import { corrosionSummary, formatMm, formatMrad, fromLiveGeometry } from './planner/model.js';
 import { createScene } from './planner/scene.js';
 import { displayPath, projectEvent } from './planner/instrument-events.js';
 import { DEFAULT_PAIR, displayEventId, FIRST_SEED, SEED_STEP } from './planner/event-id.js';
@@ -218,8 +219,24 @@ import { DEFAULT_PAIR, displayEventId, FIRST_SEED, SEED_STEP } from './planner/e
    APP — parameters, accumulators, image reconstruction, UI, and the three.js scene.
    ===================================================================================================== */
 const $ = (id) => document.getElementById(id);
+const tokens = getComputedStyle(document.documentElement);
+const truthColors = {
+  void: tokens.getPropertyValue('--image-void').trim(),
+  corrosion: tokens.getPropertyValue('--image-corrosion').trim(),
+  rebar: tokens.getPropertyValue('--image-rebar').trim(),
+  slab: tokens.getPropertyValue('--image-slab-face').trim()
+};
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const nf = (v, d = 0) => (v == null || !isFinite(v)) ? '–' : v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const numberFormats = new Map();
+function nf(value, digits = 0) {
+  if (value == null || !isFinite(value)) return '–';
+  if (!numberFormats.has(digits)) {
+    numberFormats.set(digits, new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: digits, maximumFractionDigits: digits
+    }));
+  }
+  return numberFormats.get(digits).format(value);
+}
 
 const P = {...DEF};
 const options = new URLSearchParams(location.search);
@@ -263,9 +280,36 @@ if (embedded && options.has('parameters')) {
 // Keep the applied simulation and its typed arrays untouched while editing geometry.
 const draft = primary ? physicalParameters(P, {live:true}) : P;
 const physicalSnapshot = (values = P) => JSON.stringify(physicalParameters(values, {live:true}));
-if (primary) $('tuneTag').textContent = 'Review geometry edits before applying. The detector shows the current run until you apply.';
 let appliedPhysical = primary ? physicalSnapshot() : null;
 let requestedPhysical = null, changedSetup = false;
+const configuration = document.querySelector('.tune');
+function labelConfiguration() {
+  const dimensions = setup => nf(setup.detX) + ' × ' + nf(setup.detY) + ' mm';
+  $('assembly-title').textContent = configuration.open || changedSetup
+    ? 'Applied detector · ' + dimensions(P) : 'Detector assembly';
+  $('tuneTag').classList.toggle('edited', changedSetup);
+  $('tuneTag').textContent = changedSetup
+    ? 'Edited settings · ' + dimensions(draft) + ' active area'
+    : 'Review geometry edits before applying them to the survey.';
+}
+if (primary) {
+  labelConfiguration();
+  configuration.addEventListener('toggle', () => {
+    labelConfiguration();
+    // Opening the drawer at the foot of the viewport should reveal its first fields.
+    // A jump from the comparison dialog already centres the requested control.
+    if (configuration.open && document.activeElement === configuration.querySelector('summary')) {
+      configuration.scrollIntoView({block:'start'});
+    }
+  });
+  // A pending edit adds a review bar above the frame, reducing its usable height.
+  window.addEventListener('resize', () => {
+    const field = document.activeElement;
+    if (!configuration.open || !configuration.contains(field)) return;
+    const rect = field.getBoundingClientRect();
+    if (rect.bottom > innerHeight - 6 || rect.top < 6) field.scrollIntoView({block:'center'});
+  });
+}
 function reportSetupChange(applied = false) {
   if (!primary) return;
   const changed = physicalSnapshot(draft) !== appliedPhysical;
@@ -282,6 +326,7 @@ function reportSetupChange(applied = false) {
   }
   if (applied || changed || changedSetup) {
     changedSetup = changed;
+    labelConfiguration();
     parent.postMessage({type:'scifi:live-dirty', dirty:changed, applied}, location.origin);
   }
 }
@@ -356,7 +401,7 @@ const SCHEMA = {
     { k: 'ptsIn', l: 'Draw PoCA inside image volume only', tog: true },
     { k: 'colorBy', l: 'Colour PoCA by', opts: [['theta', 'scattering angle'], ['depth', 'depth z']] },
     { k: 'showMax', l: 'PoCA points drawn', min: 1000, max: 150000, step: 1000, u: '' },
-    { k: 'voxThr', l: '3D voxels above percentile', min: 50, max: 99.5, step: 0.5, u: '%', d: 1 },
+    { k: 'voxThr', l: '3D voxel percentile threshold', min: 50, max: 99.5, step: 0.5, u: '%', d: 1 },
     { g: 'Simulation' },
     { k: 'burst', l: 'Tracks per batch', opts: [[1000, '1 000'], [5000, '5 000'], [20000, '20 000'], [100000, '100 000']] },
     { k: 'step', l: 'MC step in slab', min: 0.5, max: 5, step: 0.5, u: 'mm', d: 1, kind: 'geo' },
@@ -381,7 +426,14 @@ function stGrow(need) {
 const RING = 20000;
 const S = { gen: 0, trig: 0, acc: 0, directionOnly: 0, stop: 0, out: 0, fail: 0, elig: 0, match: 0, lElig: 0, lMatch: 0, res: new Float32Array(RING), nres: 0, dth: new Float32Array(RING), ndth: 0,
   cellE: new Float64Array(25), cellM: new Float64Array(25) };
-function resetStats() { Object.assign(S, { gen: 0, trig: 0, acc: 0, directionOnly: 0, stop: 0, out: 0, fail: 0, elig: 0, match: 0, lElig: 0, lMatch: 0, nres: 0, ndth: 0 }); S.cellE.fill(0); S.cellM.fill(0); ST.n = 0; }
+function resetStats() {
+  Object.assign(S, { gen: 0, trig: 0, acc: 0, directionOnly: 0, stop: 0, out: 0, fail: 0,
+    elig: 0, match: 0, lElig: 0, lMatch: 0, nres: 0, ndth: 0 });
+  S.cellE.fill(0);
+  S.cellM.fill(0);
+  ST.n = 0;
+  displayedTrials = -1;
+}
 
 function account(ev) {
   S.gen++;
@@ -404,7 +456,8 @@ function account(ev) {
   }
   if (ev.ok) {
     S.acc++;
-    S.dth[S.ndth++ % RING] = ev.thx - ev.thxT; S.dth[S.ndth++ % RING] = ev.thy - ev.thyT;
+    S.dth[S.ndth++ % RING] = ev.thx - ev.thxT;
+    S.dth[S.ndth++ % RING] = ev.thy - ev.thyT;
     // Keep the angular sample but never add an arbitrary depth to the image.
     if (!ev.poca) {
       S.directionOnly++;
@@ -422,9 +475,12 @@ function account(ev) {
 const IMG = { nx: 1, ny: 1, nz: 1, v: 10, x0: 0, y0: 0, z0: 0, sum: null, cnt: null, n: 0, dirty: true };
 const MIB = 1024 * 1024;
 const GRID_LIMIT = 64 * MIB;
+const VOXEL_DRAW_LIMIT = 12000;
 const CELL_BYTES = Float64Array.BYTES_PER_ELEMENT + Uint32Array.BYTES_PER_ELEMENT + Float32Array.BYTES_PER_ELEMENT;
 
 function gridSize(region, v) {
+  // The requested region sets the number of whole, centred voxels. The
+  // resulting grid defines the image bounds, including any rounded edges.
   const cells = radius => Math.max(1, Math.round(2 * radius / v));
   const nx = cells(region.hx), ny = cells(region.hy), nz = cells(region.hz);
   const count = nx * ny * nz;
@@ -514,11 +570,18 @@ function imgReset() {
   rebin();
 }
 function pass(i) { const t = ST.th[i]; return t >= P.thMin && t <= P.thMax && ST.dca[i] <= P.dcaMax; }
+function imageCell(i) {
+  // Each axis includes its lower face and excludes its upper face.
+  const ix = Math.floor((ST.px[i] - IMG.x0) / IMG.v);
+  const iy = Math.floor((ST.py[i] - IMG.y0) / IMG.v);
+  const iz = Math.floor((ST.pz[i] - IMG.z0) / IMG.v);
+  if (!(ix >= 0 && ix < IMG.nx && iy >= 0 && iy < IMG.ny && iz >= 0 && iz < IMG.nz)) return -1;
+  return (iz * IMG.ny + iy) * IMG.nx + ix;
+}
 function imgAdd(i) {
   if (!IMG.sum || !pass(i)) return;
-  const ix = Math.floor((ST.px[i] - IMG.x0) / IMG.v), iy = Math.floor((ST.py[i] - IMG.y0) / IMG.v), iz = Math.floor((ST.pz[i] - IMG.z0) / IMG.v);
-  if (ix < 0 || iy < 0 || iz < 0 || ix >= IMG.nx || iy >= IMG.ny || iz >= IMG.nz) return;
-  const k = (iz * IMG.ny + iy) * IMG.nx + ix;
+  const k = imageCell(i);
+  if (k < 0) return;
   let t = ST.th[i]; if (P.pKnown) t *= ST.p[i] / 3000; if (P.clip > 0 && t > P.clip) t = P.clip;
   IMG.sum[k] += P.est === 'count' ? 1 : t * t;
   IMG.cnt[k]++; IMG.n++; IMG.dirty = true;
@@ -625,19 +688,21 @@ function cm(t) {
 
 function drawSlice(cv, mode, sc, range) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const R = G.imgR, W = cv.clientWidth || 200;
-  const ext = mode === 'xy' ? [2 * R.hx, 2 * R.hy] : [2 * R.hx, 2 * R.hz];
-  const padL = 42, padB = 32, padT = 8, padR = 14;
-  const pw = Math.min(W - padL - padR, 330 * ext[0] / ext[1]), ph = pw * ext[1] / ext[0];
+  const W = cv.clientWidth || 200;
+  const nx = IMG.nx, nb = mode === 'xy' ? IMG.ny : IMG.nz;
+  const spanX = nx * IMG.v, spanB = nb * IMG.v;
+  const b0 = mode === 'xy' ? IMG.y0 : IMG.z0;
+  const padL = 57, padB = 34, padT = 8, padR = 18;
+  const pw = Math.min(W - padL - padR, 330 * spanX / spanB), ph = pw * spanB / spanX;
   const H = Math.round(ph + padT + padB);
   cv.style.aspectRatio = `${W} / ${H}`;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = '#02080F'; ctx.fillRect(0, 0, W, H);
-  const nx = IMG.nx, nb = mode === 'xy' ? IMG.ny : IMG.nz;
   const off = document.createElement('canvas'); off.width = nx; off.height = nb;
   const oc = off.getContext('2d'), id = oc.createImageData(nx, nb);
   const iz = +$('zSl').value, iy = +$('ySl').value;
+  const zc = IMG.z0 + (iz + 0.5) * IMG.v, yc = IMG.y0 + (iy + 0.5) * IMG.v;
   for (let b = 0; b < nb; b++) for (let a = 0; a < nx; a++) {
     const s = sc[b * nx + a], row = nb - 1 - b, o = (row * nx + a) * 4;
     if (Number.isFinite(s)) { const c = cm(colourPosition(s, range)); id.data[o] = c[0]; id.data[o + 1] = c[1]; id.data[o + 2] = c[2]; }
@@ -647,13 +712,12 @@ function drawSlice(cv, mode, sc, range) {
   ctx.imageSmoothingEnabled = false;
   const gx = padL + (W - padL - padR - pw) / 2, gy = padT, gw = pw, gh = ph;
   ctx.drawImage(off, gx, gy, gw, gh);
-  const X = (x) => gx + (x - IMG.x0) / (nx * IMG.v) * gw;
-  const Yv = (y) => gy + gh - (y - (mode === 'xy' ? IMG.y0 : IMG.z0)) / (nb * IMG.v) * gh;
+  const X = (x) => gx + (x - IMG.x0) / spanX * gw;
+  const Yv = (y) => gy + gh - (y - b0) / spanB * gh;
   // truth overlay
   if ($('sh_truth').checked) {
     ctx.save(); ctx.beginPath(); ctx.rect(gx, gy, gw, gh); ctx.clip();
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
-    const zc = IMG.z0 + (iz + 0.5) * IMG.v, yc = IMG.y0 + (iy + 0.5) * IMG.v;
+    ctx.strokeStyle = truthColors.rebar; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
     for (const b of G.bars) {
       if (mode === 'xy') { const dz = zc - b.z; if (Math.abs(dz) >= b.r) continue; const hw = Math.sqrt(b.r * b.r - dz * dz);
         if (b.ax === 0) { ctx.strokeRect(X(-G.obj.HX), Yv(b.a + hw), X(G.obj.HX) - X(-G.obj.HX), Yv(b.a - hw) - Yv(b.a + hw)); }
@@ -665,29 +729,29 @@ function drawSlice(cv, mode, sc, range) {
     ctx.setLineDash([]);
     const v = G.void;
     if (v) { const ok = mode === 'xy' ? Math.abs(zc - v.cz) < v.h : Math.abs(yc - v.cy) < v.h;
-      if (ok) { ctx.strokeStyle = '#FFB547'; ctx.lineWidth = 1.5; const b2 = mode === 'xy' ? v.cy : v.cz;
+      if (ok) { ctx.strokeStyle = truthColors.void; ctx.lineWidth = 1.5; const b2 = mode === 'xy' ? v.cy : v.cz;
         ctx.strokeRect(X(v.cx - v.h), Yv(b2 + v.h), X(v.cx + v.h) - X(v.cx - v.h), Yv(b2 - v.h) - Yv(b2 + v.h)); } }
     const cb = G.corr;
     if (cb) { const c = cb.corr; let ok, y0, y1;
       if (mode === 'xy') { ok = Math.abs(zc - cb.z) < cb.r; y0 = cb.a - cb.r; y1 = cb.a + cb.r; } else { ok = Math.abs(yc - cb.a) < cb.r; y0 = cb.z - cb.r; y1 = cb.z + cb.r; }
-      if (ok) { ctx.strokeStyle = '#FF5C6C'; ctx.lineWidth = 1.5; ctx.strokeRect(X(c.c - c.h), Yv(y1), X(c.c + c.h) - X(c.c - c.h), Yv(y0) - Yv(y1)); } }
-    if (mode === 'xz') { ctx.strokeStyle = 'rgba(169,180,191,0.5)'; ctx.setLineDash([2, 4]);
+      if (ok) { ctx.strokeStyle = truthColors.corrosion; ctx.lineWidth = 1.5; ctx.strokeRect(X(c.c - c.h), Yv(y1), X(c.c + c.h) - X(c.c - c.h), Yv(y0) - Yv(y1)); } }
+    if (mode === 'xz') { ctx.strokeStyle = truthColors.slab; ctx.setLineDash([2, 4]);
       for (const z of [-G.obj.HZ, G.obj.HZ]) { ctx.beginPath(); ctx.moveTo(gx, Yv(z)); ctx.lineTo(gx + gw, Yv(z)); ctx.stroke(); } ctx.setLineDash([]); }
     ctx.restore();
   }
   // axes
   ctx.strokeStyle = 'rgba(110,160,255,0.35)'; ctx.lineWidth = 1; ctx.strokeRect(gx + 0.5, gy + 0.5, gw - 1, gh - 1);
-  ctx.fillStyle = '#b8cbd8'; ctx.font = '11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ctx.fillStyle = '#b8cbd8'; ctx.font = '12px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   const tick = (span) => span > 1200 ? 400 : span > 600 ? 200 : span > 250 ? 100 : 50;
-  const tx = tick(2 * R.hx);
+  const tx = tick(spanX);
   for (let x = Math.ceil(IMG.x0 / tx) * tx; x <= -IMG.x0 + 1e-6; x += tx) ctx.fillText(String(x), X(x), gy + gh + 4);
   ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-  const b0 = mode === 'xy' ? IMG.y0 : IMG.z0, ty = tick(nb * IMG.v);
+  const ty = tick(spanB);
   for (let y = Math.ceil(b0 / ty) * ty; y <= -b0 + 1e-6; y += ty) ctx.fillText(String(y), gx - 4, Yv(y));
-  ctx.save(); ctx.translate(Math.max(9, gx-35), gy + gh / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.fillText(mode === 'xy' ? 'y mm' : 'z mm', 0, 0); ctx.restore();
+  ctx.save(); ctx.translate(Math.max(9, gx-48), gy + gh / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.fillText(mode === 'xy' ? 'y mm' : 'z mm', 0, 0); ctx.restore();
   ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText('x (mm)', gx + gw / 2, H);
-  if (mode === 'xy') { const hz = (G.obj.HZ); const zc = IMG.z0 + (iz + 0.5) * IMG.v; $('zLab').textContent = `z = ${nf(zc)} mm${Math.abs(zc) > hz ? ' · outside slab' : ''}`; }
-  else { const yc = IMG.y0 + (iy + 0.5) * IMG.v; $('yLab').textContent = `y = ${nf(yc)} mm`; }
+  if (mode === 'xy') $('zLab').textContent = `z = ${zc} mm${Math.abs(zc) > G.obj.HZ ? ' · outside slab' : ''}`;
+  else $('yLab').textContent = `y = ${yc} mm`;
 }
 function sliceRange(values) {
   if (!values.length) return null;
@@ -877,6 +941,15 @@ function renderTab() {
       i.onchange = () => setParam(c.k, i.checked ? 1 : 0); row.appendChild(i); }
     else numericControl(row, c);
     host.appendChild(row);
+    if (c.k === 'corrOn') {
+      const note = document.createElement('div');
+      note.id = 'corrosion-status';
+      note.className = 'note';
+      note.setAttribute('role', 'status');
+      host.appendChild(note);
+      $('p_meshBot').setAttribute('aria-describedby', note.id);
+      $('p_corrOn').setAttribute('aria-describedby', note.id);
+    }
     if (c.k === 'thMax') {
       const message = document.createElement('p');
       message.id = 'angle-feedback';
@@ -893,6 +966,19 @@ function renderTab() {
       showGridBudget(P.vox);
     }
   }
+  if (tab === 'obj') syncCorrosionControls();
+}
+function syncCorrosionControls() {
+  const status = $('corrosion-status');
+  if (!status) return;
+  const available = Boolean(draft.meshBot);
+  $('p_corrOn').checked = available && Boolean(draft.corrOn);
+  for (const input of $('tbody').querySelectorAll('[id^="p_corr"], input[id^="n_corr"]')) {
+    input.disabled = !available;
+  }
+  status.textContent = available ? corrosionSummary(draft)
+    : draft.corrOn ? 'Corrosion suspended. Turn on Bottom mesh to reuse these settings.'
+    : 'Turn on Bottom mesh to include corrosion.';
 }
 function syncVoxelControl() {
   syncNumericControl('vox');
@@ -948,6 +1034,7 @@ function setParam(k, v, live) {
     }
   }
   if (kind === 'geo') {
+    if (['meshBot', 'corrOn', 'objZ', 'barD', 'cover'].includes(k)) syncCorrosionControls();
     if (primary) {
       reportSetupChange();
       renderBudget();
@@ -1002,7 +1089,7 @@ function currentSetup(geometry = SIM.build(P), parameters = P) {
     return planes.reduce((sum, s) => sum + s.mid, 0) / planes.length;
   };
   const {detX,detY,objX,objY,objZ} = parameters;
-  return {parameters:{...parameters},detX,detY,objX,objY,objZ,
+  return {parameters:{...parameters},corrosion:corrosionSetup(parameters),detX,detY,objX,objY,objZ,
     upperZ:midplane(0),lowerZ:midplane(1),panelThickness:geometry.slT,bars:geometry.bars,void:geometry.void};
 }
 if (embedded) {
@@ -1136,31 +1223,65 @@ function showEvent(ev, seed, tries, replay) {
   log.prepend(line); while (log.children.length > 3) log.lastChild.remove();
   syncReplayControls();
 }
+// Sort a copy in double precision. The ring retains acquisition order, and
+// the original upper-median convention applies to both even-sized samples.
+const deviations = new Float64Array(RING);
 function robustSigma(arr, n) {
-  const m = Math.min(n, arr.length); if (m < 30) return NaN; const a = Array.from(arr.subarray(0, m)).sort((x, y) => x - y);
-  const med = a[m >> 1]; const dev = a.map(x => Math.abs(x - med)).sort((x, y) => x - y); return 1.4826 * dev[m >> 1];
+  const size = Math.min(n, arr.length);
+  if (size < 30) return NaN;
+  const values = deviations.subarray(0, size);
+  values.set(arr.subarray(0, size));
+  values.sort();
+  const median = values[size >> 1];
+  for (let i = 0; i < size; i++) values[i] = Math.abs(values[i] - median);
+  values.sort();
+  return 1.4826 * values[size >> 1];
 }
 function rmsCore(arr, n, cut) { const m = Math.min(n, arr.length); if (m < 30) return NaN; let s = 0, s2 = 0, k = 0;
   for (let i = 0; i < m; i++) { const x = arr[i]; if (Math.abs(x) <= cut) { s += x; s2 += x * x; k++; } } if (k < 10) return NaN; const mu = s / k; return Math.sqrt(Math.max(0, s2 / k - mu * mu)); }
 const chip = (ok) => ok == null ? '' : `<span class="chip ${ok ? 'ok' : 'no'}">${ok ? 'Within target' : 'Outside target'}</span>`;
+const performancePanel = document.querySelector('.performance');
+let displayedTrials = -1;
+let displayedSigma;
+performancePanel.addEventListener('toggle', () => {
+  if (performancePanel.open) scheduleFrame();
+});
+function angularSampleLabel() {
+  const tracks = Math.min(S.ndth, RING) / 2;
+  const sample = tracks === 1 ? '1 track' : nf(tracks) + ' tracks';
+  return 'Δθx and Δθy pooled · reconstruction − truth · ' +
+    (S.ndth > RING ? 'last ' : '') + sample + ' · resolution = 1.4826 × MAD';
+}
 function updateKpi() {
+  // The Parts inspector and run review also read these totals while the
+  // performance panel is collapsed. Only the panel needs the distribution.
+  $('nev').textContent = `${nf(S.acc)} ${S.acc === 1 ? 'track' : 'tracks'} · ${nf(S.gen)} μ`;
+  const area = P.detX * P.detY / 100;
+  const seconds = S.gen / (SIM.FLUX.phi * area);
+  $('k_rate').textContent = `${nf(SIM.FLUX.phi * area * (S.gen ? S.acc / S.gen : 0) * 60, 0)}/min`;
+  if (!performancePanel.open) return;
+  if (displayedTrials === S.gen) {
+    drawHist(displayedSigma);
+    return;
+  }
+  displayedTrials = S.gen;
   const eff = S.elig ? S.match / S.elig : NaN;
   $('k_eff').innerHTML = isFinite(eff) ? `${nf(eff * 100, 1)}%${chip(eff >= 0.95)}` : '–';
   $('k_effr').textContent = `target ≥ 95% · fibre layer ${S.lElig ? nf(100 * S.lMatch / S.lElig, 1) + '%' : '–'}`;
   const sp = rmsCore(S.res, S.nres, 2 * G.pitch * P.gang);
   $('k_pos').innerHTML = isFinite(sp) ? `${nf(sp, 3)}${chip(sp < 1.0)}` : '–';
-  const sa = robustSigma(S.dth, S.ndth);
-  $('k_ang').innerHTML = isFinite(sa) ? `${nf(sa, 2)}${chip(sa < 5)}` : '–';
+  displayedSigma = robustSigma(S.dth, S.ndth);
+  $('angle-sample').textContent = angularSampleLabel();
+  $('k_ang').innerHTML = isFinite(displayedSigma)
+    ? `${nf(displayedSigma, 2)}${chip(displayedSigma < 5)}` : '–';
   let mn = Infinity, mx = -Infinity, ok = true;
   for (let i = 0; i < 25; i++) { if (S.cellE[i] < 200) { ok = false; break; } const e = S.cellM[i] / S.cellE[i]; mn = Math.min(mn, e); mx = Math.max(mx, e); }
   const uni = ok ? (mx - mn) / ((mx + mn) / 2) : NaN;
   $('k_uni').innerHTML = isFinite(uni) ? `${nf(uni * 100, 1)}%${chip(uni < 0.05)}` : '<span style="font-size:12px;color:var(--dim)">Collecting samples</span>';
-  $('nev').textContent = `${nf(S.acc)} ${S.acc === 1 ? 'track' : 'tracks'} · ${nf(S.gen)} μ`;
-  const area = P.detX * P.detY / 100, T = S.gen / (SIM.FLUX.phi * area);
-  $('k_exp').textContent = T < 120 ? `${nf(T, 0)} s` : T < 7200 ? `${nf(T / 60, 1)} min` : `${nf(T / 3600, 1)} h`;
+  $('k_exp').textContent = seconds < 120 ? `${nf(seconds)} s` :
+    seconds < 7200 ? `${nf(seconds / 60, 1)} min` : `${nf(seconds / 3600, 1)} h`;
   $('k_acc').textContent = S.gen ? `${nf(100 * S.acc / S.gen, 1)}%` : '–';
-  $('k_rate').textContent = `${nf(SIM.FLUX.phi * area * (S.gen ? S.acc / S.gen : 0) * 60, 0)}/min`;
-  drawHist(sa);
+  drawHist(displayedSigma);
 }
 function drawHist(sig) {
   const cv = $('hist'); if (!cv.offsetParent) return; const dpr = Math.min(2, devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight;
@@ -1171,9 +1292,9 @@ function drawHist(sig) {
   for (let i = 0; i < n; i++) { const b = Math.floor((S.dth[i] + R) / (2 * R) * NB); if (b >= 0 && b < NB) h[b]++; }
   const mx = Math.max(...h), bw = W / NB;
   c.fillStyle = '#237b73';
-  for (let b = 0; b < NB; b++) { const hh = (H - 12) * h[b] / mx; c.fillRect(b * bw + 0.5, H - 12 - hh, bw - 1, hh); }
-  c.strokeStyle = 'rgba(138,162,183,0.6)'; c.beginPath(); c.moveTo(W / 2, 0); c.lineTo(W / 2, H - 12); c.stroke();
-  c.fillStyle = '#44586a'; c.font = '11px monospace'; c.textBaseline = 'bottom';
+  for (let b = 0; b < NB; b++) { const hh = (H - 15) * h[b] / mx; c.fillRect(b * bw + 0.5, H - 15 - hh, bw - 1, hh); }
+  c.strokeStyle = 'rgba(138,162,183,0.6)'; c.beginPath(); c.moveTo(W / 2, 0); c.lineTo(W / 2, H - 15); c.stroke();
+  c.fillStyle = '#44586a'; c.font = '12px monospace'; c.textBaseline = 'bottom';
   c.textAlign = 'left'; c.fillText(`−${nf(R, 1)}`, 0, H); c.textAlign = 'right'; c.fillText(`+${nf(R, 1)} mrad`, W, H); c.textAlign = 'center'; c.fillText('0', W / 2, H);
 }
 
@@ -1293,8 +1414,8 @@ function init3d() {
   ptsGeo.setDrawRange(0, 0);
   ptsObj = new THREE.Points(ptsGeo, new THREE.PointsMaterial({ size: 2.2, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false, toneMapped: false }));
   ptsObj.frustumCulled = false; ptsObj.renderOrder = 3; scene.add(ptsObj);
-  voxMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }), 12000);
-  voxMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(12000 * 3), 3);
+  voxMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }), VOXEL_DRAW_LIMIT);
+  voxMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(VOXEL_DRAW_LIMIT * 3), 3);
   voxMesh.count = 0; voxMesh.frustumCulled = false; scene.add(voxMesh);
   try {
     composer = new THREE.EffectComposer(renderer);
@@ -1501,7 +1622,8 @@ function buildScene() {
   const fl = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000), stdMat({ map: rep(T.floor, 9000 / 500, 9000 / 500), roughness: 0.92, metalness: 0.1, color: 0x9AA6B4, envMapIntensity: 0.3 }));
   fl.rotation.x = -Math.PI / 2; fl.position.y = zFloor; fl.receiveShadow = true; grp.stand.add(fl);
   // imaging volume
-  const R = G.imgR; grp.img.add(boxEdges(0, 0, 0, R.hx, R.hy, R.hz, 0x00A9F4, 0.28));
+  grp.img.add(boxEdges(0, 0, 0, 1, 1, 1, 0x00A9F4, 0.28));
+  syncImageFrame();
   definePARTS(); setLabels(); applyExplode(); applySlab(); if (typeof tab !== 'undefined' && tab === 'parts') renderTab();
   fitCamera(curCam, false);
   applyVis();
@@ -1561,7 +1683,7 @@ function buildSlab() {
           const pa = m.geometry.attributes.position; for (let i = 0; i < pa.count; i++) { const k = 1 + rr(-0.22, 0.22); pa.setX(i, pa.getX(i) * k); pa.setZ(i, pa.getZ(i) * k); } m.geometry.computeVertexNormals();
           for (let i = 0; i < 26; i++) { const fl = new THREE.Mesh(new THREE.TetrahedronGeometry(rr(1.2, 3.4)), M.rust);
             const an = rr(0, 6.28), rd = b.r * rr(0.8, 1.5); fl.position.copy(V3(c.c + rr(-c.h, c.h), b.a + Math.cos(an) * rd, b.z + Math.sin(an) * rd)); fl.rotation.set(rr(0, 3), rr(0, 3), 0); s.add(fl); } }
-        s.add(boxEdges(c.c, b.a, b.z, c.h + 6, b.r * 1.9, b.r * 1.9, 0xFF5C6C, 0.85)); }
+        s.add(boxEdges(c.c, b.a, b.z, c.h + 6, b.r * 1.9, b.r * 1.9, truthColors.corrosion, 0.85)); }
       else cyl(b.r, 2 * o.HX, steelFor(2 * o.HX, 2 * b.r), V3(0, b.a, b.z), 0);
     } else cyl(b.r, 2 * o.HY, steelFor(2 * o.HY, 2 * b.r), V3(b.a, 0, b.z), 1);
   }
@@ -1571,7 +1693,7 @@ function buildSlab() {
       const sx = x * k * (0.8 + 0.2 * v.h / n), sy = y * k * (0.8 + 0.2 * v.h / n), sz = z * k * (0.8 + 0.2 * v.h / n); pa.setXYZ(i, sx, sy, sz); }
     g.computeVertexNormals();
     const m = new THREE.Mesh(g, stdMat({ map: rep(T.concSec, 0.6, 0.6), bumpMap: rep(T.concSec, 0.6, 0.6), bumpScale: 3, color: 0x55524C, roughness: 1 }));
-    m.position.copy(V3(v.cx, v.cy, v.cz)); s.add(m); s.add(boxEdges(v.cx, v.cy, v.cz, v.h, v.h, v.h, 0xFFB547, 0.95)); }
+    m.position.copy(V3(v.cx, v.cy, v.cz)); s.add(m); s.add(boxEdges(v.cx, v.cy, v.cz, v.h, v.h, v.h, truthColors.void, 0.95)); }
 }
 function buildReadout() {
   const T = textures(), M = T.M, { px, py, zFloor, fo } = STAND, s = grp.ro;
@@ -1623,15 +1745,21 @@ function applyVis() {
   if (fallbackScene) { drawFallback(); return; }
   if (!ready3d) return;
   grp.fib.visible = $('sh_fib').checked; ptsObj.visible = $('sh_poca').checked; voxMesh.visible = $('sh_vox').checked;
+  $('voxel-status').hidden = !voxMesh.visible;
   controls.autoRotate = $('sh_orbit').checked && !reducedMotion.matches;
 }
 
 /* PoCA cloud */
-function inPts(i) { if (!pass(i)) return false; if (!P.ptsIn) return true; const R = G.imgR;
-  return Math.abs(ST.px[i]) <= R.hx && Math.abs(ST.py[i]) <= R.hy && Math.abs(ST.pz[i]) <= R.hz; }
+function syncImageFrame() {
+  // The wireframe is centred on the origin with z up in physics coordinates.
+  grp.img.scale.set(-IMG.x0, -IMG.z0, -IMG.y0);
+}
+function inPts(i) {
+  return pass(i) && (!P.ptsIn || imageCell(i) >= 0);
+}
 function ptsColor(i, out, o) {
   let t; if (P.colorBy === 'theta') t = clamp((Math.log10(Math.max(ST.th[i], 0.3)) - 0) / (Math.log10(200) - 0), 0, 1);
-  else t = clamp((ST.pz[i] + G.imgR.hz) / (2 * G.imgR.hz), 0, 1);
+  else t = clamp((ST.pz[i] - IMG.z0) / (IMG.nz * IMG.v), 0, 1);
   const c = cm(0.15 + 0.85 * t); out[o] = c[0] / 255; out[o + 1] = c[1] / 255; out[o + 2] = c[2] / 255;
 }
 function ptsAdd(i) {
@@ -1642,25 +1770,81 @@ function ptsAdd(i) {
   ptsGeo.attributes.position.needsUpdate = true; ptsGeo.attributes.color.needsUpdate = true;
 }
 function ptsRebuild() {
-  if (!ready3d) return; ptsW = 0; ptsCount = 0; const cap = Math.min(P.showMax, MAXPTS); const idx = [];
+  if (!ready3d) return;
+  syncImageFrame();
+  ptsW = 0; ptsCount = 0; const cap = Math.min(P.showMax, MAXPTS); const idx = [];
   for (let i = ST.n - 1; i >= 0 && idx.length < cap; i--) if (inPts(i)) idx.push(i);
   idx.reverse(); for (const i of idx) ptsAdd(i);
   ptsGeo.setDrawRange(0, ptsCount); ptsGeo.attributes.position.needsUpdate = true; ptsGeo.attributes.color.needsUpdate = true;
 }
 function vox3d() {
-  if (rebinTimer !== null || !ready3d || !$('sh_vox').checked) return; vox3dDirty = false;
-  const N = IMG.cnt.length, vals = []; for (let k = 0; k < N; k++) { const s = score(k); if (s === s) vals.push([s, k]); }
-  if (!vals.length) { voxMesh.count = 0; return; }
+  if (rebinTimer !== null || !ready3d || !$('sh_vox').checked) return;
+  vox3dDirty = false;
+  const status = $('voxel-status');
+  const vals = [];
+  for (let k = 0; k < IMG.cnt.length; k++) {
+    const s = score(k);
+    if (Number.isFinite(s)) vals.push([s, k]);
+  }
+  if (!vals.length) {
+    voxMesh.count = 0;
+    status.textContent = `3D voxels · 0 drawn of 0 eligible · Minimum ${P.minCnt} PoCA per voxel`;
+    return;
+  }
   vals.sort((a, b) => b[0] - a[0]);
-  const lo = vals[Math.floor(0.98 * (vals.length - 1))][0], hi = vals[Math.floor(0.005 * (vals.length - 1))][0] || lo + 1;
-  const thr = vals[Math.min(vals.length - 1, Math.floor((1 - P.voxThr / 100) * vals.length))][0];
-  const m = new THREE.Matrix4(), col = new THREE.Color(); let n = 0; const sz = IMG.v * 0.92;
-  for (const [s, k] of vals) { if (s < thr || n >= 12000) break;
+  const lo = vals[Math.floor(0.98 * (vals.length - 1))][0];
+  const hi = vals[Math.floor(0.005 * (vals.length - 1))][0] || lo + 1;
+  const rank = Math.floor((1 - P.voxThr / 100) * vals.length);
+  const threshold = vals[rank][0];
+  let eligible = rank + 1;
+  while (eligible < vals.length && vals[eligible][0] === threshold) eligible++;
+  const drawn = Math.min(eligible, VOXEL_DRAW_LIMIT);
+  const sampled = drawn < eligible && vals[drawn][0] === vals[drawn - 1][0];
+  if (sampled) sampleVoxelTies(vals, drawn);
+
+  const m = new THREE.Matrix4(), col = new THREE.Color();
+  const sz = IMG.v * 0.92;
+  m.makeScale(sz, sz, sz);
+  for (let n = 0; n < drawn; n++) {
+    const [s, k] = vals[n];
     const ix = k % IMG.nx, iy = Math.floor(k / IMG.nx) % IMG.ny, iz = Math.floor(k / (IMG.nx * IMG.ny));
     const p = V3(IMG.x0 + (ix + 0.5) * IMG.v, IMG.y0 + (iy + 0.5) * IMG.v, IMG.z0 + (iz + 0.5) * IMG.v);
-    m.makeScale(sz, sz, sz); m.setPosition(p); voxMesh.setMatrixAt(n, m);
-    const c = cm(clamp((s - lo) / Math.max(1e-9, hi - lo), 0, 1)); col.setRGB(c[0] / 255, c[1] / 255, c[2] / 255); voxMesh.setColorAt(n, col); n++; }
-  voxMesh.count = n; voxMesh.instanceMatrix.needsUpdate = true; voxMesh.instanceColor.needsUpdate = true;
+    m.setPosition(p);
+    voxMesh.setMatrixAt(n, m);
+    const c = cm(clamp((s - lo) / Math.max(1e-9, hi - lo), 0, 1));
+    col.setRGB(c[0] / 255, c[1] / 255, c[2] / 255);
+    voxMesh.setColorAt(n, col);
+  }
+  voxMesh.count = drawn;
+  voxMesh.instanceMatrix.needsUpdate = true;
+  voxMesh.instanceColor.needsUpdate = true;
+  const units = P.est === 'count' ? 'PoCA/voxel' : P.est === 'path' ? 'mrad²/cm' : 'mrad²';
+  const value = (P.logScale ? 10 ** threshold : threshold).toLocaleString('en-US', {maximumSignificantDigits:5});
+  const limit = sampled ? ' · Ties sampled at draw limit' : drawn < eligible ? ' · Highest scores shown' : '';
+  status.textContent = `3D voxels · ${drawn.toLocaleString('en-US')} drawn of ${eligible.toLocaleString('en-US')} eligible · P${P.voxThr} threshold ≥ ${value} ${units}${limit}`;
+}
+
+// Permute the grid index with a 32-bit integer mixer. Every cell gets a unique,
+// repeatable priority independent of scan order and the simulation's random streams.
+function voxelPriority(k) {
+  let x = k ^ 0x9e3779b9;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return (x ^ (x >>> 16)) >>> 0;
+}
+
+function sampleVoxelTies(vals, drawn) {
+  const cutoff = vals[drawn - 1][0];
+  let first = drawn - 1, end = drawn + 1;
+  while (first > 0 && vals[first - 1][0] === cutoff) first--;
+  while (end < vals.length && vals[end][0] === cutoff) end++;
+  const ranks = new Uint32Array(end - first);
+  for (let i = first; i < end; i++) ranks[i - first] = voxelPriority(vals[i][1]);
+  const lastRank = ranks.sort()[drawn - first - 1];
+  let next = first;
+  for (let i = first; i < end; i++) {
+    if (voxelPriority(vals[i][1]) <= lastRank) vals[next++] = vals[i];
+  }
 }
 
 /* current event */
@@ -1777,7 +1961,7 @@ function definePARTS() {
       d: `Carbon-fibre skins on an aluminium honeycomb core give a flat, stiff support with little material; the cut-away corner shows the core and the fibres underneath. The physics model charges ${nf(P.support, 1)} mm aluminium-equivalent per superlayer, which adds to the scattering inside the trackers.`,
       k: [['Support per superlayer', `${nf(P.support, 1)} mm Al eq.`], ['Frame section', '30 × ' + nf(hF) + ' mm'], ['Panel thickness', `${tP} mm each side`]] },
     { en: 'Reinforced-concrete slab', zh: '钢筋混凝土板', a: [-o.HX * 0.75, -o.HY, o.HZ * 0.4], off: [-96, 6], bb: [-o.HX, o.HX, -o.HY, o.HY, -o.HZ, o.HZ],
-      d: `The object under test: a ${P.objX} × ${P.objY} × ${P.objZ} mm slab on two piers. Muons lose energy (≈ 0.43 MeV/mm) and scatter in it; the front quadrant is cut away so the reinforcement, the void and the corrosion are visible.`,
+      d: `The ${P.objX} × ${P.objY} × ${P.objZ} mm slab rests on two piers. Muons lose energy (≈ 0.43 MeV/mm) and scatter in it. The cutaway shows the interior.`,
       k: [['Concrete X₀ · ρ', '115.5 mm · 2.30 g/cm³'], ['Thickness', `${P.objZ} mm = ${nf(P.objZ / 115.5, 2)} X₀`], ['Display', 'Slab buttons: cut · solid · ghost · off']] },
     { en: 'Rebar mesh', zh: '钢筋网', a: [anyBar ? (anyBar.ax === 1 ? anyBar.a : 0) : 0, -o.HY * 0.8, anyBar ? anyBar.z : 0], off: [-80, -36], bb: [-o.HX, o.HX, -o.HY, o.HY, -o.HZ, o.HZ],
       d: `Ribbed steel bars in ${[P.meshBot && 'bottom', P.meshTop && 'top'].filter(Boolean).join(' and ') || 'no'} mesh${P.meshBot && P.meshTop ? 'es' : ''}: longitudinal bars outermost, transverse bars inside. Steel's short radiation length makes each bar a strong local scatterer.`,
@@ -1787,7 +1971,8 @@ function definePARTS() {
       k: [['Size', `${nf(2 * G.void.h)} mm cube`], ['Centre', `${nf(G.void.cx)}, ${nf(G.void.cy)}, ${nf(G.void.cz)} mm`]] }] : []),
     ...(G.corr ? [{ en: 'Corroded bar', zh: '锈蚀钢筋', a: [G.corr.corr.c, G.corr.a, G.corr.z], off: [84, 40], bb: [G.corr.corr.c - G.corr.corr.h, G.corr.corr.c + G.corr.corr.h, G.corr.a - 20, G.corr.a + 20, G.corr.z - 20, G.corr.z + 20],
       d: `A bottom bar with ${P.corrLoss}% section loss over ${nf(2 * G.corr.corr.h)} mm. Less steel means less scattering along this stretch than along the healthy bar.`,
-      k: [['Remaining Ø', `${nf(2 * G.corr.corr.r, 1)} of ${P.barD} mm`], ['Section loss', `${P.corrLoss}%`], ['Centre x · bar y', `${nf(G.corr.corr.c)} · ${nf(G.corr.a)} mm`]] }] : []),
+      k: [['Remaining Ø', `${nf(2 * G.corr.corr.r, 1)} of ${P.barD} mm`], ['Section loss', `${P.corrLoss}%`],
+        ['Centre x · bar y', `${formatMm(G.corr.corr.c)} · ${formatMm(G.corr.a)} mm`], ['Slab-local z', `${formatMm(G.corr.z)} mm`]] }] : []),
     { en: 'SciFi superlayer · bottom', zh: '闪烁光纤超层（下）', a: [-fo.x, -fo.y, B0.mid], off: [-90, 22], bb: modBB(B0),
       d: `Identical modules below the slab measure the outgoing direction. Together with the incoming track they give the scattering angle and the point of closest approach (PoCA).`,
       k: [['Layers below slab', String(G.layers.length / 2)], ['Lowest plane', `z = ${nf(B0.bot)} mm`]] },
@@ -2111,6 +2296,8 @@ if (primary && window.frameElement) {
     const before = JSON.parse(appliedPhysical);
     const applied = effectiveDefects(before);
     const edited = effectiveDefects(draft);
+    const oldTarget = corrosionSummary(before);
+    const newTarget = corrosionSummary(draft);
     const changes = [];
     for (const group of ['det', 'obj', 'img']) {
       let section = '';
@@ -2118,6 +2305,15 @@ if (primary && window.frameElement) {
         if (spec.g) section = spec.g;
         const key = spec.k;
         if (!Object.hasOwn(before, key)) continue;
+        if (key === 'corrOn') {
+          if (oldTarget !== newTarget) changes.push({
+            key, group, section, label:'Corrosion target', unit:'',
+            before:oldTarget, after:newTarget, requested:null
+          });
+          continue;
+        }
+        const stored = key.startsWith('corr') && !(draft.meshBot && draft.corrOn);
+        if (stored && before[key] === draft[key]) continue;
         const oldValue = applied[key] ?? before[key];
         const newValue = edited[key] ?? draft[key];
         if (before[key] === draft[key] && oldValue === newValue) continue;
@@ -2127,7 +2323,7 @@ if (primary && window.frameElement) {
           return String(value);
         };
         changes.push({
-          key, group, section, label:spec.l, unit:spec.u || '',
+          key, group, section:stored ? 'Stored corrosion settings' : section, label:spec.l, unit:spec.u || '',
           before:describe(oldValue), after:describe(newValue),
           requested:draft[key] === newValue ? null : draft[key]
         });
@@ -2138,6 +2334,7 @@ if (primary && window.frameElement) {
   window.frameElement.focusSurveySetting = ({group,key}) => {
     document.querySelector('.tune').open = true;
     $('tab-' + group).click();
+    if (key.startsWith('corr') && !draft.meshBot) key = 'meshBot';
     const control = $('n_' + key) || $('p_' + key);
     control?.focus({preventScroll:true});
     control?.scrollIntoView({block:'center'});
@@ -2160,10 +2357,7 @@ function nextEvent(animate = true) {
     if (limit <= 0 || S.acc - burst.firstTrack >= burst.size) return;
   }
   pendingSeek = null;
-  if (!replay) {
-    SIM.seed(seed);
-    nextSeed = (seed + SEED_STEP) >>> 0;
-  }
+  if (!replay) nextSeed = (seed + SEED_STEP) >>> 0;
   lastEv = performance.now();
   let tries = 0;
   function generate() {
@@ -2175,7 +2369,9 @@ function nextEvent(animate = true) {
     } while (!raw.ok && tries < limit);
     return raw;
   }
-  const ev = replay ? SIM.withSeed(seed, generate) : generate();
+  // Fresh steps and replay both borrow the engine. Neither may reset the
+  // persistent batch stream, including a partially accumulated warm-up.
+  const ev = SIM.withSeed(seed, generate);
   lastShown = ev;
   scheduleFrame();
   showEvent(ev, seed, tries, replay);
@@ -2244,7 +2440,7 @@ function advanceSimulation() {
   }
   const {size, firstTrial, firstTrack, started} = burst;
   const deadline = started + BATCH_TIME_MS;
-  const end = Math.min(deadline, performance.now() + (primary ? 7 : 28));
+  const end = Math.min(deadline, performance.now() + 7);
   const trialLimit = batchTrialLimit();
   while (S.acc - firstTrack < size && S.gen < trialLimit && ST.n < CAP && performance.now() < end) {
     account(SIM.simulate(G, false));
@@ -2260,7 +2456,11 @@ function advanceSimulation() {
     burst.warned = true;
     $('burst-status').textContent = lowAcceptanceHelp;
   }
-  $('burst-progress').textContent = batchProgress();
+  const now = performance.now();
+  if (!burst.lastProgress || now - burst.lastProgress >= 100) {
+    $('burst-progress').textContent = batchProgress();
+    burst.lastProgress = now;
+  }
   if (Math.random() < 0.35) SFX.tick(Math.random() * 1.6 - 0.8);
 }
 function rebuildAll() {
@@ -2438,7 +2638,7 @@ function updateMotionControls() {
   const zb = (G.bars.find(b => b.ax === 0 && b.mesh === -1) || { z: 0 }).z;
   $('zSl').value = clamp(Math.floor((zb - IMG.z0) / IMG.v), 0, IMG.nz - 1);
   $('ySl').value = Math.max(0, Math.min(IMG.ny - 1, Math.floor(((G.corr ? G.corr.a : 0) - IMG.y0) / IMG.v)));
-  SIM.seed(FIRST_SEED);
+  SIM.seedBatch(FIRST_SEED);
   if (embedded) {
     // A matching seed replays the event from the survey workspace before the user starts a new run.
     const seed = Number(options.get('seed'));
@@ -2449,7 +2649,6 @@ function updateMotionControls() {
       const resumeSeed = Number(options.get('resumeSeed'));
       nextSeed = options.has('resumeSeed') && isUint32(resumeSeed) ? resumeSeed : (nextSeed + SEED_STEP) >>> 0;
     }
-    SIM.seed(nextSeed);
     setPlaying(primary && !pendingSeek && !reducedMotion.matches);
     nextEvent(false);
     // Cap both CPU time per frame and total trials, including near-zero-acceptance setups.

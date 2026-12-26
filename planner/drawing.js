@@ -2,12 +2,10 @@ import { appendDrawingMark } from './drawing-mark.js';
 import { PRINT_PIXELS_PER_MM, withPrintDensity } from './png.js';
 import { clearanceEnvelope } from './clearance.js';
 import { detectorPairs } from './physics.js';
+import { corrosionSummary, instrumentCompatibility } from './model.js';
+import { sheetColors as colors } from './visual-roles.js';
 
 const namespace = 'http://www.w3.org/2000/svg';
-const colors = {
-  paper: '#ffffff', ink: '#162c44', muted: '#455c72', line: '#b6c6ce', grid: '#e6edf0',
-  upper: '#285e9c', lower: '#126a64', roi: '#976020', exclusion: '#a53b52', cut: '#a2365e'
-};
 const layerNames = {parts: 'Structure', panels: 'Detectors', zones: 'ROI and exclusions', dimensions: 'Dimensions', labels: 'Labels'};
 const printLabelMm = 3.2;
 const precisionNote = 'Lengths and coordinates rounded to 0.01 mm · Full values in survey JSON';
@@ -147,9 +145,9 @@ function viewTransform(range,box,choice){
 }
 function paint(o,type,ink){
   if(type==='clearance')return {stroke:colors.muted,fill:'none',dash:'1.8 1.2'};
-  if(type==='parts')return {stroke:ink,fill:'#dfe8ed',dash:null};
-  if(type==='panels')return o.role==='upper'?{stroke:colors.upper,fill:'#cbdff4'}:{stroke:colors.lower,fill:'#c5e6dd'};
-  return o.kind==='roi'?{stroke:colors.roi,fill:'#fae8b6',dash:'1.8 1'}:{stroke:colors.exclusion,fill:'#f7d4d9',dash:'3 1'};
+  if(type==='parts')return {stroke:ink,fill:colors.fill.part,dash:null};
+  if(type==='panels')return {stroke:colors[o.role],fill:colors.fill[o.role]};
+  return {stroke:colors[o.kind],fill:colors.fill[o.kind],dash:o.kind==='roi'?'1.8 1':'3 1'};
 }
 function shortText(value,n){const s=String(value??'');return s.length>n?s.slice(0,n-1)+'…':s;}
 function drawBox(group,points,fill,stroke,width,dash){
@@ -452,11 +450,13 @@ export function reviewSummary(plan, sheet) {
   const north = ((plan.drawing.northDeg % 360) + 360) % 360;
   const exclusions = zones.filter(zone => zone.kind === 'exclusion');
   const regionCount = zones.length - exclusions.length;
+  const instrument = plan.instrument && instrumentCompatibility(plan);
   return [
     plan.name + ' · R' + issue.revision + ' · ' + issue.datum,
     scope.label,
     'North ' + fmt(north) + '° · Plan 1 : ' + fmt(sheet.scales[0]) + ' · Section 1 : ' + fmt(sheet.scales[1]),
     'Detectors ' + plan.panels.length + ' · Regions ' + regionCount + ' · Exclusions ' + exclusions.length,
+    instrument?.ok && 'Rebar corrosion · ' + corrosionSummary(instrument.parameters),
     exclusions.length ? 'Keep clear · ' + exclusions.map(z => z.name).join(', ') : '',
     scope.pairCount && 'Exposure ' + settings.days + ' d · Flux ' + settings.intensity + ' m⁻² s⁻¹ sr⁻¹',
     scope.pairCount && 'Efficiency ' + +(100 * settings.efficiency).toPrecision(12) + '% · Transmission ' + +(100 * settings.transmission).toPrecision(12) + '%'
@@ -494,7 +494,9 @@ export function drawSheet(plan,cfg=defaults(plan),conflicts=[]){
     }
   }
   const clipped=views.map((v,i)=>v.clipped?(i?'section':'plan'):null).filter(Boolean);
-  const warning=clipped.length?'Selected scale exceeds the '+clipped.join(' and ')+' frame. Choose Auto or a larger denominator.':'';
+  let warning = '';
+  if (clipped.length === 2) warning = 'Plan and section exceed sheet.';
+  else if (clipped.length) warning = clipped[0] === 'plan' ? 'Plan exceeds sheet.' : 'Section exceeds sheet.';
   const issue=plan.issue ?? {id:'Unassigned',revision:'—',date:'Undated',datum:'Unspecified',state:'draft'};
   const contentWarning = reviewContent(plan);
   const hiddenLayers = Object.entries(layerNames).filter(([key]) => !cfg.layers[key]).map(([,name]) => name);
@@ -767,7 +769,7 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
   root.innerHTML=`
     <section class="fd-worktable" aria-label="Field sheet">
       <div class="fd-warn" hidden>
-        <span role="status"></span>
+        <span><span data-reason></span> Choose Auto fit or a larger denominator.</span>
         <button type="button" data-act="auto-fit">Auto fit</button>
         <label><input type="checkbox" data-draft> Allow clipped export marked DRAFT</label>
       </div>
@@ -813,6 +815,10 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
         <label>Plan scale<select data-key="planScale"></select></label>
         <label>Section scale<select data-key="sectionScale"></select></label>
       </div>
+      <div class="fd-warn fd-scale-warning" hidden>
+        <span data-reason id="fd-scale-reason" role="status"></span>
+        <button type="button" data-act="auto-fit" aria-describedby="fd-scale-reason">Auto fit</button>
+      </div>
       <details class="fd-details">
         <summary>Section, north and drawing style</summary>
         <div class="fd-detail-grid">
@@ -843,8 +849,12 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
       <p class="fd-blocked" role="status" hidden></p>
       <p class="fd-draft" hidden>Unresolved clearance conflicts. Every export is marked DRAFT.</p>
       <p class="fd-print-guide">Print <strong data-paper></strong> landscape at 100% with zero margins and browser headers and footers off. Check the printed scale bar.</p>
-      <p class="fd-issue" role="status"><strong></strong><span class="fd-scope"></span><span class="fd-name"></span><span></span></p>
-      <div class="fd-actions fd-export" role="group" aria-label="Drawing exports">
+      <p class="fd-issue" role="status"><span><strong></strong> · <b class="fd-name"></b></span><span class="fd-scope"></span><span></span></p>
+      <div class="fd-warn fd-export-warning" hidden>
+        <span data-reason id="fd-export-reason"></span>
+        <button type="button" data-act="auto-fit" aria-describedby="fd-export-reason">Auto fit</button>
+      </div>
+      <div class="fd-actions fd-export" role="group" aria-label="Drawing exports" aria-describedby="fd-export-reason">
         <button type="button" data-act="svg">Download SVG</button>
         <button type="button" data-act="png">Download PNG</button>
         <button type="button" data-act="print">Print / PDF</button>
@@ -1057,6 +1067,9 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
       }
       const numeric=key==='northDeg'||(key.endsWith('Scale')&&val!=='auto');
       onChange({[key]:numeric?Number(val):val});report('');
+      if (sheet.warning && (key === 'paper' || key.endsWith('Scale'))) {
+        $('.fd-scale-warning').scrollIntoView({block:'nearest'});
+      }
     }
   });
   root.addEventListener('click',async e=>{
@@ -1083,7 +1096,12 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
       }
       if(action==='review'){$('.fd-details').open=true;inputs[0].focus();return;}
       if(action==='auto-fit'){
-        onChange(Object.fromEntries(output.clipped.map(view=>[view+'Scale','auto'])));
+        const fromExports = e.target.closest('.fd-export-warning');
+        const scales = output.clipped.map(view => view + 'Scale');
+        if (onChange(Object.fromEntries(scales.map(key => [key,'auto']))) === false) return;
+        const target = (fromExports && $('.fd-export button:enabled')) || $(`[data-key="${scales[0]}"]`);
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'center'});
         return;
       }
       if(action==='section'){
@@ -1136,8 +1154,15 @@ export function createDrawing(host,{onChange,onPick,onPending,onReview}){
     }
     if(!pending)cfg.section.flat().forEach((v,i)=>{inputs[i].value=String(v);});
     root.querySelectorAll('[data-layer]').forEach(el=>{el.checked=cfg.layers[el.dataset.layer];});
-    $('.fd-warn').hidden=!sheet.warning;
-    $('.fd-warn span').textContent=sheet.warning;
+    for (const warning of root.querySelectorAll('.fd-warn')) {
+      warning.hidden = !sheet.warning;
+      warning.querySelector('[data-reason]').textContent = sheet.warning;
+    }
+    for (const view of ['plan','section']) {
+      const scale = $(`[data-key="${view}Scale"]`);
+      if (sheet.clipped.includes(view)) scale.setAttribute('aria-describedby','fd-scale-reason');
+      else scale.removeAttribute('aria-describedby');
+    }
     $('.fd-draft').hidden=!conflictMessages.length && !sheet.contentWarning;
     $('.fd-draft').textContent=(sheet.contentWarning || 'Unresolved clearance conflicts.')+' Every export is marked DRAFT.';
     $('[data-paper]').textContent=cfg.paper;

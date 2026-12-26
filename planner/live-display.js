@@ -10,6 +10,11 @@ function setupKey({pair,inspection}) {
   return JSON.stringify([pair.upperId,pair.lowerId,inspection.origin,inspection.parameters]);
 }
 
+export function runCounts({tracks,trials,points}) {
+  const count = (value, label) => value.toLocaleString('en-US') + ' ' + label + (value === 1 ? '' : 's');
+  return count(tracks,'track') + ', ' + count(trials,'trial') + ' and ' + count(points,'image point');
+}
+
 export function createLiveDisplay({host, status, applyButton, onEvent, onApply, onPending, onError, describe, onFocusROI, onChanges, beforeApply}) {
   let current = null;
   let active = false;
@@ -56,14 +61,25 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
     refreshDirty(false);
     return true;
   }
+  // Keep overlay navigation only for the run that owns these counters. A
+  // temporary geometric preview must never advance the fibre generator.
+  function navigation(pair, inspection) {
+    if (current && inspection?.supported && current.key === setupKey({pair,inspection})) {
+      return current.navigation;
+    }
+  }
   function show(context) {
     // A synchronous survey redraw can occur inside onApply. Rekey only once
     // that call succeeds, whether or not the instrument is currently visible.
-    if (current?.applyStage === 'saving') return;
+    if (current?.applyStage === 'saving') return true;
     const key = setupKey(context);
     const edited = pending();
     if (current?.key !== key) {
-      if (edited) return;
+      if (edited) return false;
+      const totals = current?.frame.readRunTotals?.();
+      if (totals?.trials && !window.confirm(
+        'Start a run for the new detector setup? This clears the current event history, ' +
+        runCounts(totals) + '. Cancel to keep the run and view the survey overlay.')) return false;
       discard();
       const frame = document.createElement('iframe');
       frame.id = 'live-frame';
@@ -72,7 +88,7 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
       url.search = new URLSearchParams({embedded:'1',primary:'1',seed:context.seed,
         upperId:context.pair.upperId,lowerId:context.pair.lowerId,
         parameters:JSON.stringify(context.inspection.parameters)}).toString();
-      current = {frame,key,pair:context.pair,origin:context.inspection.origin,ready:false,
+      current = {frame,key,navigation:{},pair:context.pair,origin:context.inspection.origin,ready:false,
         dirty:false,applyStage:null,error:'',seed:context.seed,tries:context.event?.tries};
       if (Number.isInteger(context.event?.tries)) url.searchParams.set('tries',context.event.tries);
       if (Number.isInteger(context.resumeSeed)) url.searchParams.set('resumeSeed',context.resumeSeed);
@@ -97,6 +113,7 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
       send('scifi:live-active',activation);
     }
     refreshRegionAction();
+    return true;
   }
   function refreshRegionAction() {
     if (!current?.ready || !onFocusROI) return;
@@ -173,7 +190,7 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
         if (current !== entry) return;
         const next = describe();
         if (next?.inspection.supported) {
-          Object.assign(entry,{key:setupKey(next),pair:next.pair,origin:next.inspection.origin,
+          Object.assign(entry,{key:setupKey(next),navigation:{},pair:next.pair,origin:next.inspection.origin,
             accepted:null,seek:null,seed:null,tries:null});
         }
         entry.applyStage = 'committed';
@@ -186,5 +203,5 @@ export function createLiveDisplay({host, status, applyButton, onEvent, onApply, 
       updateControls();
     }
   });
-  return {show,hide,pending,discard,discardEdits};
+  return {show,hide,pending,discard,discardEdits,navigation};
 }

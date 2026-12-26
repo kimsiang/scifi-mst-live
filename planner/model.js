@@ -1,4 +1,4 @@
-import { DEF, SIM } from './instrument-core.js';
+import { DEF, SIM, corrosionSetup, slabGeometryError } from './instrument-core.js';
 import { physicalParameters } from './instrument-parameters.js';
 
 // Field plans use millimetres, world X/Y horizontal and +Z upward. Every
@@ -13,6 +13,13 @@ export const LIMITS = Object.freeze({
 export const roundMm = value => Math.round(value * 1000) / 1000;
 export const formatMm = value => roundMm(value).toFixed(3);
 export const formatMrad = value => Number.isFinite(value) ? value.toFixed(2) : '–';
+
+export function corrosionSummary(parameters) {
+  const {state, z} = corrosionSetup(parameters);
+  if (state === 'suspended') return 'Suspended · bottom mesh off';
+  if (state === 'off') return 'Off';
+  return 'Bottom mesh · slab-local z = ' + roundMm(z) + ' mm';
+}
 
 // Keep names in portable plans intact, including duplicates from older surveys.
 // Prefix only ambiguous labels with the position in this revision's zone list.
@@ -260,6 +267,11 @@ export function validatePlan(raw) {
     // Let older surveys reopen for geometric inspection even if their mats
     // do not fit. resolveInstrument applies strict validation before transport.
     instrument = { parameters: physicalParameters(saved.parameters, {allowLegacySlab:true}) };
+    // Recompute the annotation from the controls. Preserve the original field
+    // set for older reviewed files, whose digest predates this annotation.
+    if ('corrosion' in saved && !slabGeometryError(instrument.parameters)) {
+      instrument.corrosion = corrosionSetup(instrument.parameters);
+    }
   }
   const plan = {
     ...(instrument ? { instrument } : {}),
@@ -383,7 +395,7 @@ export function fromLiveGeometry(g) {
     w:Math.min(g.objX,g.detX)*0.4,d:Math.min(g.objY,g.detY)*0.4,h:g.objZ*0.5};
   const plan = {
     version:1,name:'SciFi slab survey',panels:planes,parts:structuralParts(g),zones:[roi],measurements:[],
-    ...(parameters ? {instrument:{parameters}} : {}),
+    ...(parameters ? {instrument:{parameters, corrosion:corrosionSetup(parameters)}} : {}),
     settings:{intensity:70,efficiency:1,transmission:1,days:1},
     drawing:{section:[[-g.objX/2,0],[g.objX/2,0]],northDeg:0}
   };

@@ -31,9 +31,10 @@ function fixture(t, actions = {}) {
   window.matchMedia = () => media;
   Object.assign(globalThis, {window,document});
   t.after(() => {delete globalThis.window; delete globalThis.document;});
-  const host = new Element(), dock = new Element();
+  const host = new Element(), dock = new Element(), inspector = new Element();
+  host.append(dock, inspector);
   const frames = [];
-  const events = createEvents(host,{transportHost:dock,onFrame:e => frames.push(e),...actions});
+  const events = createEvents(inspector,{transportHost:dock,onFrame:e => frames.push(e),...actions});
   const update = p => events.update(p,[{upperId:p.panels[0].id,lowerId:p.panels[1].id}]);
   const press = (element,label) => element.find(n => n.textContent === label).dispatchEvent(new Event('click'));
   return {host,dock,media,events,update,press,frame:()=>frames.at(-1)};
@@ -67,15 +68,17 @@ test('reclassify a selected event after survey edits and reset it after transpor
   assert.equal(host.find(n=>n.className==='evt-number').textContent,'U/L · G20261001 · T'+frame().tries);
 });
 
-test('phone transport moves the same controls below the viewport and returns them on resize', t => {
+test('scene playback keeps the same controls and fit when switching between desktop and phone', t => {
   const {host,dock,media,events,update,press} = fixture(t);
   update(defaultPlan()); events.setActive(true);
   const angle = () => host.find(n => n.children[0]?.textContent === 'Fitted scattering angle').children[1].textContent;
   assert.equal(angle(), '21.42 mrad');
-  const next=host.find(n=>n.textContent==='Next');
+  const player = dock.children[0];
+  const next = dock.find(n => n.textContent === 'Next');
+  assert.equal(player.className, 'evt-player evt-desktop-player');
   media.matches=true; media.dispatchEvent(new Event('change'));
   assert.equal(dock.find(n=>n.textContent==='Next'),next);
-  assert.equal(host.find(n=>n.textContent==='Next'),undefined);
+  assert.equal(player.className, 'evt-player evt-mobile-player');
   const mobileFit = dock.find(n => n.className === 'evt-mobile-fit');
   assert.equal(mobileFit.textContent, 'Fit ' + angle());
   press(dock,'Next');
@@ -86,8 +89,8 @@ test('phone transport moves the same controls below the viewport and returns the
   const id = 'U/L · S' + selected.seed + ' · T' + selected.tries;
   assert.equal(dock.find(n=>n.className==='evt-mobile-number').textContent,id);
   media.matches=false; media.dispatchEvent(new Event('change'));
-  assert.equal(host.find(n=>n.textContent==='Next'),next);
-  assert.equal(dock.children.length,0);
+  assert.equal(dock.find(n=>n.textContent==='Next'),next);
+  assert.equal(player.className, 'evt-player evt-desktop-player');
   assert.equal(host.find(n=>n.className==='evt-number').textContent,id);
 });
 
@@ -239,12 +242,12 @@ test('a survey handoff preserves the selected fit and labels both translated coo
   assert.equal(events.describeInstrument().roiAction,'');
   const fit = nextInstrumentEvent(inspection,20261001);
   events.adoptInstrumentEvent(fit,pair);
-  assert.equal(events.describeInstrument().roiAction,'Mark ROI in survey');
+  assert.equal(events.describeInstrument().roiAction,'Preview ROI in survey');
   events.setActive(true);
   const value = name => host.find(node => node.children[0]?.textContent === name).children[1].textContent;
   assert.equal(value('Survey PoCA (x, y, z)'),'366.454, -12.645, 65.785 mm');
   assert.equal(value('Slab-local PoCA (x, y, z)'),'-8.546, 77.355, 20.785 mm');
-  press(host,'Add ROI at PoCA');
+  press(host,'Add 50 mm ROI');
   assert.deepEqual(marked,{event:{...fit,source:'instrument'},pair});
   assert.equal(events.describeInstrument().roiAction,'View ROI in survey');
 });
@@ -264,6 +267,39 @@ test('the visible event key and its accessible details follow the actual detecto
   assert.ok(number.title.includes(longId));
   assert.match(number.textContent,/^P[A-Z0-9]+ · S20261001 · T/);
   assert.equal(number.dataset.eventId,number.textContent);
+});
+
+test('a suspended run restores the selected fit, prior history and independent forward cursor', t => {
+  const run = {};
+  const {events,update,press,host,frame} = fixture(t,{
+    runNavigation:(pair,inspection) => inspection?.supported ? run : undefined
+  });
+  const plan = defaultPlan();
+  update(plan);
+  events.setActive(true);
+  const first = frame();
+  press(host,'Next');
+  const second = frame();
+  press(host,'Next');
+  const third = frame();
+  press(host,'Previous');
+  const resume = events.describeInstrument().resumeSeed;
+  const blocked = validatePlan({...plan,settings:{...plan.settings,transmission:0}});
+  const offset = validatePlan({...plan,panels:plan.panels.map((p,i) => i ? p : {...p,x:p.x + 10})});
+  for (const preview of [blocked,offset]) {
+    update(preview);
+    assert.notEqual(frame(),second);
+    update(plan);
+    assert.equal(frame(),second);
+    assert.equal(events.describeInstrument().resumeSeed,resume);
+  }
+  press(host,'Previous');
+  assert.equal(frame(),first);
+  press(host,'Next');
+  press(host,'Next');
+  assert.equal(frame(),third);
+  press(host,'Next');
+  assert.equal(frame().seed,resume);
 });
 
 test('unrelated pairs, incompatible layouts and unavailable exposure reject native handoffs', t => {

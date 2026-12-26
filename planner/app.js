@@ -8,7 +8,7 @@ import { createDrawing, drawSheet, reviewContent, reviewScope, reviewSummary } f
 import { createExposure } from './exposure.js';
 import { createEvents } from './events.js';
 import { captureFit, matchesFitSetup } from './instrument-events.js';
-import { createLiveDisplay } from './live-display.js';
+import { createLiveDisplay, runCounts } from './live-display.js';
 
 const get = id => document.getElementById(id);
 const store = createStore();
@@ -223,7 +223,9 @@ function apply(next, selection = selectedId, options = {}) {
     activePick = null;
     autosave(options.replace ? null : previous);
     message(options.localFeedback ? '' : 'Applied survey R' + issue.revision + ' · ' + issue.state, false, true);
-    render();
+    // replaceSurvey renders the new plan directly in Layout. Starting an
+    // intermediate Events view here would replace the suspended run.
+    if (!options.replace) render();
     return true;
   } catch (error) {
     message(error.message, true);
@@ -374,6 +376,7 @@ get('fix-review').onclick = () => {
 };
 const events = createEvents(get('events'),{
   transportHost:get('event-transport'), allowPairChange:allowChange,
+  runNavigation:(pair,inspection) => live.navigation(pair,inspection),
   onFrame(event,layers,pair,label) {
     const old = eventFrame.pair;
     eventFrame = {event,layers,pair};
@@ -416,6 +419,7 @@ const events = createEvents(get('events'),{
       provenance:captureFit(event,pair,events.describeInstrument().inspection,plan.issue)};
     if (apply({...plan,zones:[...plan.zones,zone]},id,{action:'ROI addition',localFeedback:true})) {
       showPage('layout');
+      get('roi-added-revision').textContent = 'R' + plan.issue.revision;
       editor.confirmRegion();
     }
   }
@@ -442,11 +446,9 @@ function showChanges() {
   const pair = events.currentPair;
   const names = [pair.upperId,pair.lowerId].map(id => itemFor(id)?.item.name || id);
   get('comparison-pair').textContent = names.join(' / ') + ' · Survey R' + plan.issue.revision;
-  const {tracks,trials,points} = get('live-frame').readRunTotals();
-  const count = (value, label) => value.toLocaleString('en-US') + ' ' + label + (value === 1 ? '' : 's');
   get('comparison-reset').textContent = 'Applying starts a new run and clears the event history, ' +
-    count(tracks,'track') + ', ' + count(trials,'trial') + ' and ' + count(points,'image point') +
-    '. Choose Discard to keep this run.';
+    runCounts(get('live-frame').readRunTotals()) +
+    '. To keep this run, choose Back, then Discard.';
   get('comparison-apply').textContent = 'Apply and start new run';
   const table = get('comparison-changes');
   table.replaceChildren();
@@ -551,6 +553,11 @@ function syncDisplay() {
   const context = viewingEvents ? events.describeInstrument() : null;
   const available = Boolean(context?.inspection.supported && !context.blocked);
   nativeVisible = viewingEvents && preferredDisplay === 'instrument' && available;
+  if (nativeVisible && !live.show(context)) {
+    preferredDisplay = 'survey';
+    nativeVisible = false;
+    message('Kept the previous run. Return to its detector setup to resume it.');
+  }
   document.body.classList.toggle('instrument-primary',nativeVisible);
   get('display-switch').hidden = !viewingEvents;
   get('instrument-mode').disabled = !available;
@@ -563,9 +570,8 @@ function syncDisplay() {
   if (nativeVisible) {
     events.setActive(false);
     showPairSelector(context.pair);
-    live.show(context);
   } else {
-    if (viewingEvents && !available && !live.pending()) live.discard(); else live.hide();
+    live.hide();
     events.setActive(viewingEvents);
   }
 }
@@ -904,8 +910,11 @@ function canReplace() {
 }
 function replaceSurvey(next) {
   if (!canReplace()) return false;
-  if (!apply(next,next.panels[0]?.id ?? null,{replace:true,action:'survey switch'})) return false;
-  live.discard();
+  live.hide();
+  if (!apply(next,next.panels[0]?.id ?? null,{replace:true,action:'survey switch'})) {
+    syncDisplay();
+    return false;
+  }
   scene.reset();
   showPage('layout');
   events.reset();
@@ -973,17 +982,27 @@ get('use-live').onclick = () => {
   }
 };
 get('dismiss-live').onclick = () => {livePlan=null;get('offered-setup').hidden=true;};
+function showRecoverySelection() {
+  const selected = get('recover-list').selectedOptions[0];
+  get('recover-selection').textContent = selected?.dataset.description || '';
+}
+get('recover-list').addEventListener('change', showRecoverySelection);
 function recentSurveys() {
   const list = get('recover-list');
   try {
-    const options = store.list().map(({key,name,issue}) =>
-      new Option('R' + issue.revision + ' · ' + issue.revisionId.slice(0,8) + ' · ' + issue.date + ' · ' + name,key));
+    const options = store.list().map(({key,name,issue}) => {
+      const revision = 'R' + issue.revision + ' · ' + issue.revisionId.slice(0,8);
+      const option = new Option(revision + ' · ' + name,key);
+      option.dataset.description = name + ' · R' + issue.revision + ' · ' + issue.date;
+      return option;
+    });
     list.replaceChildren(...options);
   } catch (error) {
     list.replaceChildren();
     storageStatus(error);
   }
   get('recover-plan').disabled = list.disabled = !list.options.length;
+  showRecoverySelection();
 }
 fileMenu.addEventListener('toggle', () => {
   if (fileMenu.open) recentSurveys();

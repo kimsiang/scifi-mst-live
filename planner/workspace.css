@@ -57,7 +57,8 @@ body { background: var(--paper); container: workspace / inline-size; }
 .survey-file .chevron { height: 12px; width: 12px; }
 .survey-file[open] .chevron { transform: rotate(180deg); }
 .file-panel {
-  position: absolute; top: calc(100% + 7px); right: 0; width: min(344px, calc(100vw - 24px));
+  position: absolute; top: calc(100% + 7px); right: 0; width: min(24rem, calc(100vw - 2 * var(--gutter)));
+  container: survey-menu / inline-size; overflow-y: auto; max-height: calc(100dvh - 4rem - 24px);
   padding: 16px; background: var(--surface); color: var(--ink); border: 1px solid var(--control-edge);
   box-shadow: 0 8px 24px var(--shadow); border-radius: 5px;
 }
@@ -68,22 +69,33 @@ body { background: var(--paper); container: workspace / inline-size; }
   font: 500 .95rem var(--sans);
 }
 .file-status { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-height: 41px; }
+.plan-scope { color: var(--slate); font-size: .8125rem; line-height: 1.45; margin: 8px 0; }
 #plan-error:empty { display: none; }
+#recover-selection:empty { display: none; }
+#recover-selection { margin: 6px 0 0; font-size: .85rem; color: var(--slate); overflow-wrap: anywhere; }
 #plan-error { margin: 0; color: var(--danger); font-size: .9rem; overflow-wrap: anywhere; }
 #draft-state { color: var(--slate); font-size: .8rem; }
 #undo { color: var(--blue); background: none; padding: 5px 0; border: 0; font-size: .85rem; text-decoration: underline; }
 #undo:disabled { opacity: 1; color: var(--muted); text-decoration: none; }
-.file-panel .project-actions { display: flex; width: 100%; gap: 6px; }
-.file-panel .project-actions button {
+.file-panel .project-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; gap: 6px; }
+.file-panel .project-actions button, .file-panel .file-action {
   background: var(--surface); border: 1px solid var(--control-edge); color: var(--ink);
-  flex: 1; padding: 5px 6px; min-height: 38px; font: 600 .83rem/1.25 var(--sans); gap: 5px; border-radius: 3px;
+  padding: 6px; min-height: 40px; font: 600 .85rem/1.25 var(--sans); gap: 5px; border-radius: 3px;
 }
-.file-panel .project-actions button:hover { background: var(--raised); border-color: var(--viewport-edge); }
+.file-panel .file-action { width: 100%; }
+.file-panel .project-actions button:hover, .file-panel .file-action:hover:enabled { background: var(--raised); border-color: var(--viewport-edge); }
 .file-panel .project-actions .primary, #apply-live-setup {
   color: var(--surface); background: var(--teal); border: 1px solid var(--teal);
 }
 .file-panel .project-actions .primary:hover, #apply-live-setup:hover { color: var(--surface); background: var(--teal-strong); }
 .file-panel .project-actions svg { width: 15px; height: 15px; }
+@container survey-menu (max-width: 20.5rem) {
+  .file-panel .project-actions svg { display: none; }
+}
+@container survey-menu (max-width: 16rem) {
+  .file-panel .project-actions { grid-template-columns: minmax(0, 1fr); }
+  .file-status { flex-wrap: wrap; }
+}
 .modes, .instrument-primary .modes {
   position: relative; flex: none; order: initial; z-index: 2; display: flex; align-items: center; gap: 4px;
   margin: 0; padding: 0 var(--gutter); background: var(--navy); border: 0;
@@ -189,7 +201,7 @@ footer { max-width: 1664px; margin: 0 auto; padding: 15px 24px; color: var(--mut
   #display-switch button:hover { background: var(--divider); color: var(--ink); }
   #display-switch button[aria-pressed=true] { color: var(--teal-strong); background: var(--surface); box-shadow: inset 0 0 0 1px var(--control-edge); }
   #display-switch button:focus-visible { outline-color: var(--teal-strong); }
-  .file-panel { max-height: calc(100dvh - 67px); overflow-y: auto; }
+  .file-panel { max-height: calc(100dvh - 3rem - 22px); }
 }
 @media (max-width: 480px) {
   .modes, .instrument-primary .modes { grid-template-columns: .85fr .85fr 1fr 1.3fr; }
@@ -200,13 +212,13 @@ footer { max-width: 1664px; margin: 0 auto; padding: 15px 24px; color: var(--mut
   .mast .brand { column-gap: 6px; }
 }
 @media (pointer: coarse) {
-  .guide-link, .survey-file summary, .modes > button, #display-switch button, .file-panel .project-actions button { min-height: 44px; }
+  .guide-link, .survey-file summary, .modes > button, #display-switch button,
+  .file-panel .project-actions button, .file-panel .file-action { min-height: 44px; }
 }
 @media print {
   .mast, .modes, .skip-link, footer, .intro, .file-panel { display: none !important; }
 }
 
-.file-panel { max-height: calc(100dvh - 88px); overflow-y: auto; }
 .file-panel > label:not(:first-child), #recover-plan { margin-top: 10px; }
 #datum, #recover-list {
   width: 100%; min-width: 0; min-height: 40px; padding: 6px 8px;
@@ -215,12 +227,11 @@ footer { max-width: 1664px; margin: 0 auto; padding: 15px 24px; color: var(--mut
 }
 .issue-controls {
   margin-top: 15px; border-block: 1px solid var(--line); padding: 12px 0;
-  display: flex; align-items: center; gap: 10px; font-size: .85rem;
+  display: grid; gap: 10px; font-size: .85rem;
 }
 #review-hold { padding: 10px; color: var(--amber); background: var(--warning-bg); font-size: .875rem; }
 #review-hold button { display: block; min-height: 40px; margin-top: 6px; }
-.issue-controls output { flex: 1; white-space: pre-line; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.issue-controls button, #recover-plan { font-size: .85rem; min-height: 36px; padding: 6px 9px; }
+.issue-controls output { white-space: pre-line; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 #message:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 #message span { overflow-wrap: anywhere; }
 #undo-last {
@@ -273,8 +284,10 @@ footer { max-width: 1664px; margin: 0 auto; padding: 15px 24px; color: var(--mut
 }
 /* Container units follow the user's text size even with a fixed viewport. */
 @container workspace (max-width: 60rem) {
-  #survey-name { display: none; }
-  #survey-id { display: inline; }
+  #survey-label { display: grid; grid-template-columns: auto minmax(2.3ch, auto); padding-block: 3px; }
+  #survey-name { grid-column: 1 / -1; max-width: 11rem; }
+  #survey-id { display: inline; font-size: .78rem; font-weight: 500; }
+  #survey-revision { justify-self: end; font-size: .8125rem; }
 }
 @container workspace (max-width: 40rem) {
   .mast .brand { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; }
@@ -291,22 +304,31 @@ footer { max-width: 1664px; margin: 0 auto; padding: 15px 24px; color: var(--mut
   .modes > button svg { display: none; }
   #display-switch:not([hidden]) { grid-column: 1 / -1; flex-wrap: wrap; max-width: 100%; }
   #edited-setup button { font-size: .85rem; }
-  #live-pair-label, .file-panel .project-actions, .issue-controls { flex-wrap: wrap; }
+  #live-pair-label { flex-wrap: wrap; }
+  #survey-name { max-width: 8rem; }
 }
 @container workspace (max-width: 27rem) {
   .survey-file summary { padding-inline: 6px; gap: 4px; }
   .survey-file .chevron { display: none; }
-  #survey-label { display: grid; font-size: .8125rem; }
-  #survey-revision { max-width: 8ch; overflow-wrap: anywhere; }
+  #survey-label { font-size: .8125rem; }
+  #survey-name { max-width: 7rem; }
+  #survey-revision { max-width: 6ch; overflow-wrap: anywhere; }
 }
 @container workspace (max-width: 25rem) {
-  .mast .brand { display: flex; }
+  .mast .brand { display: flex; min-width: min-content; }
   .lab-identity { display: none; }
-  .brand .product-name { font-size: 1.04rem; }
+  .brand .product-name { font-size: 1.04rem; overflow-wrap: normal; }
+}
+@container workspace (max-width: 22rem) {
+  .mast, .instrument-primary > .mast, .mast-actions { gap: 2px; }
+  .survey-file summary > svg:first-child { display: none; }
+  .survey-file .chevron { display: block; }
+  #survey-label { column-gap: 4px; }
 }
 @container workspace (max-width: 19.9rem) {
   .mast, .instrument-primary > .mast { flex-wrap: wrap; }
   .mast-actions { margin-left: auto; }
+  .file-panel { max-height: calc(100dvh - 4rem - 32px); }
   .modes, .instrument-primary .modes { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .modes > button, #display-switch button { overflow-wrap: anywhere; }
   #display-switch:not([hidden]) { margin-inline: 0; padding-inline: 0; }

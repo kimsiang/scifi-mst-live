@@ -147,7 +147,10 @@
 .edi-roi svg { color: var(--amber); }
 .edi-exclusion svg, .edi-actions .edi-delete { color: var(--danger); }
 .edi-parts svg, .edi-measurements svg { color: var(--slate); }
-.edi-properties { padding: 16px var(--panel-padding); gap: 11px; }
+.edi-properties { padding: 16px var(--panel-padding); gap: 11px; container: inspector / inline-size; }
+@container inspector (max-width: 16em) {
+  .edi-coords { grid-template-columns: minmax(0,1fr); gap: 10px; }
+}
 .edi-selection { margin-bottom: 2px; }
 .edi-field, .edi-coords legend, .evt-field { font-size: .875rem; }
 .edi-menu, .edi-import { border-block: 1px solid var(--line); background: var(--paper); }
@@ -270,12 +273,14 @@
   border-radius: var(--panel-radius);
   background: var(--surface); min-width: 0;
 }
-#drawing .fd-setup { padding: var(--panel-padding); }
+#drawing .fd-setup { padding: var(--panel-padding); container: sheet-settings / inline-size; }
 #drawing .fd-setup > .fd-fields {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-top: 15px; gap: 10px;
 }
 #drawing .fd-setup > .fd-fields > label:first-child { grid-column: 1/-1; }
+#drawing .fd-setup :is(select, input) { max-width: 100%; min-width: 0; }
+#drawing .fd-setup > .fd-fields select { width: 100%; }
 #drawing .field-drawing :is(button,select,input:not([type=checkbox])) { background-color: var(--surface); border-radius: 3px; }
 #drawing .field-drawing :is(select,button):hover { background-color: var(--raised); }
 #drawing .field-drawing select:hover { background-image: var(--select-arrow); }
@@ -287,6 +292,19 @@
 #drawing .fd-layer-list label { min-height: 31px; }
 #drawing .fd-setup > .fd-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
 #drawing .fd-setup > .fd-actions [data-act=print] { grid-column: 1/-1; }
+#drawing .fd-export button { padding-inline: .32em; }
+@container sheet-settings (max-width: 18em) {
+  #drawing .fd-setup > .fd-export { grid-template-columns: minmax(0, 1fr); }
+}
+@container sheet-settings (min-width: 27em) {
+  #drawing .fd-setup > .fd-fields { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  #drawing .fd-setup > .fd-fields > label:first-child { grid-column: auto; }
+}
+@container sheet-settings (max-width: 15em) {
+  #drawing .fd-setup :is(.fd-fields, .fd-export, .fd-coords), #drawing .fd-fields label {
+    display: grid; grid-template-columns: minmax(0,1fr);
+  }
+}
 #drawing .fd-preview-controls {
   justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 7px;
   padding: 10px 14px; margin: 0; border-bottom: 1px solid var(--line);
@@ -298,6 +316,9 @@
 }
 #drawing .fd-sheet svg { box-shadow: 0 1px 4px var(--shadow); }
 #drawing .fd-warn { border-radius: 0; background: var(--warning-bg); color: var(--amber); border-color: var(--warning-line); margin: 0; }
+#drawing .fd-setup .fd-warn { gap: 8px; padding: 10px; }
+#drawing .fd-scale-warning { margin-top: 10px; }
+#drawing .fd-export-warning { margin-bottom: 10px; }
 #drawing .fd-status { color: var(--slate); }
 
 @media (max-width: 1180px) {
@@ -307,10 +328,14 @@
     border-left: none; border-top: 1px solid var(--line); padding-block: 3px;
   }
 }
+@container workspace (max-width: 16em) {
+  .scene-summary { grid-template-columns: minmax(0,1fr); }
+  .scene-summary > div + div { border-left: 0; border-top: 1px solid var(--line); }
+  .edi-quick-bar { position: static; flex-wrap: wrap; }
+  .edi-quick-summary { flex-basis: 100%; }
+}
 @media (max-width: 800px) {
   #drawing .field-drawing { grid-template-columns: minmax(0,1fr); }
-  #drawing .fd-setup > .fd-fields { grid-template-columns: repeat(3,minmax(0,1fr)); }
-  #drawing .fd-setup > .fd-fields > label:first-child { grid-column: auto; }
   #drawing .fd-sheet { max-height: 68vh; }
 }
 @media (max-width: 680px) {
@@ -332,9 +357,6 @@
   .scene-summary > div { padding: 11px 9px; }
   .scene-summary div span { font-size: .825rem; }
   .scene-summary b { font-size: 1.1rem; overflow-wrap: anywhere; }
-  #drawing .fd-setup > .fd-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #drawing .fd-setup > .fd-fields > label:first-child { grid-column: 1 / -1; }
-  #drawing .fd-setup > .fd-fields select { width: 100%; min-width: 0; }
   .exp-table-wrap { margin-inline: -9px; }
   .exp-pairs :is(th,td) { padding-inline: 7px; }
 }
